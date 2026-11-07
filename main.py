@@ -121,8 +121,8 @@ def main() -> None:
         print("SDM zaten çalışıyor.")
         sys.exit(0)
     # Must precede GUI/bridge imports: both bind yt-dlp classes at import time.
-    from media_runtime import initialize
-    initialize(check=not isolated_check)
+    from media_runtime import activate, start_update_check
+    activate()
     if '--package-self-test' in sys.argv:
         from package_smoke import run
         run();return
@@ -144,6 +144,8 @@ def main() -> None:
     settings = load_settings()
 
     app = MainWindow()
+    if not isolated_check:
+        app.after(0, start_update_check)
     # Explicit integration test mode is restricted to isolated ports/data.
     app.integration_test = ('--integration-test' in sys.argv
         and os.environ.get('SDM_INSTANCE_PORT','49281') != '49281'

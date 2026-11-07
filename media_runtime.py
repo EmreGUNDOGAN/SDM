@@ -6,6 +6,7 @@ library; it never reloads classes belonging to an active download.
 from __future__ import annotations
 
 import ast
+from functools import lru_cache
 import hashlib
 import importlib
 from importlib import metadata
@@ -30,6 +31,12 @@ BUNDLED_DENO_VERSION = '2.9.7'  # prepare_ci_tools.py's SHA-pinned bundle
 DENO_ASSET = 'deno-x86_64-pc-windows-msvc.zip'
 _PACKAGES = ('yt_dlp', 'yt_dlp_ejs')
 _lock = threading.RLock()
+_update_lock = threading.Lock()
+_worker_lock = threading.Lock()
+_update_thread = None
+_deno_selected = False
+_active_deno = None
+_active_deno_record = None
 _active_version = None
 _active_source = 'bundled'
 _active_archive = None
@@ -37,6 +44,19 @@ _active_archive = None
 
 class ToolUpdateError(RuntimeError):
     """Safe, URL/credential-free failure code for the settings UI."""
+
+
+@lru_cache(maxsize=4)
+def _hash_deno(path, size, mtime_ns):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def _deno_digest(path):
+    stat = path.stat()
+    if stat.st_size > 256 * 1024**2:
+        raise OSError('Invalid Deno size')
+    return _hash_deno(str(path.resolve()), stat.st_size, stat.st_mtime_ns)
 
 
 def _version(tag, tool):
@@ -143,9 +163,13 @@ class MediaTools:
             limit = 64 if tool == 'ytdlp' else 256
             if path.stat().st_size > limit * 1024**2:
                 return None
-            with path.open('rb') as stream:
-                if hashlib.file_digest(stream, 'sha256').hexdigest() != digest:
-                    return None
+            if tool == 'deno':
+                actual = _deno_digest(path)
+            else:
+                with path.open('rb') as stream:
+                    actual = hashlib.file_digest(stream, 'sha256').hexdigest()
+            if actual != digest:
+                return None
             if tool == 'ytdlp' and _archive_version(path.read_bytes()) != record['tag']:
                 return None
             return path
@@ -224,11 +248,57 @@ class MediaTools:
             raise ToolUpdateError('release-changed')
         _atomic(path, data)
         self.state[tool] = {'tag': tag, 'sha256': digest}
+        if current:
+            self.state[tool]['previous_tag'] = current.parent.name
         return 'updated'
 
+    def _prune(self, tool):
+        """Keep selected + previous; in-use/locked files are never removed."""
+        if self.verified(tool) is None:
+            return
+        parent = self.folder / tool
+        selected = self.state[tool]['tag']
+        previous = self.state[tool].get('previous_tag')
+        if previous is not None:
+            try:
+                _version(previous, tool)
+            except ToolUpdateError:
+                previous = None
+        try:
+            root = parent.resolve()
+            candidates = []
+            for directory in parent.iterdir():
+                try:
+                    version = _version(directory.name, tool)
+                except ToolUpdateError:
+                    continue
+                if (directory.is_dir() and not directory.is_symlink() and not directory.is_junction()
+                        and directory.resolve().parent == root):
+                    candidates.append((version, directory))
+            if previous is None:
+                older = [d for v, d in sorted(candidates) if v < _version(selected, tool)]
+                previous = older[-1].name if older else None
+            keep = {selected, previous}
+            in_use = {str(Path(p).resolve()) for p in (_active_archive, _active_deno) if p}
+            for _, directory in candidates:
+                if directory.name in keep:
+                    continue
+                target = directory / ('yt-dlp' if tool == 'ytdlp' else 'deno.exe')
+                if str(target.resolve()) in in_use or target.is_symlink():
+                    continue
+                try:
+                    # Only our known file, then its empty folder. No recursive
+                    # deletion and no traversal of links or unrelated contents.
+                    target.unlink(missing_ok=True)
+                    directory.rmdir()
+                except OSError:
+                    pass  # Windows may still hold the old executable/archive.
+        except OSError:
+            pass
+
     def check(self, force=False):
-        """Blocking worker API. Call before imports, or stage for next restart."""
-        with _lock:
+        """Blocking worker API: stage tools for next restart, never hot reload."""
+        with _update_lock:
             # Another settings worker may have committed after construction.
             self.state = self._read_state()
             checked = self.state.get('checked_at', 0)
@@ -253,6 +323,10 @@ class MediaTools:
                 _atomic(self.folder / 'state.json', json.dumps(self.state, sort_keys=True).encode())
             except OSError:
                 result['state'] = 'storage-error'
+            else:
+                for tool in ('ytdlp', 'deno'):
+                    if result[tool] in ('updated', 'current'):
+                        self._prune(tool)
             for tool, outcome in result.items():
                 logger.info('Media tool check: %s %s', tool, outcome)
             return result
@@ -289,6 +363,14 @@ def bundled_deno():
 
 
 def deno_path():
+    if _deno_selected:
+        if _active_deno:
+            try:
+                if _deno_digest(Path(_active_deno)) == _active_deno_record['sha256']:
+                    return Path(_active_deno)
+            except OSError:
+                pass
+        return bundled_deno()
     tools = MediaTools()
     path = tools.verified('deno')
     if path and _version(tools.state['deno']['tag'], 'deno') >= _version('v' + BUNDLED_DENO_VERSION, 'deno'):
@@ -296,11 +378,29 @@ def deno_path():
     return bundled_deno()
 
 
-def initialize(check=True):
-    tools = MediaTools()
-    result = tools.check() if check else {}
-    tools.activate()
-    return result
+def activate():
+    """Startup only: select cached/bundled tools, without network access."""
+    global _deno_selected, _active_deno, _active_deno_record
+    with _lock:
+        tools = MediaTools()
+        if not _deno_selected:
+            path = deno_path()
+            if path and path != bundled_deno():
+                _active_deno = str(path)
+                _active_deno_record = dict(tools.state['deno'])
+            _deno_selected = True
+        tools.activate()
+
+
+def start_update_check():
+    """Schedule after window creation. Duplicate calls share a running worker."""
+    global _update_thread
+    with _worker_lock:
+        if _update_thread is None or not _update_thread.is_alive():
+            _update_thread = threading.Thread(target=lambda: MediaTools().check(),
+                                              name='SDM-MediaUpdate', daemon=True)
+            _update_thread.start()
+        return _update_thread
 
 
 def check_updates():
@@ -315,9 +415,18 @@ def runtime_status():
     cached = tools.verified('ytdlp')
     loaded = sys.modules.get('yt_dlp.version')
     active = _active_version or getattr(loaded, '__version__', _bundled_version())
+    deno = deno_path()
+    available_deno = tools.verified('deno')
+    active_deno_version = (_active_deno_record['tag'].lstrip('v') if deno and str(deno) == _active_deno
+                           else BUNDLED_DENO_VERSION if deno else None)
+    deno_restart = bool(_deno_selected and available_deno and available_deno != deno
+                        and _version(tools.state['deno']['tag'], 'deno') >
+                        tuple(map(int, (active_deno_version or '0').split('.'))))
     return {'bundled_version': _bundled_version(), 'active_version': active,
             'source': _active_source,
             'available_version': tools.state['ytdlp']['tag'] if cached else None,
-            'restart_required': bool(cached and str(cached) != _active_archive
+            'restart_required': deno_restart or bool(cached and str(cached) != _active_archive
                                      and _version(tools.state['ytdlp']['tag'], 'ytdlp') > tuple(map(int, active.split('.')))),
-            'deno_available': deno_path() is not None}
+            'deno_available': deno is not None,
+            'deno_active_version': active_deno_version,
+            'deno_available_version': tools.state['deno']['tag'].lstrip('v') if available_deno else None}

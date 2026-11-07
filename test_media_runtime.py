@@ -82,6 +82,11 @@ class RuntimeTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.profile = Path(self.temporary.name)
         self.tools = runtime.MediaTools(self.profile / 'tools' / 'media')
+        runtime._hash_deno.cache_clear()
+        state = patch.multiple(runtime, _deno_selected=False,
+                               _active_deno=None, _active_deno_record=None)
+        state.start()
+        self.addCleanup(state.stop)
         self.bundle_version = patch.object(runtime, '_bundled_version', return_value=OLD)
         self.bundle_version.start()
         self.addCleanup(self.bundle_version.stop)
@@ -118,7 +123,7 @@ class RuntimeTests(unittest.TestCase):
         data = self.child("""
 import json,sys
 assert 'yt_dlp' not in sys.modules
-r.initialize(check=False)
+r.activate()
 import yt_dlp,yt_dlp_ejs
 from yt_dlp.version import __version__
 print(json.dumps(dict(version=__version__,code=yt_dlp.__file__,ejs=yt_dlp_ejs.__file__,status=r.runtime_status())))
@@ -149,22 +154,33 @@ print(json.dumps(dict(version=__version__,code=yt_dlp.__file__,ejs=yt_dlp_ejs.__
         self.assertEqual(original.read_bytes(), before)
         self.assertFalse(self.tools._path('ytdlp', newer).exists())
 
-    def test_startup_performs_check_and_loads_new_library_in_same_process(self):
+    def test_background_check_stages_library_for_next_start_only(self):
         code = f"""
 import requests,json
 from urllib.parse import quote
-original=requests.Session.get
+original_get=requests.Session.get
 def get(session,url,**kwargs):
-    return original(session,'http://127.0.0.1:{self.server.server_port}/'+quote(url,safe=''),**kwargs)
+    return original_get(session,'http://127.0.0.1:{self.server.server_port}/'+quote(url,safe=''),**kwargs)
 requests.Session.get=get
-result=r.initialize()
-assert result=={{'ytdlp':'updated','deno':'updated'}},result
+r.activate()
+import yt_dlp
+original=yt_dlp.YoutubeDL
+old=r.runtime_status()['active_version']
+worker=r.start_update_check()
+worker.join(10)
+assert not worker.is_alive()
+assert yt_dlp.YoutubeDL is original
+assert r.runtime_status()['active_version']==old
+assert r.runtime_status()['available_version']=={NEW!r},r.MediaTools().state
 print(json.dumps(r.runtime_status()))
 """
         data = self.child(code)
-        self.assertEqual(data['active_version'], NEW)
-        self.assertEqual(data['source'], 'updated')
-        self.assertFalse(data['restart_required'])
+        self.assertEqual(data['source'], 'bundled')
+        self.assertEqual(data['available_version'], NEW)
+        self.assertTrue(data['restart_required'])
+        restarted = self.child("import json\nr.activate()\nprint(json.dumps(r.runtime_status()))")
+        self.assertEqual(restarted['active_version'], NEW)
+        self.assertEqual(restarted['source'], 'updated')
 
     def test_offline_uses_existing_verified_version(self):
         self.tools.check()
@@ -172,13 +188,13 @@ print(json.dumps(r.runtime_status()))
             result = self.tools.check(force=True)
         self.assertEqual(result, {'ytdlp': 'network-unavailable', 'deno': 'network-unavailable'})
         self.assertIsNotNone(runtime.MediaTools(self.tools.folder).verified('ytdlp'))
-        data = self.child("import json\nr.initialize(check=False)\nprint(json.dumps(r.runtime_status()))")
+        data = self.child("import json\nr.activate()\nprint(json.dumps(r.runtime_status()))")
         self.assertEqual(data['active_version'], NEW)
 
     def test_offline_without_cache_uses_bundled_version(self):
         with patch.object(requests.Session, 'get', side_effect=requests.Timeout('fixture')):
             self.assertEqual(self.tools.check()['ytdlp'], 'network-unavailable')
-        data = self.child("import json\nr.initialize(check=False)\nprint(json.dumps(r.runtime_status()))")
+        data = self.child("import json\nr.activate()\nprint(json.dumps(r.runtime_status()))")
         self.assertEqual(data['source'], 'bundled')
         self.assertIsNone(data['available_version'])
 
@@ -186,7 +202,7 @@ print(json.dumps(r.runtime_status()))
         self.tools.check()
         cached = self.tools.verified('ytdlp')
         cached.write_bytes(b'not verified Python')
-        data = self.child("import json\nr.initialize(check=False)\nprint(json.dumps(r.runtime_status()))")
+        data = self.child("import json\nr.activate()\nprint(json.dumps(r.runtime_status()))")
         self.assertEqual(data['source'], 'bundled')
         self.assertIsNone(data['available_version'])
 
@@ -195,7 +211,7 @@ print(json.dumps(r.runtime_status()))
         self.tools.check()
         data = self.child("""
 import json,sys
-r.initialize(check=False)
+r.activate()
 import yt_dlp
 assert all(not isinstance(f,r._ArchiveFinder) for f in sys.meta_path)
 print(json.dumps(dict(status=r.runtime_status(),path=yt_dlp.__file__)))
@@ -208,7 +224,7 @@ print(json.dumps(dict(status=r.runtime_status(),path=yt_dlp.__file__)))
         data = self.child("""
 import json,yt_dlp
 original=yt_dlp.YoutubeDL
-r.initialize(check=False)
+r.activate()
 assert yt_dlp.YoutubeDL is original
 print(json.dumps(r.runtime_status()))
 """)
@@ -303,7 +319,7 @@ class BundledFinder:
         if fullname.split('.')[0] in r._PACKAGES:
             raise RuntimeError('old frozen package must not be used')
 sys.meta_path.insert(0,BundledFinder())
-r.initialize(check=False)
+r.activate()
 import yt_dlp_ejs
 try:
     import yt_dlp.only_in_old_bundle
@@ -330,7 +346,7 @@ print(json.dumps(r.runtime_status()))
 
     def test_newer_bundled_library_wins_over_stale_cache(self):
         self.tools.check()
-        data = self.child("import json\nr._bundled_version=lambda:'2026.12.01'\nr.initialize(check=False)\nprint(json.dumps(r.runtime_status()))")
+        data = self.child("import json\nr._bundled_version=lambda:'2026.12.01'\nr.activate()\nprint(json.dumps(r.runtime_status()))")
         self.assertEqual(data['source'], 'bundled')
 
     def test_main_import_does_not_bind_video_before_initialization(self):
@@ -339,11 +355,10 @@ import json,main,sys
 assert 'yt_dlp' not in sys.modules
 assert 'browser_bridge' not in sys.modules
 class Initialized(Exception):pass
-def initialization(check=True):
+def activation():
     assert 'yt_dlp' not in sys.modules
-    assert check
     raise Initialized()
-r.initialize=initialization
+r.activate=activation
 main.check_single_instance=lambda:True
 try:main.main()
 except Initialized:pass
@@ -359,10 +374,9 @@ print(json.dumps({'initialized_before_video':True}))
 import json,main,sys
 sys.argv.append({flag!r})
 class Initialized(Exception):pass
-def initialization(check=True):
-    assert check is False
+def activation():
     raise Initialized()
-r.initialize=initialization
+r.activate=activation
 main.check_single_instance=lambda:True
 try:main.main()
 except Initialized:pass
@@ -370,6 +384,182 @@ else:raise AssertionError('startup did not initialize')
 print(json.dumps({{'network_disabled':True}}))
 """)
                 self.assertTrue(data['network_disabled'])
+
+    def test_deno_verification_cache_uses_path_size_mtime_and_expected_hash(self):
+        self.tools.check()
+        from video_downloader import tool_options
+        runtime._hash_deno.cache_clear()
+        digest = hashlib.file_digest
+        with patch.object(runtime, 'MediaTools', return_value=self.tools), patch.object(runtime.hashlib, 'file_digest', wraps=digest) as hashed:
+            for _ in range(10):
+                self.assertIn('deno', tool_options()['js_runtimes'])
+            self.assertEqual(hashed.call_count, 1)
+            path = self.tools._path('deno', 'v2.9.8')
+            stat = path.stat()
+            os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+            self.assertIsNotNone(runtime.deno_path())
+            self.assertEqual(hashed.call_count, 2)
+            next_path = self.tools._path('deno', 'v2.9.9')
+            next_path.parent.mkdir()
+            next_path.write_bytes(path.read_bytes())
+            self.tools.state['deno']['tag'] = 'v2.9.9'
+            self.assertEqual(runtime.deno_path(), next_path)
+            self.assertEqual(hashed.call_count, 3)
+            for _ in range(3):
+                self.tools.state['deno']['tag'] = 'v2.9.8'
+                self.assertEqual(runtime.deno_path(), path)
+                self.tools.state['deno']['tag'] = 'v2.9.9'
+                self.assertEqual(runtime.deno_path(), next_path)
+            self.assertEqual(hashed.call_count, 3)
+            next_path.write_bytes(b'tampered and longer')
+            self.assertIsNone(self.tools.verified('deno'))
+            self.assertEqual(hashed.call_count, 4)
+            self.tools.state['deno']['sha256'] = '0' * 64
+            self.assertIsNone(self.tools.verified('deno'))
+            self.assertEqual(hashed.call_count, 4)
+
+    def install_ytdlp(self, tag):
+        self.fixture.add('yt-dlp/yt-dlp', tag, 'yt-dlp', archive(tag), 'SHA2-256SUMS')
+        self.assertEqual(self.tools.check(force=True)['ytdlp'], 'updated')
+        return self.tools._path('ytdlp', tag)
+
+    def test_cached_deno_lookup_does_not_wait_for_another_files_hash(self):
+        self.tools.check()
+        active = self.tools.verified('deno')
+        pending = active.with_name('pending-deno.exe')
+        pending.write_bytes(b'MZ-another-file')
+        entered, release = threading.Event(), threading.Event()
+        original = hashlib.file_digest
+        def gated(stream, algorithm):
+            if Path(stream.name) == pending.resolve():
+                entered.set()
+                self.assertTrue(release.wait(5))
+            return original(stream, algorithm)
+        with patch.object(runtime.hashlib, 'file_digest', gated):
+            worker = threading.Thread(target=lambda: runtime._deno_digest(pending))
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(2))
+                import time
+                started = time.monotonic()
+                self.assertEqual(runtime._deno_digest(active), self.tools.state['deno']['sha256'])
+                self.assertLess(time.monotonic() - started, .2)
+            finally:
+                release.set()
+                worker.join(5)
+            self.assertFalse(worker.is_alive())
+
+    def test_pruning_retains_selected_and_previous_after_commit(self):
+        first = self.install_ytdlp(NEW)
+        second = self.install_ytdlp('2026.11.02')
+        third = self.install_ytdlp('2026.11.03')
+        self.assertFalse(first.parent.exists())
+        self.assertTrue(second.is_file() and third.is_file())
+        self.assertEqual(self.tools.state['ytdlp']['previous_tag'], '2026.11.02')
+        self.assertEqual(len(list(third.parent.parent.iterdir())), 2)
+
+    def test_pruning_deno_retains_two_versions(self):
+        for tag in ('v2.9.8', 'v2.9.9', 'v2.9.10'):
+            data = io.BytesIO()
+            with zipfile.ZipFile(data, 'w') as bundle:
+                bundle.writestr('deno.exe', b'MZ-' + tag.encode())
+            self.fixture.add('denoland/deno', tag, runtime.DENO_ASSET, data.getvalue(), runtime.DENO_ASSET + '.sha256sum', True)
+            self.assertEqual(self.tools.check(force=True)['deno'], 'updated')
+        parent = self.tools.folder / 'deno'
+        self.assertEqual({p.name for p in parent.iterdir()}, {'v2.9.9', 'v2.9.10'})
+
+    def test_pruning_handles_invalid_previous_tag_and_unrelated_folder(self):
+        first = self.install_ytdlp(NEW)
+        second = self.install_ytdlp('2026.11.02')
+        self.tools.state['ytdlp']['previous_tag'] = ['invalid local metadata']
+        runtime._atomic(self.tools.folder / 'state.json', json.dumps(self.tools.state).encode())
+        unrelated = second.parent.parent / 'personal-notes'
+        unrelated.mkdir()
+        (unrelated / 'keep.txt').write_text('not an updater file')
+        self.assertEqual(self.tools.check(force=True)['ytdlp'], 'current')
+        self.assertTrue(first.exists() and second.exists())
+        self.assertEqual((unrelated / 'keep.txt').read_text(), 'not an updater file')
+
+    def test_pruning_preserves_in_use_or_locked_archive(self):
+        first = self.install_ytdlp(NEW)
+        self.install_ytdlp('2026.11.02')
+        with patch.object(runtime, '_active_archive', str(first)):
+            third = self.install_ytdlp('2026.11.03')
+        self.assertTrue(first.exists())
+        original = Path.unlink
+        def locked(path, *args, **kwargs):
+            if path == first:
+                raise PermissionError('fixture locked file')
+            return original(path, *args, **kwargs)
+        with patch.object(Path, 'unlink', locked):
+            self.assertEqual(self.tools.check(force=True)['ytdlp'], 'current')
+        self.assertTrue(first.exists() and third.exists())
+        self.tools.check(force=True)
+        self.assertFalse(first.parent.exists())
+
+    def test_failed_commit_never_prunes_previous_versions(self):
+        first = self.install_ytdlp(NEW)
+        second = self.install_ytdlp('2026.11.02')
+        original = os.replace
+        def fail_state(source, target):
+            if Path(target).name == 'state.json':
+                raise OSError('fixture commit failed')
+            return original(source, target)
+        self.fixture.add('yt-dlp/yt-dlp', '2026.11.03', 'yt-dlp', archive('2026.11.03'), 'SHA2-256SUMS')
+        with patch.object(runtime.os, 'replace', side_effect=fail_state):
+            self.assertEqual(self.tools.check(force=True)['state'], 'storage-error')
+        self.assertTrue(first.exists() and second.exists())
+        self.assertEqual(runtime.MediaTools(self.tools.folder).state['ytdlp']['tag'], '2026.11.02')
+
+    def test_deno_stays_selected_until_restart(self):
+        self.tools.check()
+        bundle = io.BytesIO()
+        with zipfile.ZipFile(bundle, 'w') as output:
+            output.writestr('deno.exe', b'MZ-new-deno')
+        self.fixture.add('denoland/deno', 'v2.9.9', runtime.DENO_ASSET, bundle.getvalue(), runtime.DENO_ASSET + '.sha256sum', True)
+        data = self.child(f"""
+import requests,json,io,zipfile
+from urllib.parse import quote
+original=requests.Session.get
+def get(session,url,**kwargs):
+    return original(session,'http://127.0.0.1:{self.server.server_port}/'+quote(url,safe=''),**kwargs)
+requests.Session.get=get
+r.activate()
+before=str(r.deno_path())
+result=r.check_updates()
+assert result['result']['deno']=='updated',result
+assert result['restart_required'],result
+assert result['deno_active_version']=='2.9.8',result
+assert result['deno_available_version']=='2.9.9',result
+assert str(r.deno_path())==before
+print(json.dumps({{'path':before}}))
+""")
+        self.assertIn('v2.9.8', data['path'])
+        restarted = self.child("import json\nr.activate()\nprint(json.dumps({'path':str(r.deno_path())}))")
+        self.assertIn('v2.9.9', restarted['path'])
+
+    def test_slow_update_does_not_hold_activation_or_deno_lookup(self):
+        entered = threading.Event()
+        release = threading.Event()
+        def slow(*args):
+            entered.set()
+            self.assertTrue(release.wait(5))
+            raise requests.Timeout('fixture slow network')
+        with patch.object(runtime.MediaTools, '_get', slow), patch.object(runtime, 'MediaTools', return_value=self.tools):
+            worker = runtime.start_update_check()
+            try:
+                self.assertTrue(entered.wait(2))
+                self.assertIs(runtime.start_update_check(), worker)
+                import time
+                before = time.monotonic()
+                self.tools.activate()
+                runtime.deno_path()
+                self.assertLess(time.monotonic() - before, .5)
+                self.assertTrue(worker.is_alive())
+            finally:
+                release.set()
+                worker.join(5)
+            self.assertFalse(worker.is_alive())
 
 
 if __name__ == '__main__':
