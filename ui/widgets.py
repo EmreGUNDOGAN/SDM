@@ -112,6 +112,79 @@ class Sparkline(QWidget):
             p.drawRoundedRect(QRectF(i * bw + 1, self.height() - h, bw - 2, h), 2, 2)
 
 
+class Ring(QWidget):
+    """Line-usage ring: fraction animates; value text in the middle (mono)."""
+
+    def __init__(self, size=118, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(size, size)
+        self._shown = 0.0
+        self.text = ''
+
+    def set_value(self, fraction: float, text: str):
+        self.text = text
+        motion.animate(self, self._shown, max(0.0, min(1.0, fraction)), 500, self._set)
+
+    def _set(self, v):
+        self._shown = v
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(6, 6, -6, -6)
+        p.setPen(QPen(QColor(theme.C['track']), 9))
+        p.drawEllipse(r)
+        p.setPen(QPen(QColor(theme.C['acc']), 9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(r, 90 * 16, int(-360 * 16 * self._shown))
+        p.setPen(QColor(theme.C['tx']))
+        p.setFont(theme.mono(20, True))
+        p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text)
+
+
+class WeekBars(QWidget):
+    """Last-7-days bars; hover shows the value as tooltip; today is solid accent."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(110)
+        self.setMouseTracking(True)
+        self.days: list[tuple[str, float]] = []
+
+    def set_days(self, days):
+        self.days = list(days)
+        self.update()
+
+    def _bar_rects(self):
+        n = len(self.days) or 1
+        top = max((v for _, v in self.days), default=1) or 1
+        bw = self.width() / n
+        for i, (_, v) in enumerate(self.days):
+            h = max(6.0, 80 * v / top)
+            yield i, QRectF(i * bw + 4, 86 - h, bw - 8, h)
+
+    def mouseMoveEvent(self, e):
+        for i, r in self._bar_rects():
+            if r.adjusted(-4, -86, 4, 24).contains(e.position()):
+                self.setToolTip(f'{self.days[i][0]}: {self.days[i][1]:.1f} GB')
+                return
+        self.setToolTip('')
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        acc = QColor(theme.C['acc'])
+        for i, r in self._bar_rects():
+            c = QColor(acc)
+            c.setAlphaF(1.0 if i == len(self.days) - 1 else 0.45)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(c)
+            p.drawRoundedRect(r, 4, 4)
+            p.setPen(QColor(theme.C['tx3']))
+            p.setFont(theme.base_font())
+            p.drawText(QRectF(r.x() - 6, 92, r.width() + 12, 16), Qt.AlignmentFlag.AlignCenter, self.days[i][0])
+
+
 def tile(label: str) -> tuple[QFrame, QVBoxLayout]:
     f = QFrame()
     f.setProperty('role', 'tile')
@@ -151,6 +224,49 @@ class Logo(QWidget):
             p.drawPath(path)
 
 
+# Stroke icons from the approved canvas, 24x24 path data (M/L/H/V only, absolute).
+ICONS = {
+    'queue': 'M6 4 L12 9 L18 4 M6 11 L12 16 L18 11 M5 20 L19 20',
+    'history': 'M12 7 L12 12 L15 14 M21 12 A9 9 0 1 1 12 3',
+    'music': 'M9 18 L9 5 L21 3 L21 16',
+    'scan': 'M16 16 L21 21',
+    'stats': 'M4 20 L4 10 M10 20 L10 4 M16 20 L16 13 M22 20 L2 20',
+    'settings': 'M4 12 L6 12 M18 12 L20 12 M12 4 L12 6 M12 18 L12 20',
+}
+ICON_CIRCLES = {'music': [(6, 18, 3), (18, 16, 3)], 'scan': [(11, 11, 7)], 'settings': [(12, 12, 3)],
+                'history': []}
+
+
+def icon_pixmap(key: str, color: str, size: int = 19, dpr: float = 2.0):
+    from PySide6.QtGui import QPixmap
+    pm = QPixmap(int(size * dpr), int(size * dpr))
+    pm.setDevicePixelRatio(dpr)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.scale(size / 24, size / 24)
+    p.setPen(QPen(QColor(color), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    path = QPainterPath()
+    tokens = ICONS.get(key, '').split()
+    i = 0
+    while i < len(tokens):
+        t = tokens[i]
+        if t.startswith('A'):  # arc (7 numbers) — only the history clock's 3/4 circle
+            path.arcTo(QRectF(3, 3, 18, 18), 0, 270)
+            i += 7
+            continue
+        cmd, x = t[0], float(t[1:])
+        y = float(tokens[i + 1])
+        (path.moveTo if cmd == 'M' else path.lineTo)(x, y)
+        i += 2
+    p.drawPath(path)
+    for cx, cy, r in ICON_CIRCLES.get(key, []):
+        p.drawEllipse(QPointF(cx, cy), r, r)
+    p.end()
+    return pm
+
+
 class Rail(QFrame):
     """68 px icon rail; emits the page key."""
     changed = Signal(str)
@@ -171,7 +287,11 @@ class Rail(QFrame):
             b = QToolButton()
             b.setObjectName('railItem')
             b.setText(label)
+            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            b.setIconSize(QSize(19, 19))
             b.setCheckable(True)
+            b.toggled.connect(lambda on, btn=b, k=key: self._paint_icon(btn, k, on))
+            self._paint_icon(b, key, False)
             b.setFixedSize(QSize(56, 50))
             b.setAccessibleName(label)
             b.clicked.connect(lambda _=False, k=key: self.changed.emit(k))
@@ -187,3 +307,8 @@ class Rail(QFrame):
 
     def select(self, key):
         self.buttons[key].setChecked(True)
+
+    @staticmethod
+    def _paint_icon(button, key, on):
+        from PySide6.QtGui import QIcon
+        button.setIcon(QIcon(icon_pixmap(key, theme.C['mint_tx'] if on else theme.C['tx3'])))

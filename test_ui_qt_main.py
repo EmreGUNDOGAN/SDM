@@ -32,7 +32,10 @@ def main():
     motion.install()
     w = MainWindow()
     w.queue.show_items(ITEMS, [7, 9, 8, 11, 10, 12, 9, 10.5], 14.2, 182)
+    w.queue.show_stats(10.5, 18.6, [('Pzt', 6.1), ('Sal', 9.4), ('Çar', 3.2), ('Per', 12.8), ('Cum', 7.5),
+                                    ('Cmt', 10.3), ('Bugün', 14.2)])
     w.show()
+    assert w.rail.buttons['queue'].icon().isNull() is False
     assert len(w.queue.rows) == len(ITEMS)
     assert w.queue.rows[1].bar._flow.state() == w.queue.rows[1].bar._flow.State.Running or not theme.animations_enabled()
     assert w.queue.rows[3].bar._flow.state() != w.queue.rows[3].bar._flow.State.Running  # paused: no flow

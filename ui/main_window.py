@@ -7,7 +7,9 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEd
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from ui import motion, theme
-from ui.widgets import ChevronBar, Rail, Sparkline, tile
+from ui.widgets import ChevronBar, Rail, Ring, Sparkline, WeekBars, tile
+
+LINE_MIBS = 119.0  # 1000 Mbps line; ring shows share of it (setting later)
 
 PAGES = [('queue', 'Kuyruk'), ('history', 'Geçmiş'), ('music', 'Müzik'), ('scan', 'Tarayıcı'),
          ('stats', 'İstatistik'), ('settings', 'Ayarlar')]
@@ -87,9 +89,15 @@ class QueueRow(QFrame):
 class QueuePage(QWidget):
     def __init__(self):
         super().__init__()
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 12, 16, 16)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(16, 12, 16, 16)
+        outer.setSpacing(12)
+        left = QWidget()
+        lay = QVBoxLayout(left)
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(12)
+        outer.addWidget(left, 1)
+        outer.addWidget(self._side())
         kpis = QGridLayout()
         kpis.setSpacing(10)
         self.tiles = []
@@ -131,6 +139,41 @@ class QueuePage(QWidget):
         scroll.setWidget(table)
         lay.addWidget(scroll, 1)
         self.rows = {}
+
+    def _side(self):
+        side = QWidget()
+        side.setFixedWidth(320)
+        s = QVBoxLayout(side)
+        s.setContentsMargins(0, 0, 0, 0)
+        s.setSpacing(12)
+        f, l = tile('Hat kullanımı')
+        row = QHBoxLayout()
+        self.ring = Ring()
+        row.addWidget(self.ring)
+        info = QVBoxLayout()
+        self.peak = QLabel()
+        self.peak.setFont(theme.mono(13))
+        self.limit = QLabel('Sınır: yok')
+        self.limit.setProperty('role', 'muted')
+        info.addStretch(1)
+        info.addWidget(self.peak)
+        info.addWidget(self.limit)
+        info.addStretch(1)
+        row.addLayout(info)
+        l.addLayout(row)
+        s.addWidget(f)
+        f, l = tile('Son 7 gün')
+        self.week = WeekBars()
+        l.addWidget(self.week)
+        s.addWidget(f)
+        s.addStretch(1)
+        self.side_tiles = [w for w in side.findChildren(QFrame) if w.property('role') == 'tile']
+        return side
+
+    def show_stats(self, total_mibs, peak_mibs, week):
+        self.ring.set_value(total_mibs / LINE_MIBS, f'{total_mibs / LINE_MIBS * 100:.0f}%')
+        self.peak.setText(f'Tepe: {peak_mibs:.1f} MB/sn')
+        self.week.set_days(week)
 
     def show_items(self, items, history, today_gb, disk_free_gb):
         down = [i for i in items if i['state'] == 'down']
