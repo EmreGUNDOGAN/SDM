@@ -116,6 +116,24 @@ def qss() -> str:
     QFrame#savebar {{ background: {c['tx']}; border-radius: 14px; }}
     QLabel#saveText {{ color: {c['bg']}; font-weight: 600; }}
     QPushButton#saveGhost {{ background: transparent; color: {c['bg']}; border-color: transparent; }}
+    QFrame#trk {{ border-top: 1px solid {c['line']}; background: transparent; }}
+    QFrame#trk:hover {{ background: {c['card2']}; }}
+    QLabel#tn {{ font-size: 13px; font-weight: 600; }}
+    QLabel#ta {{ font-size: 11px; color: {c['tx3']}; }}
+    QLabel#album {{ font-size: 28px; font-weight: 800; }}
+    QLabel#patVar {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 6px; padding: 3px 7px; }}
+    QFrame#scanCard {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 12px; }}
+    QFrame#scanCard:hover {{ border-color: {c['tx3']}; }}
+    QFrame#scanCard[on="true"] {{ border: 1px solid {c['acc']}; }}
+    QLabel#scanThumb {{ background: {c['card2']}; border: 0; border-top-left-radius: 11px;
+        border-top-right-radius: 11px; border-bottom: 1px solid {c['line']}; color: {c['tx3']}; font-size: 11px;
+        font-weight: 600; }}
+    QLabel#scanName {{ font-size: 12.5px; font-weight: 600; }}
+    QLabel#scanMeta {{ font-size: 11px; color: {c['tx3']}; }}
+    QLabel#scanTag {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 5px; color: {c['tx2']};
+        padding: 2px 6px; }}
+    QFrame#doneWin {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 16px; }}
+    QFrame#doneWin QLabel {{ background: transparent; }}
     QWidget#scrim {{ background: rgba(0,0,0,0.55); }}
     QFrame#modal {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 16px; }}
     QFrame#modal QLabel {{ background: transparent; }}

@@ -89,6 +89,117 @@ class ChevronBar(QWidget):
                 x += step
 
 
+class Eq(QWidget):
+    """Board .eq: three 3 px bars bouncing 3→14 px (0.8 s alternate, 0.2 s offsets); stops when hidden."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(14, 14)
+        self._p = 0.0
+        self._anim = motion.loop(self, 800, self._step)
+        self._anim.setLoopCount(-1)
+
+    def start(self):
+        if theme.animations_enabled() and self._anim.state() != self._anim.State.Running:
+            self._anim.start()
+        self.update()
+
+    def stop(self):
+        self._anim.stop()
+
+    def _step(self, v):
+        self._p = v
+        self.update()
+
+    def hideEvent(self, e):
+        self._anim.stop()
+        super().hideEvent(e)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.start()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(theme.C['acc']))
+        for i in range(3):
+            t = (self._p + i * 0.25) % 1.0
+            tri = 1 - abs(2 * t - 1)  # 0→1→0 = alternate
+            h = 3 + 11 * tri if self._anim.state() == self._anim.State.Running else 14
+            p.drawRoundedRect(QRectF(i * 5, 14 - h, 3, h), 1, 1)
+
+
+class Radar(QWidget):
+    """Board .radar: 56 px ring with two faint inner rings, a conic sweep turning once per 1.4 s while scanning."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(56, 56)
+        self.scanning = False
+        self._angle = 0.0
+        self._anim = motion.loop(self, 1400, self._step)
+
+    def set_scanning(self, on):
+        self.scanning = on
+        if on and theme.animations_enabled():
+            self._anim.start()
+        else:
+            self._anim.stop()
+        self.update()
+
+    def _step(self, v):
+        self._angle = v * 360
+        self.update()
+
+    def hideEvent(self, e):
+        self._anim.stop()
+        super().hideEvent(e)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self.scanning and theme.animations_enabled():
+            self._anim.start()
+
+    def paintEvent(self, _):
+        from PySide6.QtGui import QConicalGradient
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        clip = QPainterPath()
+        clip.addEllipse(r)
+        p.setClipPath(clip)
+        acc = QColor(theme.C['acc'])
+        if self.scanning:
+            g = QConicalGradient(r.center(), -self._angle + 90)
+            a = QColor(acc)
+            a.setAlphaF(0.45)
+            z = QColor(acc)
+            z.setAlphaF(0.0)
+            g.setColorAt(0.0, a)
+            g.setColorAt(0.25, z)
+            g.setColorAt(1.0, z)
+            p.fillPath(clip, g)
+        ring = QColor(acc)
+        ring.setAlphaF(0.12)
+        p.setClipping(False)
+        p.setPen(QPen(ring, 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        c = r.center()
+        for k in (0.30, 0.60):
+            p.drawEllipse(c, r.width() / 2 * k * 2 / 2 * 1.0, r.height() / 2 * k * 2 / 2 * 1.0)
+        p.setPen(QPen(QColor(theme.C['line']), 1))
+        p.drawEllipse(r)
+        p.setPen(QPen(acc, 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        u = self.width() / 24 * 0.75
+        ox, oy = c.x() - 9 * u, c.y() - 9 * u
+        for y0 in (6, 13):
+            path = QPainterPath(QPointF(ox + 6 * u, oy + y0 * u))
+            path.lineTo(ox + 12 * u, oy + (y0 + 5) * u)
+            path.lineTo(ox + 18 * u, oy + y0 * u)
+            p.drawPath(path)
+
+
 class ElideLabel(QLabel):
     """One-line label that ends with '…' when narrower than its text (board: text-overflow: ellipsis);
     the full text stays in the tooltip."""
@@ -340,6 +451,8 @@ ICONS = {
     'link': 'M10 14 L14 10 M8 12 L5 15 L5 18 L6 19 L9 19 L12 16 M16 12 L19 9 L19 6 L18 5 L15 5 L12 8',
     'chev': 'M6 9 L12 15 L18 9',
     'moon': 'M21 12.8 L18 16 L13 18 L8 16 L5 12 L5 7 L8 4 L11 3 L10 8 L12 12 L16 13 L21 12.8',
+    'check': 'M5 12.5 L9.5 17 L19 7.5',
+    'doc': 'M14 3 L6 3 L4 5 L4 19 L6 21 L18 21 L20 19 L20 9 L14 3 M14 3 L14 9 L20 9',
     'bolt': 'M13 2 L4 14 L11 14 L10 22 L19 10 L12 10 L13 2',
     'search': 'M16 16 L21 21',
     'sun': 'M12 2 L12 4 M12 20 L12 22 M2 12 L4 12 M20 12 L22 12 M5 5 L6.5 6.5 M17.5 17.5 L19 19 M5 19 L6.5 17.5 M17.5 6.5 L19 5',

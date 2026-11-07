@@ -15,6 +15,8 @@ from ui import motion, theme
 from ui.add_dialog import AddDialog
 from ui.detail_drawer import DetailDrawer
 from ui.settings_page import SettingsPage, segmented
+from ui.music_page import MusicPage, board_demo as music_demo
+from ui.scan_page import ScanPage
 from ui.stats_page import StatsPage, board_demo
 from ui.widgets import ChevronBar, ElideLabel, Rail, Ring, Sparkline, StackBar, WeekBars, icon_pixmap, tile
 
@@ -625,8 +627,14 @@ class MainWindow(QWidget):
         self.stats.toggle_theme.connect(flip)
         self.stats.range_changed.connect(lambda r: self.stats.show_data(board_demo(r)))
         self.stack.addWidget(self.stats)
+        self.music = MusicPage()
+        self.music.toggle_theme.connect(flip)
+        self.stack.addWidget(self.music)
+        self.scan = ScanPage()
+        self.scan.toggle_theme.connect(flip)
+        self.stack.addWidget(self.scan)
         self.placeholders = {}
-        for key, label in [p for p in PAGES[1:-1] if p[0] != 'stats']:
+        for key, label in [p for p in PAGES[1:-1] if p[0] not in ('stats', 'music', 'scan')]:
             ph = QLabel(f'{label} — sonraki dilimde')
             ph.setAlignment(Qt.AlignmentFlag.AlignCenter)
             ph.setProperty('role', 'muted')
@@ -681,6 +689,7 @@ class MainWindow(QWidget):
         self.update()
 
     def go(self, key):
-        w = {'queue': self.queue_page, 'settings': self.settings, 'stats': self.stats}.get(key) or self.placeholders[key]
+        w = {'queue': self.queue_page, 'settings': self.settings, 'stats': self.stats, 'music': self.music,
+             'scan': self.scan}.get(key) or self.placeholders[key]
         self.stack.setCurrentWidget(w)
         motion.slide_in(w)
