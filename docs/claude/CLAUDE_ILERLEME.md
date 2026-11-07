@@ -26,6 +26,16 @@ Sözleşme + GPT görevi: `docs/gpt/1.1.0-genel-site.md`.
 ### GPT işleri (Python) — bkz. sözleşme
 - [ ] `/stream-formats`, `/stream-download`, SSRF koruması, Referer/Origin, testler
 
+### Durum (7 Kas, devir notu)
+- [x] GPT Python tarafı: PR #35 (`codex/1.1.0-genel-site`, commit 3441109). Verify run 42378039846 — son bakışta **kuyrukta**.
+  Sınır (GPT): yeni güvenli yolda canlı yayın ve bölüm kesme yok → kullanıcıya soruldu, cevap yok.
+- [x] Claude eklenti + belgeler commit `cbfe6fb`, `origin/claude/1.1.0-genel-site`'a push edildi (kullanıcı onayıyla). PR yok.
+- [x] GPT'ye "2.0.0'a başlama, yalnız oku" düzeltmesi kullanıcı tarafından gönderildi.
+- [ ] Verify sonucu → geçerse birleştirme dalı (PR #35 + bu dal), aşağıdaki adımlar. Başarısızsa hata incelenir.
+- Git kimliği bu klasörde yok: commit `-c user.name/-c user.email` ile, `../SDM` son commit yazarından.
+- Hız ölçüm betikleri yalnız eski oturum scratchpad'indeydi (`bench/`); kaybolmuş olabilir → `SONRAKI_SURUM_IS_TANIMLARI.md` "Ölçüm düzeneği"ne göre yeniden yazılır.
+- Bekleyen kullanıcı onayları: adil ölçüm (Prism portable + 6–8 GB), canlı yayın/bölüm kesme sınırı, `.claude/settings.local.json` elle düzeltme.
+
 ### Sıradaki adım
 GPT teslimi → birleştirme dalı: sürüm 1.1.0 (`app_version.py`, `extension/manifest.json`, `package.json`),
 SOURCE-MANIFEST, uçtan uca deneme (eklenti → gerçek `/stream-*` → yerel HLS), PR. Commit/push kullanıcı isteyince.
