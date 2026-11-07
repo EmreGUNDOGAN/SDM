@@ -90,6 +90,14 @@ Prism'in motoru (§4.2) tek kaynak tasarım olarak alınır; Python'da `requests
   başlar); reddedilen bağlantı üstel beklemeyle sonra yeniden denenir. Tek bağlantı bile açılamıyorsa normal hata.
 - **Bitti:** `limit4` senaryosunda 503 sayısı ilk indirmeden sonra ~0; OVH gerçek hat testi **tamamlanıyor**.
 
+### A5b. Bölüm indirmeyi (FFmpeg) ortak bütçeye bağlama
+- **Neden:** "Zaman aralığı indir" ağa FFmpeg ile doğrudan çıkıyor; A5'in ana makine bütçesini görmüyor.
+  Aynı siteden başka indirme sürerken sınırı aşabilir. (GPT A8+A5 sırasında buldu; A5 dalının kapsamı dışında.)
+- **Nasıl:** FFmpeg işi başlamadan önce o ana makineden açacağı akış sayısı kadar (video+ses = 2) bütçe yeri ayırır,
+  iş bitince ya da hata verince bırakır. Yer yoksa A5 kuralıyla bekler; bütçe 0 iken bağlantı açılmaz.
+- **Bitti:** birim test: sınır 2 olan sitede bir Range indirmesi sürerken bölüm indirme beklemeye geçiyor,
+  Range bitince başlıyor; sayaç işten sonra sıfıra dönüyor.
+
 ### A6. Yavaş bağlantıyı atıp yeniden açma
 - **Neden:** Kötü bir TCP yolu tüm indirmeyi uzatıyor. (Fikir: Mister DM; kendi ölçümleri 14 sn → ~2 sn.)
 - **Nasıl:** Bir bağlantı belli süreden sonra diğerlerinin ortancasının çok altındaysa (ör. ¼) ve önemli iş kaldıysa
