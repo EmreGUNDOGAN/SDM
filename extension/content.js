@@ -1,5 +1,6 @@
 (() => {
-  if (window.top !== window || document.getElementById('sdm-video-overlay')) return;
+  // Runs in every frame: film sites embed their player from another address.
+  if (document.getElementById('sdm-video-overlay')) return;
   const host = document.createElement('div');
   host.id = 'sdm-video-overlay';
   host.lang = 'tr';  // Yörünge's uppercase needs Turkish casing: 'İLE', not 'ILE'
@@ -100,6 +101,13 @@
     const artist = text('.byline').split('•')[0].trim();
     return {title: text('.title') || document.title.replace(/ - YouTube Music$/, ''), artist, cover: bar?.querySelector('img.image')?.src || ''};
   }
+  // Known sites send their page address; any other site downloads the stream its tab loaded (background.js).
+  const STREAM = !/(^|\.)(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|tiktok\.com|instagram\.com|x\.com|twitter\.com|facebook\.com|twitch\.tv|soundcloud\.com)$/i.test(location.hostname);
+  let tabMedia = false;
+  // Also registers this frame's address, the Referer for streams it loads.
+  function refreshMedia() {
+    chrome.runtime.sendMessage({type: 'stream-state'}).then(reply => { tabMedia = reply?.result?.media > 0; position(); }).catch(() => {});
+  }
   const NOTE = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
   const BITRATE_NOTES = {320: 'en yüksek', 192: 'önerilen', 128: 'küçük dosya'};
   async function send(message) {
@@ -117,7 +125,8 @@
       if (busy) return;
       busy = true; button.disabled = true; status.textContent = 'SDM’ye gönderiliyor…';
       try {
-        await send({type: 'download', url: pageUrl(), height, audio,filesize,title:root.getElementById('title').textContent});
+        await send(STREAM ? {type: 'stream-download', height: height || 0, audio, filesize}
+          : {type: 'download', url: pageUrl(), height, audio,filesize,title:root.getElementById('title').textContent});
         status.textContent = 'SDM’de indirme seçim penceresi açıldı.';
         panel.hidden = true;
       } catch(error) { status.textContent = error.message; }
@@ -172,7 +181,7 @@
     panel.hidden = false; choices.replaceChildren();setMode('video');
     status.textContent = 'Videodaki kullanılabilir kaliteler alınıyor…'; toggle.disabled = true;
     try {
-      const info = await send({type: 'formats', url: pageUrl()});
+      const info = await send(STREAM ? {type: 'stream-formats'} : {type: 'formats', url: pageUrl()});
       if (info.design) applyDesign(info.design);
       root.getElementById('title').textContent = info.title;
       const preferred=info.qualities.find(q=>q.height===1080)||info.qualities.find(q=>q.height<=1080)||info.qualities[0];
@@ -190,9 +199,13 @@
   chrome.runtime.onMessage.addListener(message=>{
     if(message.type==='sdm-open-picker') {panel.hidden=true;openPicker();}
     if(message.type==='sdm-error') {panel.hidden=false;status.textContent=message.message;}
+    if(message.type==='sdm-media' && !tabMedia) {tabMedia=true;position();}
   });
   function position() {
-    if (previousUrl !== pageUrl()) { panel.hidden = true; previousUrl = pageUrl(); }
+    if (previousUrl !== pageUrl()) {
+      panel.hidden = true; previousUrl = pageUrl();
+      if (STREAM) { tabMedia = false; refreshMedia(); }  // background forgets a tab's media on navigation
+    }
     if (MUSIC) {
       // Songs often play behind cover art with no visible <video>; anchor above the player bar.
       const page = musicPage();
@@ -214,8 +227,18 @@
       return r.width > 180 && r.height > 100 && r.bottom > 0 && r.top < innerHeight;
     });
     videos.sort((a,b) => b.clientWidth*b.clientHeight - a.clientWidth*a.clientHeight);
-    if (!videos.length) { host.style.display = 'none'; return; }
-    const r = videos[0].getBoundingClientRect();
+    // Players drawn without a page <video> (canvas, closed shadow roots): once the
+    // tab loaded a stream, the top page anchors to its largest embed or its own corner.
+    let anchor = videos[0];
+    if (!anchor && STREAM && tabMedia && window.top === window) {
+      const frames = [...document.querySelectorAll('iframe')].filter(frame => {
+        const r = frame.getBoundingClientRect();
+        return r.width > 180 && r.height > 100 && r.bottom > 0 && r.top < innerHeight;
+      }).sort((a,b) => b.clientWidth*b.clientHeight - a.clientWidth*a.clientHeight);
+      anchor = frames[0] || document.documentElement;
+    }
+    if (!anchor) { host.style.display = 'none'; return; }
+    const r = anchor === document.documentElement ? {top: 0, right: innerWidth} : anchor.getBoundingClientRect();
     host.style.display = 'block';
     host.style.top = Math.max(8, r.top + 12) + 'px';
     host.style.right = Math.max(8, innerWidth - r.right + 12) + 'px';
