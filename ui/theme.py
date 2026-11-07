@@ -116,6 +116,14 @@ def qss() -> str:
     QFrame#savebar {{ background: {c['tx']}; border-radius: 14px; }}
     QLabel#saveText {{ color: {c['bg']}; font-weight: 600; }}
     QPushButton#saveGhost {{ background: transparent; color: {c['bg']}; border-color: transparent; }}
+    QLabel#h1 {{ font-size: 22px; font-weight: 700; }}
+    QLabel#axis {{ font-size: 10.5px; color: {c['tx3']}; }}
+    QFrame#siteRow {{ border-radius: 8px; background: transparent; }}
+    QFrame#siteRow:hover {{ background: {c['card2']}; }}
+    QFrame#rec {{ background: transparent; }}
+    QFrame#searchWrap {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 19px; }}
+    QFrame#searchWrap:focus-within {{ border-color: {c['acc']}; }}
+    QLineEdit#search {{ background: transparent; border: 0; color: {c['tx']}; min-height: 34px; }}
     QFrame#drawer {{ background: {c['card']}; border-left: 1px solid {c['line']}; }}
     QFrame#dsec {{ border-top: 1px solid {c['line']}; background: transparent; }}
     QFrame#drawerFoot {{ border-top: 1px solid {c['line']}; background: {c['card']}; }}

@@ -1,7 +1,7 @@
 """Kargo Terminali building blocks: chevron progress bar, rail, KPI tile, sparkline."""
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import QButtonGroup, QFrame, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
 from ui import motion, theme
 
@@ -87,6 +87,34 @@ class ChevronBar(QWidget):
                 chevron.closeSubpath()
                 p.drawPath(chevron)
                 x += step
+
+
+class ElideLabel(QLabel):
+    """One-line label that ends with '…' when narrower than its text (board: text-overflow: ellipsis);
+    the full text stays in the tooltip."""
+
+    def __init__(self, text='', parent=None):
+        super().__init__(parent)
+        self._full = ''
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setText(text)
+
+    def setText(self, text):
+        self._full = text
+        self.setToolTip(text)
+        self._apply()
+
+    def text(self):
+        return self._full
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._apply()
+
+    def _apply(self):
+        shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight, max(0, self.width()))
+        QLabel.setText(self, shown)
 
 
 class Sparkline(QWidget):
@@ -312,11 +340,13 @@ ICONS = {
     'link': 'M10 14 L14 10 M8 12 L5 15 L5 18 L6 19 L9 19 L12 16 M16 12 L19 9 L19 6 L18 5 L15 5 L12 8',
     'chev': 'M6 9 L12 15 L18 9',
     'moon': 'M21 12.8 L18 16 L13 18 L8 16 L5 12 L5 7 L8 4 L11 3 L10 8 L12 12 L16 13 L21 12.8',
+    'bolt': 'M13 2 L4 14 L11 14 L10 22 L19 10 L12 10 L13 2',
+    'search': 'M16 16 L21 21',
     'sun': 'M12 2 L12 4 M12 20 L12 22 M2 12 L4 12 M20 12 L22 12 M5 5 L6.5 6.5 M17.5 17.5 L19 19 M5 19 L6.5 17.5 M17.5 6.5 L19 5',
 }
 ICON_ARCS = {'retry': (4, 4, 16, 16, 30, 300)}
 ICON_CIRCLES = {'music': [(6, 18, 3), (18, 16, 3)], 'scan': [(11, 11, 7)], 'settings': [(12, 12, 3)],
-                'history': [], 'note': [(6, 18, 3), (18, 16, 3)], 'sun': [(12, 12, 4.5)]}
+                'history': [], 'note': [(6, 18, 3), (18, 16, 3)], 'sun': [(12, 12, 4.5)], 'search': [(11, 11, 7)]}
 
 
 def stroke_width(key):

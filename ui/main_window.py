@@ -14,7 +14,8 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QGridLayout, 
 from ui import motion, theme
 from ui.detail_drawer import DetailDrawer
 from ui.settings_page import SettingsPage, segmented
-from ui.widgets import ChevronBar, Rail, Ring, Sparkline, StackBar, WeekBars, icon_pixmap, tile
+from ui.stats_page import StatsPage, board_demo
+from ui.widgets import ChevronBar, ElideLabel, Rail, Ring, Sparkline, StackBar, WeekBars, icon_pixmap, tile
 
 PAGES = [('queue', 'Kuyruk'), ('history', 'Geçmiş'), ('music', 'Müzik'), ('scan', 'Tarayıcı'),
          ('stats', 'İstatistik'), ('settings', 'Ayarlar')]
@@ -119,9 +120,9 @@ class QueueRow(QFrame):
         nb = QVBoxLayout(name_box)
         nb.setContentsMargins(0, 0, 0, 0)
         nb.setSpacing(1)
-        self.name = QLabel()
+        self.name = ElideLabel()
         self.name.setObjectName('nm')
-        self.site = QLabel()
+        self.site = ElideLabel()
         self.site.setObjectName('site')
         nb.addStretch(1)  # name + site sit together in the middle (board .nm/.site, no gap)
         nb.addWidget(self.name)
@@ -603,17 +604,28 @@ class MainWindow(QWidget):
         outer.addWidget(self.rail)
         main = QVBoxLayout()
         main.setSpacing(0)
-        self.top = TopBar()
-        self.top.toggle_theme.connect(lambda: self.apply_look('dark' if theme.C['bg'] == theme.LIGHT['bg'] else 'light'))
-        main.addWidget(self.top)
+        self.top = TopBar()  # board 3b header: only on the queue page (other boards have their own headers)
+        flip = lambda: self.apply_look('dark' if theme.C['bg'] == theme.LIGHT['bg'] else 'light')  # noqa: E731
+        self.top.toggle_theme.connect(flip)
         self.stack = QStackedWidget()
         self.queue = QueuePage()
-        self.stack.addWidget(self.queue)
+        self.queue_page = QWidget()
+        ql = QVBoxLayout(self.queue_page)
+        ql.setContentsMargins(0, 0, 0, 0)
+        ql.setSpacing(0)
+        ql.addWidget(self.top)
+        ql.addWidget(self.queue, 1)
+        self.stack.addWidget(self.queue_page)
         self.settings = SettingsPage(dict(DEFAULT_SETTINGS))
         self.stack.addWidget(self.settings)
         self.settings.look_changed.connect(self.apply_look)
+        self.settings.toggle_theme.connect(flip)
+        self.stats = StatsPage()
+        self.stats.toggle_theme.connect(flip)
+        self.stats.range_changed.connect(lambda r: self.stats.show_data(board_demo(r)))
+        self.stack.addWidget(self.stats)
         self.placeholders = {}
-        for key, label in PAGES[1:-1]:
+        for key, label in [p for p in PAGES[1:-1] if p[0] != 'stats']:
             ph = QLabel(f'{label} — sonraki dilimde')
             ph.setAlignment(Qt.AlignmentFlag.AlignCenter)
             ph.setProperty('role', 'muted')
@@ -662,6 +674,6 @@ class MainWindow(QWidget):
         self.update()
 
     def go(self, key):
-        w = {'queue': self.queue, 'settings': self.settings}.get(key) or self.placeholders[key]
+        w = {'queue': self.queue_page, 'settings': self.settings, 'stats': self.stats}.get(key) or self.placeholders[key]
         self.stack.setCurrentWidget(w)
         motion.slide_in(w)

@@ -97,9 +97,14 @@ class SettingsPage(QWidget):
         super().__init__()
         self.saved_values = dict(values)
         self.cur = dict(values)
-        outer = QHBoxLayout(self)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._header())  # board E1: own header (title, search, theme) — no paste bar here
+        outer = QHBoxLayout()
         outer.setContentsMargins(16, 12, 16, 16)
         outer.setSpacing(20)
+        root.addLayout(outer, 1)
         secs = QVBoxLayout()
         secs.setSpacing(2)
         self.sec_group = QButtonGroup(self)
@@ -130,6 +135,42 @@ class SettingsPage(QWidget):
         outer.addLayout(right, 1)
         self._sync_controls()
         self.show_section('dl')
+
+    toggle_theme = Signal()
+
+    def _header(self):
+        from PySide6.QtWidgets import QLineEdit
+        from ui.widgets import icon_pixmap
+        top = QFrame()
+        top.setObjectName('top')
+        top.setFixedHeight(62)
+        lay = QHBoxLayout(top)
+        lay.setContentsMargins(16, 10, 16, 10)
+        lay.setSpacing(10)
+        title = QLabel('Ayarlar')
+        title.setObjectName('h1')
+        lay.addWidget(title)
+        lay.addStretch(1)
+        box = QFrame()
+        box.setObjectName('searchWrap')
+        box.setFixedSize(260, 38)
+        bl = QHBoxLayout(box)
+        bl.setContentsMargins(12, 0, 12, 0)
+        bl.setSpacing(8)
+        icon = QLabel()
+        icon.setPixmap(icon_pixmap('search', theme.C['tx3'], 15))
+        self.search = QLineEdit()
+        self.search.setObjectName('search')
+        self.search.setPlaceholderText('Ayarlarda ara')
+        self.search.setAccessibleName('Ayarlarda ara')
+        bl.addWidget(icon)
+        bl.addWidget(self.search, 1)
+        lay.addWidget(box)
+        from ui.main_window import icon_button
+        self.theme_btn = icon_button('moon', 'Açık / koyu tema')
+        self.theme_btn.clicked.connect(self.toggle_theme.emit)
+        lay.addWidget(self.theme_btn)
+        return top
 
     # ---- panes ----
     def _pane(self, key, label):

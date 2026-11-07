@@ -76,7 +76,7 @@ def main():
     def finish():
         try:
             w.rail.buttons['stats'].click()
-            assert w.stack.currentWidget() is w.placeholders['stats']
+            assert w.stack.currentWidget() is w.stats
             w.rail.buttons['queue'].click()
         except Exception as e:  # a failure inside the event loop must still end the test
             failed.append(e)
