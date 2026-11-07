@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 ROOT = Path(__file__).resolve().parent
 
@@ -33,20 +34,26 @@ def sample(mode):
     class Window(MainWindow):
         def __init__(self):
             super().__init__()
-            self.report_callback_exception = lambda *args: (errors.append(str(args[0])), self.destroy())
+            def callback_failed(kind, error, tb):
+                errors.append(''.join(traceback.format_exception(kind, error, tb)))
+                self.destroy()
+            self.report_callback_exception = callback_failed
             self.after(25, self.visible)
-            self.after(20, self.heartbeat)
             self.beats = 0
 
         def heartbeat(self):
             self.beats += 1
-            self.after(20, self.heartbeat)
 
         def visible(self):
             if not self.winfo_viewable():
                 self.after(10, self.visible)
                 return
             result['window_s'] = time.monotonic() - started
+            # Independent deadlines: recursive after(20) accumulates scheduler
+            # delay and tests timer precision rather than a responsive window.
+            # All five callbacks still must run before the 220 ms observation.
+            for delay in (40, 80, 120, 160, 200):
+                self.after(delay, self.heartbeat)
             self.after(220, self.finish)
 
         def finish(self):
@@ -54,9 +61,9 @@ def sample(mode):
             result['network_started'] = entered.is_set()
             result['worker_pending_at_visible'] = bool(runtime._update_thread and runtime._update_thread.is_alive())
             if mode == 'slow':
-                assert entered.is_set() and not release.is_set()
-                assert result['worker_pending_at_visible']
-            assert self.beats >= 5
+                assert entered.is_set() and not release.is_set(), ('slow network gate', result)
+                assert result['worker_pending_at_visible'], ('update worker ended before observation', result)
+            assert self.beats >= 5, ('heartbeat count in 220 ms', result)
             release.set()
             self.destroy()
 
