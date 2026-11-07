@@ -118,7 +118,7 @@ class Sparkline(QWidget):
 
 
 class Ring(QWidget):
-    """Line-usage ring: fraction animates; value text in the middle (mono)."""
+    """Board 3b ring: 118 px, r 48, stroke 9, round cap; centre = total speed + 'MB/SN' label."""
 
     def __init__(self, size=118, parent=None):
         super().__init__(parent)
@@ -129,6 +129,7 @@ class Ring(QWidget):
     def set_value(self, fraction: float, text: str):
         self.text = text
         motion.animate(self, self._shown, max(0.0, min(1.0, fraction)), 500, self._set)
+        self.update()
 
     def _set(self, v):
         self._shown = v
@@ -137,24 +138,35 @@ class Ring(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(6, 6, -6, -6)
+        c = self.width() / 2
+        r = QRectF(c - 48, c - 48, 96, 96)
         p.setPen(QPen(QColor(theme.C['track']), 9))
         p.drawEllipse(r)
-        p.setPen(QPen(QColor(theme.C['acc']), 9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawArc(r, 90 * 16, int(-360 * 16 * self._shown))
+        if self._shown > 0:
+            p.setPen(QPen(QColor(theme.C['acc']), 9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawArc(r, 90 * 16, int(-360 * 16 * self._shown))
         p.setPen(QColor(theme.C['tx']))
-        p.setFont(theme.mono(20, True))
-        p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.text)
+        p.setFont(theme.mono(22, True))
+        p.drawText(QRectF(0, c - 20, self.width(), 26), Qt.AlignmentFlag.AlignCenter, self.text)
+        f = theme.base_font()
+        f.setPixelSize(9)
+        f.setBold(True)
+        f.setLetterSpacing(f.SpacingType.AbsoluteSpacing, 1)
+        p.setFont(f)
+        p.setPen(QColor(theme.C['tx3']))
+        p.drawText(QRectF(0, c + 8, self.width(), 14), Qt.AlignmentFlag.AlignCenter, 'MB/SN')
 
 
 class WeekBars(QWidget):
-    """Last-7-days bars; hover shows the value as tooltip; today is solid accent."""
+    """Board 3b week: 96 px tall, gap 7, bars max 78 px, radius 5/5/2/2, 45% accent (today solid);
+    hover highlights the bar and shows its value in a dark pill above it."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedHeight(110)
+        self.setFixedHeight(106)  # 10 px top margin + 96 px area
         self.setMouseTracking(True)
         self.days: list[tuple[str, float]] = []
+        self.hover = -1
 
     def set_days(self, days):
         self.days = list(days)
@@ -163,31 +175,53 @@ class WeekBars(QWidget):
     def _bar_rects(self):
         n = len(self.days) or 1
         top = max((v for _, v in self.days), default=1) or 1
-        bw = self.width() / n
+        bw = (self.width() - 7 * (n - 1)) / n
+        base = self.height() - 17  # label row (10 px text + 5 px gap)
         for i, (_, v) in enumerate(self.days):
-            h = max(6.0, 80 * v / top)
-            yield i, QRectF(i * bw + 4, 86 - h, bw - 8, h)
+            h = max(6.0, 78 * v / top)
+            yield i, QRectF(i * (bw + 7), base - h, bw, h)
 
     def mouseMoveEvent(self, e):
+        hit = -1
         for i, r in self._bar_rects():
-            if r.adjusted(-4, -86, 4, 24).contains(e.position()):
-                self.setToolTip(f'{self.days[i][0]}: {self.days[i][1]:.1f} GB')
-                return
-        self.setToolTip('')
+            if r.x() <= e.position().x() <= r.right():
+                hit = i
+        if hit != self.hover:
+            self.hover = hit
+            self.update()
+
+    def leaveEvent(self, _):
+        self.hover = -1
+        self.update()
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         acc = QColor(theme.C['acc'])
+        small = theme.base_font()
+        small.setPixelSize(10)
+        small.setBold(True)
         for i, r in self._bar_rects():
             c = QColor(acc)
-            c.setAlphaF(1.0 if i == len(self.days) - 1 else 0.45)
+            c.setAlphaF(1.0 if i in (len(self.days) - 1, self.hover) else 0.45)
+            path = QPainterPath()
+            path.addRoundedRect(r, 5, 5)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(c)
-            p.drawRoundedRect(r, 4, 4)
+            p.drawPath(path)
             p.setPen(QColor(theme.C['tx3']))
-            p.setFont(theme.base_font())
-            p.drawText(QRectF(r.x() - 6, 92, r.width() + 12, 16), Qt.AlignmentFlag.AlignCenter, self.days[i][0])
+            p.setFont(small)
+            p.drawText(QRectF(r.x() - 8, self.height() - 12, r.width() + 16, 12), Qt.AlignmentFlag.AlignCenter,
+                       self.days[i][0])
+            if i == self.hover:
+                tip = f'{self.days[i][1]:.1f} GB'
+                p.setFont(theme.mono(10, True))
+                w = p.fontMetrics().horizontalAdvance(tip) + 12
+                box = QRectF(r.center().x() - w / 2, r.y() - 24, w, 19)
+                p.setBrush(QColor(theme.C['tx']))
+                p.drawRoundedRect(box, 6, 6)
+                p.setPen(QColor(theme.C['bg']))
+                p.drawText(box, Qt.AlignmentFlag.AlignCenter, tip)
 
 
 class StackBar(QWidget):
@@ -207,15 +241,16 @@ class StackBar(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         clip = QPainterPath()
-        clip.addRoundedRect(QRectF(self.rect()), 5, 5)
+        clip.addRoundedRect(QRectF(self.rect()), 5, 5)  # pill ends (radius 99 → half height)
         p.setClipPath(clip)
         p.setPen(Qt.PenStyle.NoPen)
+        gaps = 2 * (len(self.parts) - 1)
         x = 0.0
         for v, key in self.parts:
-            w = self.width() * v / total
+            w = (self.width() - gaps) * v / total
             p.setBrush(QColor(theme.C[key]))
-            p.drawRect(QRectF(x, 0, max(0.0, w - 2), self.height()))
-            x += w
+            p.drawRect(QRectF(x, 0, w, self.height()))
+            x += w + 2
 
 
 def tile(label: str) -> tuple[QFrame, QVBoxLayout]:
@@ -270,10 +305,22 @@ ICONS = {
     'retry': 'M20 4 L20 11 L13 11',
     'folder': 'M3 7 L9 7 L11 9 L21 9 L21 19 L3 19 L3 7',
     'remove': 'M6 6 L18 18 M18 6 L6 18',
+    'video': 'M4 6 L15 6 L17 8 L17 16 L15 18 L4 18 L2 16 L2 8 L4 6 M17 10 L22 7 L22 17 L17 14',
+    'note': 'M9 18 L9 5 L21 3 L21 16',
+    'file': 'M14 3 L6 3 L4 5 L4 19 L6 21 L18 21 L20 19 L20 9 L14 3 M14 3 L14 9 L20 9',
+    'stream': 'M2 12 L5 12 L8 5 L12 19 L15 10 L17 12 L22 12',
+    'link': 'M10 14 L14 10 M8 12 L5 15 L5 18 L6 19 L9 19 L12 16 M16 12 L19 9 L19 6 L18 5 L15 5 L12 8',
+    'chev': 'M6 9 L12 15 L18 9',
+    'moon': 'M21 12.8 L18 16 L13 18 L8 16 L5 12 L5 7 L8 4 L11 3 L10 8 L12 12 L16 13 L21 12.8',
+    'sun': 'M12 2 L12 4 M12 20 L12 22 M2 12 L4 12 M20 12 L22 12 M5 5 L6.5 6.5 M17.5 17.5 L19 19 M5 19 L6.5 17.5 M17.5 6.5 L19 5',
 }
 ICON_ARCS = {'retry': (4, 4, 16, 16, 30, 300)}
 ICON_CIRCLES = {'music': [(6, 18, 3), (18, 16, 3)], 'scan': [(11, 11, 7)], 'settings': [(12, 12, 3)],
-                'history': []}
+                'history': [], 'note': [(6, 18, 3), (18, 16, 3)], 'sun': [(12, 12, 4.5)]}
+
+
+def stroke_width(key):
+    return 2.6 if key in ('chev', 'queue') else 2.2 if key in ('pause', 'play', 'retry', 'folder', 'remove') else 2.0
 
 
 def icon_pixmap(key: str, color: str, size: int = 19, dpr: float = 2.0):
@@ -284,7 +331,8 @@ def icon_pixmap(key: str, color: str, size: int = 19, dpr: float = 2.0):
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.scale(size / 24, size / 24)
-    p.setPen(QPen(QColor(color), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    p.setPen(QPen(QColor(color), stroke_width(key), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                  Qt.PenJoinStyle.RoundJoin))
     p.setBrush(Qt.BrushStyle.NoBrush)
     path = QPainterPath()
     tokens = ICONS.get(key, '').split()

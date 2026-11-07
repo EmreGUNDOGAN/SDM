@@ -1,41 +1,94 @@
-"""Main window, approved board "3b · Ana pencere" (first slice: rail, top bar, KPI tiles, queue table).
+"""Main window = approved board "3b · Ana pencere" (canvas Kompakt.dc.html), ported 1:1.
 
+Measurements come from that board: top bar (paste pill with link icon + İndir inside, speed-limit segment,
+pause-all, theme), 5 equal KPI tiles, tabs + "Bitenleri temizle", table with header row and grid
+28 | name | 150 | 112 | 74 | 58 | 92 | 72, footer line, 300–360 px side panel.
 Data arrives as plain dicts shaped like engine_contract events; this module never imports the engine.
 """
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-                               QScrollArea, QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout,
+                               QWidget)
 
 from ui import motion, theme
+from ui.settings_page import SettingsPage, segmented
 from ui.widgets import ChevronBar, Rail, Ring, Sparkline, StackBar, WeekBars, icon_pixmap, tile
-
-from ui.settings_page import SettingsPage  # noqa: E402
-
-DEFAULT_SETTINGS = dict(par=2, conn=16, limit=0, clip=True, done_toast=True, verify=True, sleep_after=False,
-                        look='dark', anim=True)
-FILTERS = {'Tümü': None, 'Sürenler': {'down', 'wait', 'paused'}, 'Bitenler': {'done'}, 'Hatalar': {'err'}}
-
-LINE_MIBS = 119.0  # 1000 Mbps line; ring shows share of it (setting later)
 
 PAGES = [('queue', 'Kuyruk'), ('history', 'Geçmiş'), ('music', 'Müzik'), ('scan', 'Tarayıcı'),
          ('stats', 'İstatistik'), ('settings', 'Ayarlar')]
-CHIP = {'down': 'İndiriliyor', 'paused': 'Duraklatıldı', 'err': 'Hata', 'done': 'Tamamlandı', 'wait': 'Sırada'}
+CHIP = {'down': 'İndiriliyor', 'paused': 'Duraklatıldı', 'err': 'Bağlantı koptu', 'done': 'Tamamlandı',
+        'wait': 'Sırada'}
 CHIP_COLOR = {'down': 'acc_tx', 'paused': 'amber', 'err': 'coral_tx', 'done': 'mint_tx', 'wait': 'tx3'}
-
-
-def fmt_size(mib: float) -> str:
-    return f'{mib / 1024:.2f} GB' if mib >= 1024 else f'{mib:.0f} MB'
-
-
+KIND_ICON = {'video': 'video', 'music': 'note', 'file': 'file', 'stream': 'stream'}
+FILTERS = {'Tümü': None, 'Sürenler': {'down', 'wait', 'paused'}, 'Bitenler': {'done'}, 'Hatalar': {'err'}}
+LIMITS = [(0, 'Sınırsız'), (10, '10'), (5, '5'), (2, '2 MB/sn')]
+# board 3b grid; None = flexible name column. Size is 124 not 112: the browser lets "1.12 GB / 1.80 GB"
+# overflow into the 12 px gap, Qt clips it, so the column carries that overflow itself.
+COLS = (28, None, 150, 124, 74, 58, 92, 72)
+LINE_MIBS = 25.0  # board 3b: ring = total / 25 MB/s (line capacity; a setting later)
+DEFAULT_SETTINGS = dict(par=2, conn=16, limit=0, clip=True, done_toast=True, verify=True, sleep_after=False,
+                        look='dark', anim=True)
 ACTION_TIPS = {'pause': 'Duraklat', 'play': 'Devam et', 'retry': 'Tekrar dene', 'folder': 'Klasörde göster',
                'remove': 'Listeden kaldır'}
 
 
+def fmt_size(mib: float) -> str:
+    return f'{mib / 1000:.2f} GB' if mib >= 1000 else f'{mib:.0f} MB'
+
+
+def fmt_time(sec: float) -> str:
+    if not sec or sec <= 0:
+        return '—'
+    m, r = int(sec // 60), int(round(sec % 60))
+    return f'{m // 60}s {m % 60}dk' if m >= 60 else f'{m}:{r:02d}'
+
+
 def row_actions(state: str) -> list:
-    """Which buttons a row shows, by state (canvas 3b)."""
     first = {'down': ['pause'], 'wait': ['pause'], 'paused': ['play'], 'err': ['retry'], 'done': ['folder']}
     return first.get(state, []) + ['remove']
+
+
+def lbl(text: str) -> QLabel:
+    w = QLabel(text.upper())
+    w.setProperty('role', 'lbl')
+    return w
+
+
+def mono_label(px, bold=False, color='tx') -> QLabel:
+    w = QLabel()
+    w.setFont(theme.mono(px, bold))
+    w.setStyleSheet(f"color: {theme.C[color]};")
+    return w
+
+
+def icon_button(key, tip, size=30, icon=16, danger=False) -> QToolButton:
+    b = QToolButton()
+    b.setObjectName('ib')
+    b.setFixedSize(size, size)
+    b.setIconSize(QSize(icon, icon))
+    b.setIcon(QIcon(icon_pixmap(key, theme.C['tx2'], icon)))
+    b.setToolTip(tip)
+    b.setAccessibleName(tip)
+    if danger:
+        b.setProperty('danger', True)
+    return b
+
+
+def grid_row(widgets, parent: QWidget) -> QHBoxLayout:
+    """Lay cells out on the COLS grid (gap 12, padding 0 12)."""
+    lay = QHBoxLayout(parent)
+    lay.setContentsMargins(12, 0, 12, 0)
+    lay.setSpacing(12)
+    for width, w in zip(COLS, widgets):
+        if width:
+            w.setFixedWidth(width)
+            lay.addWidget(w)
+        else:
+            w.setMinimumWidth(0)
+            w.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            lay.addWidget(w, 1)
+    return lay
 
 
 class QueueRow(QFrame):
@@ -44,58 +97,49 @@ class QueueRow(QFrame):
     def __init__(self, item: dict):
         super().__init__()
         self.setObjectName('qrow')
-        self.setFixedHeight(52)
-        g = QHBoxLayout(self)
-        g.setContentsMargins(12, 0, 12, 0)
-        g.setSpacing(12)
-        names = QVBoxLayout()
-        names.setSpacing(1)
+        self.setMinimumHeight(52)
+        self.id = item['id']
+        self.kind = QLabel()
+        self.kind.setObjectName('kind')
+        self.kind.setFixedSize(28, 28)
+        self.kind.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        name_box = QWidget()
+        nb = QVBoxLayout(name_box)
+        nb.setContentsMargins(0, 0, 0, 0)
+        nb.setSpacing(1)
         self.name = QLabel()
-        self.name.setStyleSheet('font-weight: 600;')
+        self.name.setObjectName('nm')
         self.site = QLabel()
-        self.site.setProperty('role', 'muted')
-        self.site.setStyleSheet('font-size: 11px;')
-        names.addWidget(self.name)
-        names.addWidget(self.site)
-        g.addLayout(names, 5)
-        # fixed column widths (canvas 3b grid) keep every row aligned
-        prog_box = QWidget()
-        prog_box.setFixedWidth(160)
-        prog = QVBoxLayout(prog_box)
-        prog.setContentsMargins(0, 0, 0, 0)
-        prog.setSpacing(4)
-        prog.addStretch(1)
+        self.site.setObjectName('site')
+        nb.addWidget(self.name)
+        nb.addWidget(self.site)
+        prog = QWidget()
+        pl = QVBoxLayout(prog)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(4)
         self.bar = ChevronBar()
-        self.pct = QLabel()
-        self.pct.setFont(theme.mono(11))
-        prog.addWidget(self.bar)
-        prog.addWidget(self.pct)
-        prog.addStretch(1)
-        g.addWidget(prog_box)
-        self.size = QLabel()
-        self.speed = QLabel()
-        self.size.setFixedWidth(150)
-        self.speed.setFixedWidth(84)
-        for w in (self.size, self.speed):
-            w.setFont(theme.mono(12))
-        g.addWidget(self.size)
-        g.addWidget(self.speed)
+        self.pct = mono_label(11, color='tx2')
+        pl.addStretch(1)
+        pl.addWidget(self.bar)
+        pl.addWidget(self.pct)
+        pl.addStretch(1)
+        self.size = mono_label(12, color='tx2')
+        self.speed = mono_label(12, color='tx2')
+        self.eta = mono_label(12, color='tx2')
         chip_box = QWidget()
-        chip_box.setFixedWidth(100)
         cb = QHBoxLayout(chip_box)
         cb.setContentsMargins(0, 0, 0, 0)
         self.chip = QLabel()
         self.chip.setFixedHeight(20)
         cb.addWidget(self.chip, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        g.addWidget(chip_box)
+        cb.addStretch(1)
         self.acts = QWidget()
-        self.acts.setFixedWidth(72)
         self.acts_layout = QHBoxLayout(self.acts)
         self.acts_layout.setContentsMargins(0, 0, 0, 0)
-        self.acts_layout.setSpacing(2)
-        g.addWidget(self.acts)
-        self.id = item['id']
+        self.acts_layout.setSpacing(1)
+        grid_row([self.kind, name_box, prog, self.size, self.speed, self.eta, chip_box, self.acts], self)
         self._shown_actions = None
+        self.state = None
         self.update_item(item)
 
     def _build_actions(self, state):
@@ -104,39 +148,52 @@ class QueueRow(QFrame):
             return
         self._shown_actions = keys
         while self.acts_layout.count():
-            self.acts_layout.takeAt(0).widget().deleteLater()
+            w = self.acts_layout.takeAt(0).widget()
+            if w:
+                w.deleteLater()
         self.acts_layout.addStretch(1)
         for key in keys:
-            b = QToolButton()
+            b = icon_button(key, ACTION_TIPS[key], 30, 14, danger=key == 'remove')
             b.setObjectName('rowAct')
-            b.setIcon(QIcon(icon_pixmap(key, theme.C['coral_tx' if key == 'remove' else 'tx2'], 15)))
-            b.setIconSize(QSize(15, 15))
-            b.setFixedSize(30, 30)
-            b.setToolTip(ACTION_TIPS[key])
-            b.setAccessibleName(ACTION_TIPS[key])
-            if key == 'remove':
-                b.setProperty('danger', True)
             b.clicked.connect(lambda _=False, k=key: self.action.emit(self.id, k))
             self.acts_layout.addWidget(b)
 
     def update_item(self, it: dict):
+        st = it['state']
+        self.kind.setPixmap(icon_pixmap(KIND_ICON.get(it.get('kind', 'file'), 'file'), theme.C['tx2'], 15))
         self.name.setText(it['name'])
         self.site.setText(f"{it['site']} · {it.get('fmt', '')}")
         frac = it['done'] / it['size'] if it['size'] else 0
-        self.bar.set_progress(frac, it['state'], it.get('speed', 0))
-        self.pct.setText(f'{frac * 100:.0f}%')
-        self.size.setText(fmt_size(it['size']) if it['state'] == 'done'
-                          else f"{fmt_size(it['done'])} / {fmt_size(it['size'])}")
-        self.speed.setText(f"{it['speed']:.1f} MB/sn" if it['state'] == 'down' else '—')
-        col = theme.C[CHIP_COLOR[it['state']]]
-        self.chip.setText(CHIP[it['state']])
-        self.chip.setStyleSheet(f'color: {col}; border: 1px solid {col}; border-radius: 9px; padding: 1px 8px;'
+        self.bar.set_progress(frac, st, it.get('speed', 0))
+        self.pct.setText(f'{int(frac * 100)}%')
+        self.size.setText(fmt_size(it['size']) if st == 'done' else f"{fmt_size(it['done'])} / {fmt_size(it['size'])}")
+        speed = it.get('speed', 0)
+        self.speed.setText(f'{speed:.1f} MB/sn' if st == 'down' else '—')
+        self.eta.setText(fmt_time((it['size'] - it['done']) / speed) if st == 'down' and speed else '—')
+        col = theme.C[CHIP_COLOR[st]]
+        self.chip.setText(CHIP[st])
+        self.chip.setStyleSheet(f'color: {col}; border: 1px solid {col}; border-radius: 10px; padding: 1px 8px;'
                                 'font-size: 10.5px; font-weight: 700;')
-        self.state = it['state']
-        self._build_actions(it['state'])
+        if st != self.state:
+            self.state = st
+            self.setProperty('err', st == 'err')
+            self.style().unpolish(self)
+            self.style().polish(self)
+        self._build_actions(st)
+
+
+class HeaderRow(QFrame):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('hrow')
+        self.setFixedHeight(32)
+        cells = [QWidget()] + [lbl(t) for t in ('Dosya', 'İlerleme', 'Boyut', 'Hız', 'Kalan', 'Durum')] + [QWidget()]
+        grid_row(cells, self)
 
 
 class QueuePage(QWidget):
+    clear_done = Signal()
+
     def __init__(self):
         super().__init__()
         outer = QHBoxLayout(self)
@@ -146,12 +203,29 @@ class QueuePage(QWidget):
         lay = QVBoxLayout(left)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(12)
-        outer.addWidget(left, 1)
-        outer.addWidget(self._side())
+        outer.addWidget(left, 999)
+        outer.addWidget(self._side(), 1, Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(self._kpis())
+        lay.addLayout(self._qhead())
+        table = QFrame()
+        table.setObjectName('table')
+        self.rows_layout = QVBoxLayout(table)
+        self.rows_layout.setContentsMargins(0, 0, 0, 0)
+        self.rows_layout.setSpacing(0)
+        self.rows_layout.addWidget(HeaderRow())
+        self.rows_layout.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(table)
+        lay.addWidget(scroll, 1)
+        lay.addLayout(self._foot())
+        self.rows = {}
+
+    # ---- KPI tiles (board .kpis: 5 equal columns, gap 10) ----
+    def _kpis(self):
         kpis = QGridLayout()
         kpis.setSpacing(10)
         self.tiles = []
-        # KPI tiles exactly as board 3b: big mono value + small muted unit, one detail line or graphic below
         f, l = tile('Toplam hız')
         self.total = QLabel()
         self.spark = Sparkline()
@@ -160,17 +234,14 @@ class QueuePage(QWidget):
         self.tiles.append(f)
         f, l = tile('Kuyruk')
         counts = QHBoxLayout()
-        counts.setSpacing(14)
+        counts.setSpacing(12)
         self.count_labels = {}
         for key, caption, color in (('down', 'süren', 'acc_tx'), ('wait', 'sırada', 'tx2'), ('err', 'hata', 'coral_tx')):
             col = QVBoxLayout()
-            col.setSpacing(0)
-            n = QLabel()
-            n.setFont(theme.mono(20, True))
-            n.setStyleSheet(f"color: {theme.C[color]};")
+            col.setSpacing(1)
+            n = mono_label(20, True, color)
             c = QLabel(caption)
-            c.setProperty('role', 'muted')
-            c.setStyleSheet('font-size: 10.5px; font-weight: 600;')
+            c.setObjectName('countCap')
             col.addWidget(n)
             col.addWidget(c)
             counts.addLayout(col)
@@ -183,25 +254,26 @@ class QueuePage(QWidget):
             f, l = tile(label)
             v = QLabel()
             sub = QLabel()
-            sub.setProperty('role', 'muted')
-            sub.setStyleSheet('font-size: 11px;')
+            sub.setObjectName('ks')
             l.addWidget(v)
             if key == 'disk':
                 self.disk_bar = ChevronBar(5)
-                l.addSpacing(6)
+                l.addSpacing(4)
                 l.addWidget(self.disk_bar)
-                l.addStretch(1)
             else:
                 l.addWidget(sub)
+            l.addStretch(1)
             self.kpi[key] = (v, sub)
             self.tiles.append(f)
         for i, t in enumerate(self.tiles):
             kpis.addWidget(t, 0, i)
-            kpis.setColumnStretch(i, 1)  # five equal columns (board 3b)
-            t.setMinimumWidth(0)
+            kpis.setColumnStretch(i, 1)
             t.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        lay.addLayout(kpis)
-        tabs = QHBoxLayout()
+        return kpis
+
+    def _qhead(self):
+        head = QHBoxLayout()
+        head.setSpacing(8)
         self.tab_group = QButtonGroup(self)
         self.tab_buttons = {}
         self.filter = 'Tümü'
@@ -213,103 +285,180 @@ class QueuePage(QWidget):
             b.clicked.connect(lambda _=False, k=label: self.set_filter(k))
             self.tab_group.addButton(b)
             self.tab_buttons[label] = b
-            tabs.addWidget(b)
-        tabs.addStretch(1)
-        lay.addLayout(tabs)
-        table = QFrame()
-        table.setProperty('role', 'tile')
-        self.rows_layout = QVBoxLayout(table)
-        self.rows_layout.setContentsMargins(0, 4, 0, 4)
-        self.rows_layout.setSpacing(0)
-        self.rows_layout.addStretch(1)  # rows stack at the top, never stretch
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(table)
-        lay.addWidget(scroll, 1)
-        self.rows = {}
+            head.addWidget(b)
+        head.addStretch(1)
+        clear = QPushButton('Bitenleri temizle')
+        clear.clicked.connect(self.clear_done.emit)
+        head.addWidget(clear)
+        return head
 
+    def _foot(self):
+        foot = QHBoxLayout()
+        foot.setContentsMargins(4, 2, 4, 0)
+        foot.setSpacing(14)
+        self.foot_labels = {}
+        for key, caption in (('ext', 'Eklenti'), ('conn', 'Bağlantı/dosya'), ('par', 'Aynı anda'), ('dir', 'Klasör')):
+            w = QLabel()
+            w.setObjectName('foot')
+            self.foot_labels[key] = (w, caption)
+            foot.addWidget(w)
+        foot.addStretch(1)
+        self.version = QLabel()
+        self.version.setObjectName('foot')
+        self.version.setFont(theme.mono(11))
+        foot.addWidget(self.version)
+        return foot
+
+    # ---- side panel (board aside.side: 300–360 px, gap 12) ----
     def _side(self):
         side = QWidget()
-        side.setFixedWidth(320)
+        side.setMinimumWidth(300)
+        side.setMaximumWidth(360)
         s = QVBoxLayout(side)
         s.setContentsMargins(0, 0, 0, 0)
         s.setSpacing(12)
-        f, l = tile('Hat kullanımı')
-        row = QHBoxLayout()
+        # ring tile: ring left, three stacked facts right (no tile title — as the board)
+        f = QFrame()
+        f.setProperty('role', 'tile')
+        row = QHBoxLayout(f)
+        row.setContentsMargins(14, 12, 14, 12)
+        row.setSpacing(14)
         self.ring = Ring()
         row.addWidget(self.ring)
-        info = QVBoxLayout()
-        self.peak = QLabel()
-        self.peak.setFont(theme.mono(13))
-        self.limit = QLabel('Sınır: yok')
-        self.limit.setProperty('role', 'muted')
-        info.addStretch(1)
-        info.addWidget(self.peak)
-        info.addWidget(self.limit)
-        info.addStretch(1)
-        row.addLayout(info)
-        l.addLayout(row)
+        facts = QVBoxLayout()
+        facts.setSpacing(8)
+        self.line_pct = mono_label(18, True)
+        self.peak = mono_label(13, color='tx2')
+        self.limit = mono_label(13, color='tx2')
+        for caption, value in (('Hat kullanımı', self.line_pct), ('Bugünkü tepe', self.peak), ('Sınır', self.limit)):
+            box = QVBoxLayout()
+            box.setSpacing(0)
+            box.addWidget(lbl(caption))
+            box.addWidget(value)
+            facts.addLayout(box)
+        row.addLayout(facts, 1)
         s.addWidget(f)
-        f, l = tile('Son 7 gün')
+        # week tile: title left, total right; bars below
+        f = QFrame()
+        f.setProperty('role', 'tile')
+        wl = QVBoxLayout(f)
+        wl.setContentsMargins(14, 12, 14, 12)
+        wl.setSpacing(0)
+        head = QHBoxLayout()
+        head.addWidget(lbl('Son 7 gün'))
+        head.addStretch(1)
+        self.week_total = mono_label(12, color='tx2')
+        head.addWidget(self.week_total)
+        wl.addLayout(head)
         self.week = WeekBars()
-        l.addWidget(self.week)
+        wl.addWidget(self.week)
         s.addWidget(f)
+        # sites tile
         f, l = tile('Kaynak siteler · 30 gün')
+        l.addSpacing(6)
         self.site_bar = StackBar()
         l.addWidget(self.site_bar)
+        l.addSpacing(6)
         self.site_rows = QVBoxLayout()
-        self.site_rows.setSpacing(4)
+        self.site_rows.setSpacing(6)
         l.addLayout(self.site_rows)
         s.addWidget(f)
+        # types tile
         f, l = tile('Türler · 30 gün')
+        l.addSpacing(6)
         self.type_row = QHBoxLayout()
+        self.type_row.setSpacing(8)
         l.addLayout(self.type_row)
-        self.success = QLabel()
-        self.success.setFont(theme.mono(12))
-        l.addWidget(self.success)
+        l.addSpacing(10)
+        self.facts_rows = QVBoxLayout()
+        self.facts_rows.setSpacing(0)
+        l.addLayout(self.facts_rows)
         s.addWidget(f)
         s.addStretch(1)
-        self.side_tiles = [w for w in side.findChildren(QFrame) if w.property('role') == 'tile']
         return side
 
+    # ---- data in ----
     def set_filter(self, key):
         self.filter = key
         allowed = FILTERS[key]
         for row in self.rows.values():
             row.setVisible(allowed is None or row.state in allowed)
-        counts = {k: sum(1 for r in self.rows.values() if v is None or r.state in v) for k, v in FILTERS.items()}
         for k, b in self.tab_buttons.items():
-            b.setText(f'{k}  {counts[k]}')
+            n = sum(1 for r in self.rows.values() if FILTERS[k] is None or r.state in FILTERS[k])
+            b.setText(f'{k}  {n}')
 
-    def show_stats(self, total_mibs, peak_mibs, week):
-        self.ring.set_value(total_mibs / LINE_MIBS, f'{total_mibs / LINE_MIBS * 100:.0f}%')
-        self.peak.setText(f'Tepe: {peak_mibs:.1f} MB/sn')
+    def show_stats(self, total_mibs, peak_mibs, week, limit_mibs=0):
+        frac = min(1.0, total_mibs / LINE_MIBS)
+        self.ring.set_value(frac, f'{total_mibs:.1f}')
+        self.line_pct.setText(f'{round(frac * 100)}%')
+        self.peak.setText(f'{peak_mibs:.1f} MB/sn')
+        self.limit.setText(f'{limit_mibs} MB/sn' if limit_mibs else 'Yok')
         self.week.set_days(week)
+        self.week_total.setText(f'{sum(v for _, v in week):.1f} GB')
 
-    def show_breakdown(self, sites, types, success_pct):
-        """sites: [(name, gb)]; types: [(label, count)]."""
+    def show_breakdown(self, sites, types, success_pct, avg_mibs=None, biggest_mib=None):
+        """sites: [(name, gb, pct)]; types: [(label, count)]."""
         keys = ['acc', 'mint', 'amber', 'tx3']
-        self.site_bar.set_parts([(gb, keys[i % 4]) for i, (_, gb) in enumerate(sites)])
-        for lay in (self.site_rows, self.type_row):
+        self.site_bar.set_parts([(pct, keys[i % 4]) for i, (_, _, pct) in enumerate(sites)])
+        for lay in (self.site_rows, self.type_row, self.facts_rows):
             while lay.count():
-                lay.takeAt(0).widget().deleteLater()
-        total = sum(gb for _, gb in sites) or 1
-        for i, (name, gb) in enumerate(sites):
-            row = QLabel(f"<span style='color:{theme.C[keys[i % 4]]}'>■</span>&nbsp; {name}"
-                         f"<span style='color:{theme.C['tx3']}'>&nbsp;·&nbsp;{gb:.0f} GB · {gb / total * 100:.0f}%</span>")
+                item = lay.takeAt(0)
+                if item.widget():
+                    item.widget().deleteLater()
+        for i, (name, gb, pct) in enumerate(sites):
+            row = QFrame()
+            row.setObjectName('legendRow')
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(4, 3, 4, 3)
+            rl.setSpacing(8)
+            dot = QLabel()
+            dot.setFixedSize(10, 10)
+            dot.setStyleSheet(f"background: {theme.C[keys[i % 4]]}; border-radius: 3px;")
+            n = QLabel(name)
+            n.setObjectName('legendName')
+            g = mono_label(11, color='tx3')
+            g.setText(f'{gb:.0f} GB')
+            p = mono_label(12, True)
+            p.setText(f'{pct}%')
+            rl.addWidget(dot)
+            rl.addWidget(n, 1)
+            rl.addWidget(g)
+            rl.addWidget(p)
             self.site_rows.addWidget(row)
-        for label, n in types:
-            box = QLabel(f"<span style='color:{theme.C['tx3']};font-size:10px;font-weight:800'>{label.upper()}</span>"
-                         f"<br><span style='font-family:\"{theme.MONO}\";font-size:17px;font-weight:700'>{n:,}</span>"
-                         .replace(',', '.'))
-            box.setStyleSheet(f"background:{theme.C['card2']};border:1px solid {theme.C['line']};"
-                              'border-radius:10px;padding:6px 10px;')
-            self.type_row.addWidget(box)
-        self.success.setText(f'Başarı oranı  %{success_pct:.1f}'.replace('.', ','))
+        for label, count in types:
+            box = QFrame()
+            box.setObjectName('typeBox')
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(10, 8, 10, 8)
+            bl.setSpacing(2)
+            bl.addWidget(lbl(label))
+            v = mono_label(17, True)
+            v.setText(f'{count:,}'.replace(',', '.'))
+            bl.addWidget(v)
+            self.type_row.addWidget(box, 1)
+        facts = [('Başarı oranı', f'%{success_pct:.1f}'.replace('.', ','), True)]
+        if avg_mibs is not None:
+            facts.append(('Ortalama hız', f'{avg_mibs:.1f} MB/sn'.replace('.', ','), False))
+        if biggest_mib is not None:
+            facts.append(('En büyük dosya', fmt_size(biggest_mib).replace('.', ','), False))
+        for i, (caption, value, pill) in enumerate(facts):
+            row = QFrame()
+            row.setObjectName('okRowFirst' if i == 0 else 'okRow')
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 5, 0, 5)
+            c = QLabel(caption)
+            c.setStyleSheet('font-size: 12px;')
+            v = mono_label(12, pill, 'mint_tx' if pill else 'tx2')
+            v.setText(value)
+            if pill:
+                v.setObjectName('pillOk')
+            rl.addWidget(c)
+            rl.addStretch(1)
+            rl.addWidget(v)
+            self.facts_rows.addWidget(row)
 
     @staticmethod
     def _value(number: str, unit: str = '') -> str:
-        """Big mono number + small muted unit (rich text, colours from the theme)."""
         u = (f"<span style='font-family:\"Segoe UI\"; font-size:11px; font-weight:600; color:{theme.C['tx3']}'>"
              f"&nbsp;{unit}</span>") if unit else ''
         return (f"<span style='font-family:\"{theme.MONO}\"; font-size:22px; font-weight:700; color:{theme.C['tx']}'>"
@@ -324,10 +473,9 @@ class QueuePage(QWidget):
         self.count_labels['wait'].setText(str(sum(i['state'] in ('wait', 'paused') for i in items)))
         self.count_labels['err'].setText(str(sum(i['state'] == 'err' for i in items)))
         left = sum(i['size'] - i['done'] for i in items if i['state'] in ('down', 'wait', 'paused'))
-        eta = left / total if total else 0
         v, sub = self.kpi['eta']
-        v.setText(self._value(f'{int(eta // 60)}:{int(eta % 60):02d}' if total else '—'))
-        sub.setText(f'{fmt_size(left)} kaldı')
+        v.setText(self._value(fmt_time(left / total) if total else '—'))
+        sub.setText(f"<span style='font-family:\"{theme.MONO}\"'>{fmt_size(left)}</span> kaldı")
         v, sub = self.kpi['today']
         v.setText(self._value(f'{today_gb:.1f}', 'GB'))
         if yesterday_gb:
@@ -347,6 +495,83 @@ class QueuePage(QWidget):
                 row.update_item(it)
         self.set_filter(self.filter)
 
+    def show_footer(self, ext_connected, conns, parallel, folder, version):
+        ok = theme.C['mint_tx'] if ext_connected else theme.C['coral_tx']
+        values = {'ext': f"<b style='color:{ok}'>{'bağlı' if ext_connected else 'bağlı değil'}</b>",
+                  'conn': f"<b style='font-family:\"{theme.MONO}\"'>{conns}</b>",
+                  'par': f"<b style='font-family:\"{theme.MONO}\"'>{parallel}</b>",
+                  'dir': f'<b>{folder}</b>'}
+        for key, (w, caption) in self.foot_labels.items():
+            w.setText(f'{caption}: {values[key]}')
+        self.version.setText(f'SDM {version}')
+
+
+class TopBar(QFrame):
+    """Board .top: paste pill (link icon, input, İndir inside), speed-limit segment, pause-all, theme."""
+    add = Signal(str)
+    limit_changed = Signal(int)
+    pause_all = Signal()
+    toggle_theme = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('top')
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(16, 10, 16, 10)
+        lay.setSpacing(10)
+        pill = QFrame()
+        pill.setObjectName('pasteWrap')
+        pill.setFixedHeight(42)  # board .paste-wrap min-height 42, button 34 inside, 4 px padding
+        pl = QHBoxLayout(pill)
+        pl.setContentsMargins(14, 4, 4, 4)
+        pl.setSpacing(8)
+        link = QLabel()
+        link.setPixmap(icon_pixmap('link', theme.C['tx3'], 16))
+        self.paste = QLineEdit()
+        self.paste.setObjectName('paste')
+        self.paste.setPlaceholderText('Bağlantıyı yapıştır — video, müzik, dosya, akış')
+        self.paste.setAccessibleName('Bağlantı')
+        self.paste.returnPressed.connect(self._add)
+        self.go = QPushButton('İndir')
+        self.go.setProperty('primary', True)
+        self.go.setFixedHeight(34)
+        self.go.setIcon(QIcon(icon_pixmap('chev', theme.C['on_acc'], 15)))
+        self.go.setIconSize(QSize(15, 15))
+        self.go.clicked.connect(self._add)
+        pl.addWidget(link)
+        pl.addWidget(self.paste, 1)
+        pl.addWidget(self.go)
+        lay.addWidget(pill, 1)
+        seg, self.limit_buttons = segmented(LIMITS, self._limit)
+        seg.setAccessibleName('Hız sınırı')
+        self.limit_buttons[0].setChecked(True)
+        lay.addWidget(seg)
+        self.pause_btn = icon_button('pause', 'Hepsini duraklat')
+        self.pause_btn.clicked.connect(self.pause_all.emit)
+        self.theme_btn = icon_button('sun', 'Açık / koyu tema')
+        self.theme_btn.clicked.connect(self.toggle_theme.emit)
+        lay.addWidget(self.pause_btn)
+        lay.addWidget(self.theme_btn)
+
+    def _add(self):
+        text = self.paste.text().strip()
+        if text:
+            self.add.emit(text)
+            self.paste.clear()
+
+    def _limit(self, v):
+        self.limit_changed.emit(v)
+
+    def set_any_paused(self, paused: bool):
+        key, tip = ('play', 'Hepsini sürdür') if paused else ('pause', 'Hepsini duraklat')
+        self.pause_btn.setIcon(QIcon(icon_pixmap(key, theme.C['tx2'], 16)))
+        self.pause_btn.setToolTip(tip)
+        self.pause_btn.setAccessibleName(tip)
+
+    def repaint_icons(self, light: bool):
+        self.go.setIcon(QIcon(icon_pixmap('chev', theme.C['on_acc'], 15)))
+        self.theme_btn.setIcon(QIcon(icon_pixmap('moon' if light else 'sun', theme.C['tx2'], 16)))
+
 
 class MainWindow(QWidget):
     def __init__(self):
@@ -361,26 +586,16 @@ class MainWindow(QWidget):
         outer.addWidget(self.rail)
         main = QVBoxLayout()
         main.setSpacing(0)
-        top = QFrame()
-        top.setObjectName('top')
-        tl = QHBoxLayout(top)
-        tl.setContentsMargins(16, 10, 16, 10)
-        self.paste = QLineEdit()
-        self.paste.setObjectName('paste')
-        self.paste.setPlaceholderText('Bağlantıyı yapıştır — video, müzik, dosya, akış')
-        self.paste.setAccessibleName('Bağlantı')
-        self.add = QPushButton('İndir')
-        self.add.setProperty('primary', True)
-        tl.addWidget(self.paste, 1)
-        tl.addWidget(self.add)
-        main.addWidget(top)
+        self.top = TopBar()
+        self.top.toggle_theme.connect(lambda: self.apply_look('dark' if theme.C['bg'] == theme.LIGHT['bg'] else 'light'))
+        main.addWidget(self.top)
         self.stack = QStackedWidget()
         self.queue = QueuePage()
         self.stack.addWidget(self.queue)
-        self.placeholders = {}
         self.settings = SettingsPage(dict(DEFAULT_SETTINGS))
         self.stack.addWidget(self.settings)
         self.settings.look_changed.connect(self.apply_look)
+        self.placeholders = {}
         for key, label in PAGES[1:-1]:
             ph = QLabel(f'{label} — sonraki dilimde')
             ph.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -393,14 +608,14 @@ class MainWindow(QWidget):
         self.rail.select('queue')
 
     def apply_look(self, look):
-        from PySide6.QtWidgets import QApplication
-        theme.use('dark' if look == 'system' else look)  # system follows Windows later (needs registry watch)
+        theme.use('dark' if look == 'system' else look)  # 'system' follows Windows later (registry watch)
         QApplication.instance().setStyleSheet(theme.qss())
         for row in self.queue.rows.values():
             row._shown_actions = None
-            row._build_actions(row.state)
+            row.state = None
         for b in self.rail.buttons.values():
             b.toggled.emit(b.isChecked())
+        self.top.repaint_icons(look == 'light')
         self.update()
 
     def go(self, key):

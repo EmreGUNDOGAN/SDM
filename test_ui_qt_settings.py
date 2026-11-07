@@ -49,6 +49,10 @@ def main():
     QTimer.singleShot(700, finish)
     QTimer.singleShot(15000, app.quit)
     app.exec()
+    w.close()  # destroy widgets while the QApplication still exists (else a crash at exit)
+    w.deleteLater()
+    app.processEvents()
+    del w
 
 
 if __name__ == '__main__':
