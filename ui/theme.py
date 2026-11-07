@@ -134,6 +134,16 @@ def qss() -> str:
         padding: 2px 6px; }}
     QFrame#doneWin {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 16px; }}
     QFrame#doneWin QLabel {{ background: transparent; }}
+    QFrame#warnBox {{ border: 1px solid rgba(242,184,75,0.5); border-radius: 10px; background: transparent; }}
+    QPushButton#ghostBtn {{ background: transparent; border-color: transparent; color: {c['tx2']}; }}
+    QMenu#trayMenu {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 14px; padding: 6px;
+        color: {c['tx']}; font-size: 13px; }}
+    QMenu#trayMenu::item {{ min-height: 36px; padding: 0 12px 0 12px; border-radius: 8px; }}
+    QMenu#trayMenu::item:selected {{ background: {c['card2']}; }}
+    QMenu#trayMenu::separator {{ height: 1px; background: {c['line']}; margin: 4px 6px; }}
+    QMenu#trayMenu::indicator {{ width: 7px; height: 7px; border-radius: 3px; margin-left: 4px; }}
+    QMenu#trayMenu::indicator:checked {{ background: {c['acc']}; }}
+    QWidget#trayHead {{ border-bottom: 1px solid {c['line']}; background: transparent; }}
     QWidget#scrim {{ background: rgba(0,0,0,0.55); }}
     QFrame#modal {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 16px; }}
     QFrame#modal QLabel {{ background: transparent; }}
