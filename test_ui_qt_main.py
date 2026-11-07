@@ -78,13 +78,21 @@ def main():
             w.rail.buttons['stats'].click()
             assert w.stack.currentWidget() is w.placeholders['stats']
             w.rail.buttons['queue'].click()
+        except Exception as e:  # a failure inside the event loop must still end the test
+            failed.append(e)
+            app.quit()
+
+    def shoot():
+        # after the 160 ms page fade: a grab mid-fade shows every colour at ~85% opacity
+        try:
             w.grab().save(str(out / f'qt-main-{mode}.png'))
             print(f'PySide6 main window ({mode}): board 3b layout, rows, flow, actions, filters, grab: OK', flush=True)
-        except Exception as e:  # a failure inside the event loop must still end the test
+        except Exception as e:
             failed.append(e)
         finally:
             app.quit()
     QTimer.singleShot(900, finish)
+    QTimer.singleShot(1500, shoot)
     QTimer.singleShot(15000, app.quit)
     app.exec()
     # destroy widgets (and their running animations) while the QApplication still exists

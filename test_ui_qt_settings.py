@@ -46,7 +46,7 @@ def main():
         w.grab().save(str(out / 'qt-settings-light.png'))
         print('PySide6 settings: live controls, counter, revert, save, live theme, grab: OK', flush=True)
         app.quit()
-    QTimer.singleShot(700, finish)
+    QTimer.singleShot(1200, finish)  # after page/pane fades, so colours are at full opacity
     QTimer.singleShot(15000, app.quit)
     app.exec()
     w.close()  # destroy widgets while the QApplication still exists (else a crash at exit)
