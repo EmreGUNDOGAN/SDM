@@ -26,7 +26,24 @@ Sözleşme + GPT görevi: `docs/gpt/1.1.0-genel-site.md`.
 ### GPT işleri (Python) — bkz. sözleşme
 - [ ] `/stream-formats`, `/stream-download`, SSRF koruması, Referer/Origin, testler
 
-### Durum (7 Kas, devir notu)
+### 2.0.0 Claude — C1 (dal `claude/2.0.0-extension`, klasör `SDM-2.0.0-ext`, commit YOK)
+- [ ] C1 yazıldı: `onDeterminingFilename` yakalama (suggest her yolda), `onCreated` yedek, Alt+tık atlama
+  (content.js mousedown → background `bypass`, 10 sn). 5/6 eklenti testi geçiyor; `test_capture.cjs` düşüyor:
+  Playwright `launchPersistentContext` indirmeyi kendisi yönetiyor (GUID adla tamamlanıyor, olay çağrılmıyor);
+  `acceptDownloads:false` da geçmedi; kendi başlatılan Chromium + `connectOverCDP` denemesinde eklenti yüklenmedi
+  (`chrome.downloads` undefined). Doğrulanmadan commit yok. Sıradaki: gerçek Chrome'da elle deneme ya da test
+  başlatma yolunun çözülmesi. Debug yardımcı: `build/make_cdp_test.cjs`.
+  **Kullanıcı gerçek Chrome'da elle denedi (7 Kas): SDM açık + tık → SDM indiriyor; Alt+tık → tarayıcı; SDM kapalı → tarayıcı. ✔**
+  Kalan: `test_capture.cjs` Verify'da düşer → PR'dan önce test başlatma yolu çözülmeli (kontrol gevşetilmez).
+- [ ] F1 PySide6: bağımlılık kurulumu kullanıcı onayı bekliyor.
+
+### 1.1.0 YAYINLANDI (7 Kas)
+- [x] PR #36 → main `b743dec` (PR #35 kapatıldı). Build/release run 42391497842 başarılı.
+- [x] Public: https://github.com/EmreGUNDOGAN/SDM-Updates/releases/tag/v1.1.0 — setup + SHA; hesapsız indirme SHA
+  `37f9eb55…eccf4f` eşleşti; `latest` = v1.1.0. Kurulumu kullanıcı dener. 1.0.2→1.1.0 güncelleme seçimi henüz denenmedi.
+- Çalıştırıcı: `powershell -NoProfile -ExecutionPolicy Bypass -File C:\actions-runner\start-sdm-runner.ps1` (run.cmd doğrudan değil).
+
+### Durum (7 Kas, devir notu — eski)
 - [x] GPT Python tarafı: PR #35 (`codex/1.1.0-genel-site`, commit 3441109). Verify run 42378039846 — son bakışta **kuyrukta**.
   Sınır (GPT): yeni güvenli yolda canlı yayın ve bölüm kesme yok → kullanıcıya soruldu, cevap yok.
 - [x] Claude eklenti + belgeler commit `cbfe6fb`, `origin/claude/1.1.0-genel-site`'a push edildi (kullanıcı onayıyla). PR yok.

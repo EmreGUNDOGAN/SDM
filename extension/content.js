@@ -1,6 +1,11 @@
 (() => {
   // Runs in every frame: film sites embed their player from another address.
   if (document.getElementById('sdm-video-overlay')) return;
+  // Alt+click on a link: the browser keeps that download (reported before navigation starts).
+  addEventListener('mousedown', event => {
+    const link = event.altKey && event.target.closest?.('a[href]');
+    if (link) chrome.runtime.sendMessage({type: 'bypass', url: link.href}).catch(() => {});
+  }, true);
   const host = document.createElement('div');
   host.id = 'sdm-video-overlay';
   host.lang = 'tr';  // Yörünge's uppercase needs Turkish casing: 'İLE', not 'ILE'
