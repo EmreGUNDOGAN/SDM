@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QGridLayout, 
                                QWidget)
 
 from ui import motion, theme
+from ui.add_dialog import AddDialog
 from ui.detail_drawer import DetailDrawer
 from ui.settings_page import SettingsPage, segmented
 from ui.stats_page import StatsPage, board_demo
@@ -635,6 +636,7 @@ class MainWindow(QWidget):
         outer.addLayout(main, 1)
         self.rail.changed.connect(self.go)
         self.rail.select('queue')
+        self.add_dialog = AddDialog(self)
         self.drawer = DetailDrawer(self)
         self.details = {}  # id -> full item dict for the drawer (segments, history, info, log)
         self.queue.opened.connect(self.open_details)
@@ -657,8 +659,13 @@ class MainWindow(QWidget):
         self.queue.layout().setContentsMargins(16, 12, 16 + self.drawer.width(), 16)
         self.drawer.open_over(self, it)
 
+    def show_add_dialog(self):
+        self.add_dialog.open_over(self)
+
     def resizeEvent(self, e):
         super().resizeEvent(e)
+        if self.add_dialog.isVisible():
+            self.add_dialog.setGeometry(self.rect())
         if self.drawer.isVisible():
             self.drawer.setGeometry(self.width() - self.drawer.width(), 0, self.drawer.width(), self.height())
 

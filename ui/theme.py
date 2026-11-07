@@ -116,6 +116,21 @@ def qss() -> str:
     QFrame#savebar {{ background: {c['tx']}; border-radius: 14px; }}
     QLabel#saveText {{ color: {c['bg']}; font-weight: 600; }}
     QPushButton#saveGhost {{ background: transparent; color: {c['bg']}; border-color: transparent; }}
+    QWidget#scrim {{ background: rgba(0,0,0,0.55); }}
+    QFrame#modal {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 16px; }}
+    QFrame#modal QLabel {{ background: transparent; }}
+    QFrame#modalFoot {{ border-top: 1px solid {c['line']}; background: transparent; }}
+    QFrame#previewCard {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 12px; }}
+    QLineEdit#inp {{ background: {c['card2']}; color: {c['tx']}; border: 1px solid {c['line']}; border-radius: 10px;
+        min-height: 36px; padding: 0 12px; font-size: 13px; selection-background-color: {c['acc']}; }}
+    QLineEdit#inp:hover {{ border-color: {c['tx3']}; }}
+    QLineEdit#inp:focus {{ border-color: {c['acc']}; }}
+    QFrame#qcard {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 12px; }}
+    QFrame#qcard:hover {{ border-color: {c['tx3']}; }}
+    QFrame#qcard[on="true"] {{ border: 1px solid {c['acc']}; background: rgba(106,168,255,0.10); }}
+    QLabel#qsub {{ font-size: 11px; color: {c['tx3']}; }}
+    QLabel#bestTag {{ font-size: 9px; font-weight: 800; letter-spacing: 1px; color: {c['mint_tx']}; }}
+    QPushButton#startBtn {{ min-height: 42px; padding: 0 20px; font-size: 13.5px; }}
     QLabel#h1 {{ font-size: 22px; font-weight: 700; }}
     QLabel#axis {{ font-size: 10.5px; color: {c['tx3']}; }}
     QFrame#siteRow {{ border-radius: 8px; background: transparent; }}
