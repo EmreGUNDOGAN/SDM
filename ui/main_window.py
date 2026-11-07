@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QGridLayout, 
                                QWidget)
 
 from ui import motion, theme
+from ui.detail_drawer import DetailDrawer
 from ui.settings_page import SettingsPage, segmented
 from ui.widgets import ChevronBar, Rail, Ring, Sparkline, StackBar, WeekBars, icon_pixmap, tile
 
@@ -93,6 +94,17 @@ def grid_row(widgets, parent: QWidget) -> QHBoxLayout:
 
 class QueueRow(QFrame):
     action = Signal(int, str)  # download id, action key
+    opened = Signal(int)       # row clicked → detail drawer (E2)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.opened.emit(self.id)
+        super().mousePressEvent(e)
+
+    def set_selected(self, on: bool):
+        self.setProperty('sel', on)
+        self.style().unpolish(self)
+        self.style().polish(self)
 
     def __init__(self, item: dict):
         super().__init__()
@@ -195,6 +207,7 @@ class HeaderRow(QFrame):
 
 class QueuePage(QWidget):
     clear_done = Signal()
+    opened = Signal(int)
 
     def __init__(self):
         super().__init__()
@@ -206,7 +219,8 @@ class QueuePage(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(12)
         outer.addWidget(left, 999)
-        outer.addWidget(self._side(), 1, Qt.AlignmentFlag.AlignTop)
+        self.side = self._side()
+        outer.addWidget(self.side, 1, Qt.AlignmentFlag.AlignTop)
         lay.addLayout(self._kpis())
         lay.addLayout(self._qhead())
         table = QFrame()
@@ -492,6 +506,7 @@ class QueuePage(QWidget):
             row = self.rows.get(it['id'])
             if row is None:
                 row = self.rows[it['id']] = QueueRow(it)
+                row.opened.connect(self.opened.emit)
                 self.rows_layout.insertWidget(self.rows_layout.count() - 1, row)
             else:
                 row.update_item(it)
@@ -608,6 +623,32 @@ class MainWindow(QWidget):
         outer.addLayout(main, 1)
         self.rail.changed.connect(self.go)
         self.rail.select('queue')
+        self.drawer = DetailDrawer(self)
+        self.details = {}  # id -> full item dict for the drawer (segments, history, info, log)
+        self.queue.opened.connect(self.open_details)
+        self.drawer.closed.connect(self._drawer_closed)
+
+    def _drawer_closed(self):
+        for row in self.queue.rows.values():
+            row.set_selected(False)
+        self.queue.layout().setContentsMargins(16, 12, 16, 16)
+        self.queue.side.show()
+
+    def open_details(self, item_id):
+        it = self.details.get(item_id)
+        if it is None:
+            return
+        for rid, row in self.queue.rows.items():
+            row.set_selected(rid == item_id)
+        # board E2: the drawer covers the window's right 440 px and only the list sits beside it
+        self.queue.side.hide()
+        self.queue.layout().setContentsMargins(16, 12, 16 + self.drawer.width(), 16)
+        self.drawer.open_over(self, it)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.drawer.isVisible():
+            self.drawer.setGeometry(self.width() - self.drawer.width(), 0, self.drawer.width(), self.height())
 
     def apply_look(self, look):
         theme.use('dark' if look == 'system' else look)  # 'system' follows Windows later (registry watch)

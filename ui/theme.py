@@ -116,6 +116,14 @@ def qss() -> str:
     QFrame#savebar {{ background: {c['tx']}; border-radius: 14px; }}
     QLabel#saveText {{ color: {c['bg']}; font-weight: 600; }}
     QPushButton#saveGhost {{ background: transparent; color: {c['bg']}; border-color: transparent; }}
+    QFrame#drawer {{ background: {c['card']}; border-left: 1px solid {c['line']}; }}
+    QFrame#dsec {{ border-top: 1px solid {c['line']}; background: transparent; }}
+    QFrame#drawerFoot {{ border-top: 1px solid {c['line']}; background: {c['card']}; }}
+    QPushButton#ibPush {{ background: transparent; border: 1px solid transparent; border-radius: 9px; min-height: 0;
+        padding: 0; }}
+    QPushButton#ibPush:hover {{ background: {c['card2']}; border-color: {c['line']}; }}
+    QPushButton#dangerBtn {{ color: {c['coral_tx']}; border-color: {c['coral']}; }}
+    QFrame#qrow[sel="true"] {{ background: rgba(106,168,255,0.10); border-left-color: {c['acc']}; }}
     QToolButton#rowAct {{ background: transparent; border: 1px solid transparent; border-radius: 9px; }}
     QToolButton#rowAct:hover {{ background: {c['card']}; border-color: {c['line']}; }}
     """
