@@ -1,6 +1,7 @@
 """Remove an exact download's files only after its writer has stopped."""
 from pathlib import Path
 import shutil
+from download_checkpoint import checkpoint_path
 
 
 def video_staging(dest_folder, did):
@@ -42,6 +43,9 @@ def delete_download_files(record, task=None, timeout=45):
     did = int(record['id'])
     paths = [target, target.with_name(target.name + '.temp_final'),
              target.with_name(f'{target.name}.sdm-{did}.temp_final')]
+    checkpoint = checkpoint_path(target, did)
+    # Invalidate the resume record before deleting its data files.
+    paths = [checkpoint, checkpoint.with_name(checkpoint.name + '.tmp')] + paths
     for index in range(32):
         paths += [target.with_name(f'{target.name}.part.{index}'),
                   target.with_name(f'{target.name}.sdm-{did}.part.{index}')]

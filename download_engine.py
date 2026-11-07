@@ -17,6 +17,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 from progress_meter import ProgressMeter
 from transfer_control import GLOBAL_LIMITER
+from download_checkpoint import checkpoint_path, read_checkpoint, write_checkpoint
 
 from utils import (
     clean_filename,
@@ -122,6 +123,10 @@ class DownloadTask:
         self._last_report = 0.0
         self._worker = None
         self._lifecycle_lock = threading.Lock()
+        self._part_files = {}
+        self._durable_bytes = 0
+        self._last_checkpoint = 0.0
+        self._storage_failed = threading.Event()
 
     def _create_session(self) -> requests.Session:
         session = requests.Session()
@@ -227,6 +232,11 @@ class DownloadTask:
 
     def _cleanup_parts(self) -> None:
         """Remove temporary part files."""
+        # Remove the checkpoint first: a crash during cleanup cannot leave a
+        # resume record claiming data from parts already deleted.
+        checkpoint = checkpoint_path(self.dest_path, self.download_id)
+        checkpoint.unlink(missing_ok=True)
+        checkpoint.with_name(checkpoint.name + '.tmp').unlink(missing_ok=True)
         for i in range(32):
             pf = self.get_part_file(i)
             if pf.exists():
@@ -242,14 +252,44 @@ class DownloadTask:
             except Exception as e:
                 logger.debug(f"Status callback error: {e}")
 
-    def _notify_progress(self) -> None:
+    def _checkpoint(self, force=False):
+        """Hold writers while syncing data, then atomically commit its positions."""
+        with self._lock:
+            now = time.monotonic()
+            if not force and now - self._last_checkpoint < 2.0:
+                return
+            rows = [s.to_dict() for s in self.segments]
+            for segment in self.segments:
+                handle = self._part_files.get(segment.index)
+                if handle is not None:
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                else:
+                    part = self.get_part_file(segment.index)
+                    if part.exists():
+                        with open(part, 'r+b') as handle:
+                            os.fsync(handle.fileno())
+                    elif segment.downloaded_bytes:
+                        raise OSError('İndirme parçası kayboldu; devam kaydı yazılmadı.')
+            write_checkpoint(checkpoint_path(self.dest_path, self.download_id),
+                             self.filesize, rows)
+            self._durable_bytes = sum(row['downloaded_bytes'] for row in rows)
+            self._last_checkpoint = now
+
+    def _notify_progress(self, force=False) -> None:
         with self._report_lock:
             now = time.monotonic()
-            if now - self._last_report < 0.5 and self.status == 'İndiriliyor':
+            if not force and now - self._last_report < 0.5 and self.status == 'İndiriliyor':
                 return
+            if self.status != 'Tamamlandı':
+                self._checkpoint(force=force)
             self._last_report = now
-            total_downloaded = sum(s.downloaded_bytes for s in self.segments)
-            self.current_speed, self.eta = self.meter.update(total_downloaded, self.filesize)
+            # Live speed/segment details remain live. The legacy progress callback
+            # also persists to SQLite, so its byte count must be durable.
+            with self._lock:
+                total_downloaded = self._durable_bytes
+                live_downloaded = sum(s.downloaded_bytes for s in self.segments)
+            self.current_speed, self.eta = self.meter.update(live_downloaded, self.filesize)
 
         if self.progress_callback:
             try:
@@ -273,6 +313,7 @@ class DownloadTask:
 
     def _run(self) -> None:
         try:
+            self._storage_failed.clear()
             # 1. Inspect remote file if not already known
             if self.filesize <= 0:
                 if not self.inspect_remote_file():
@@ -305,7 +346,10 @@ class DownloadTask:
                     end = (start + part_size - 1) if (i < num_parts - 1) else (self.filesize - 1)
                     self.segments.append(SegmentInfo(i, start, end))
 
-            # 3. Check existing part files for resuming
+            # 3. Restore only committed positions; discard any uncommitted tail.
+            positions = (read_checkpoint(checkpoint_path(self.dest_path, self.download_id),
+                                         self.filesize, self.segments)
+                         if self.supports_ranges else None)
             for s in self.segments:
                 pf = self.get_part_file(s.index)
                 legacy = self.dest_path.parent / f"{self.dest_path.name}.part.{s.index}"
@@ -315,7 +359,14 @@ class DownloadTask:
                     pf.unlink()
                 if pf.exists():
                     existing_bytes = pf.stat().st_size
-                    if s.total_bytes > 0 and existing_bytes <= s.total_bytes:
+                    if positions is not None and self.supports_ranges:
+                        received = positions[s.index]
+                        if existing_bytes < received:
+                            raise OSError('İndirme parçası devam kaydından kısa; dosyalar korunuyor.')
+                        with open(pf, 'r+b') as handle:
+                            handle.truncate(received)
+                        s.downloaded_bytes = received
+                    elif s.total_bytes > 0 and existing_bytes <= s.total_bytes:
                         s.downloaded_bytes = existing_bytes
                     elif s.total_bytes == 0:
                         s.downloaded_bytes = existing_bytes
@@ -323,6 +374,12 @@ class DownloadTask:
                         # Corrupted or oversized part file, restart segment
                         pf.unlink(missing_ok=True)
                         s.downloaded_bytes = 0
+                elif positions is not None and self.supports_ranges and positions[s.index]:
+                    raise OSError('Kayıtlı indirme parçası bulunamadı; dosyalar korunuyor.')
+
+            # Establish even the zero-byte checkpoint before any worker writes;
+            # a crash before the first periodic checkpoint is not a legacy task.
+            self._checkpoint(force=True)
 
             # 4. Spawn threads for segments
             self.meter.reset(sum(s.downloaded_bytes for s in self.segments))
@@ -346,6 +403,10 @@ class DownloadTask:
                 self._notify_status("İptal Edildi")
                 self._cleanup_parts()
                 return
+
+            if self._storage_failed.is_set():
+                raise OSError(self.error_message)
+            self._notify_progress(force=True)
 
             if self._pause_event.is_set():
                 self.status = "Duraklatıldı"
@@ -414,7 +475,7 @@ class DownloadTask:
         max_retries = 3
         retry_count = 0
 
-        while retry_count < max_retries and not self._pause_event.is_set() and not self._cancel_event.is_set():
+        while retry_count < max_retries and not self._pause_event.is_set() and not self._cancel_event.is_set() and not self._storage_failed.is_set():
             try:
                 headers = self._get_request_headers()
 
@@ -442,21 +503,31 @@ class DownloadTask:
                         self._peak_connections=max(getattr(self,'_peak_connections',0),sum(s.connection_active for s in self.segments))
 
                     with open(part_file, mode) as f:
-                        for chunk in resp.iter_content(chunk_size=CHUNK_SIZE):
-                            if self._pause_event.is_set() or self._cancel_event.is_set():
-                                break
-                            if chunk:
-                                if self.filesize > 0 and segment.downloaded_bytes + len(chunk) > segment.total_bytes:
-                                    raise requests.RequestException("Sunucu beklenenden fazla veri gönderdi")
-                                if expected_status==206 and segment.downloaded_bytes+len(chunk)>expected_after:raise requests.RequestException('Sunucu istenen aralıktan fazla veri gönderdi')
-                                f.write(chunk)
-                                chunk_len = len(chunk)
-                                with self._lock:
-                                    segment.downloaded_bytes += chunk_len
-                                self._notify_progress()
+                        with self._lock:
+                            self._part_files[segment.index] = f
+                        try:
+                            for chunk in resp.iter_content(chunk_size=CHUNK_SIZE):
+                                if self._pause_event.is_set() or self._cancel_event.is_set() or self._storage_failed.is_set():
+                                    break
+                                if chunk:
+                                    if self.filesize > 0 and segment.downloaded_bytes + len(chunk) > segment.total_bytes:
+                                        raise requests.RequestException("Sunucu beklenenden fazla veri gönderdi")
+                                    if expected_status==206 and segment.downloaded_bytes+len(chunk)>expected_after:raise requests.RequestException('Sunucu istenen aralıktan fazla veri gönderdi')
+                                    chunk_len = len(chunk)
+                                    with self._lock:
+                                        if f.write(chunk) != chunk_len:
+                                            raise OSError('İndirme parçası diske tam yazılamadı.')
+                                        segment.downloaded_bytes += chunk_len
+                                    self._notify_progress()
 
-                                # Speed throttling per segment if global limit is set
-                                GLOBAL_LIMITER.consume(chunk_len, lambda: self._pause_event.is_set() or self._cancel_event.is_set())
+                                    # Speed throttling per segment if global limit is set
+                                    GLOBAL_LIMITER.consume(chunk_len, lambda: self._pause_event.is_set() or self._cancel_event.is_set() or self._storage_failed.is_set())
+                        finally:
+                            with self._lock:
+                                try:
+                                    f.flush()
+                                finally:
+                                    del self._part_files[segment.index]
 
                 if self._pause_event.is_set() or self._cancel_event.is_set():
                     segment.status = "Duraklatıldı"
@@ -471,6 +542,11 @@ class DownloadTask:
                 break
 
             except Exception as e:
+                if isinstance(e, OSError) and not isinstance(e, requests.RequestException):
+                    self.error_message = f'İndirme diske kaydedilemedi: {e}'
+                    self._storage_failed.set()
+                    segment.status = 'Hata'
+                    break
                 retry_count += 1
                 logger.warning(
                     f"Segment {segment.index} attempt {retry_count}/{max_retries} failed: {e}"
@@ -500,6 +576,9 @@ class DownloadTask:
                             if self._cancel_event.is_set():
                                 raise RuntimeError('İndirme iptal edildi')
                             outfile.write(buf)
+
+            outfile.flush()
+            os.fsync(outfile.fileno())
 
         # Atomic replace / move on Windows
         if self._cancel_event.is_set():
