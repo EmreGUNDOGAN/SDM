@@ -233,6 +233,8 @@ Bugün: `queue_rules.py` 1–30 adlı kuyruk + zamanlama; `database.py` `categor
 - **F1. Kargo Terminali teması:** 17 onaylı ekran — tuval https://claude.ai/artifact/TzKcRozycVq6KoKStJTMCY.
   Kurallar: Stenwick koyu zemin `#0B0E0D`, mint `#5FC395` menü/başarı, mercan hata, amber duraklatma, SDM mavisi
   `#6AA8FF`; şerit okları imzası (ilerleme çubuğunda hıza bağlı akış); JetBrains Mono rakamlar; açık + koyu.
+  **Eski temalar kaldırılır (kullanıcı, 7 Kas):** Atlas, Odak, Pano, Yörünge ve Tkinter görünüm kodu/testleri silinir;
+  yalnız Kargo Terminali (Koyu / Açık / Sisteme uy). Kayıtlı `ui_style` değeri ne olursa olsun yeni temaya geçilir; ayar silinmez.
   Geçmiş sol menüye 6. öğe olarak eklenir (ana pencerede de). **Teknoloji: PySide6** (kullanıcı kararı). Tkinter
   kaldırılır. Hareket kuralları ve yardımcıları Stenwick Alerts `alerts_ui/motion.py` ve Relay
   `docs/claude/TASARIM_REHBERI.md` §4–6'dan (QVariantAnimation, OutCubic, 180/160/240 ms, Windows animasyonları

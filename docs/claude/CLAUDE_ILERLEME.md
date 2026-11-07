@@ -35,7 +35,13 @@ Sözleşme + GPT görevi: `docs/gpt/1.1.0-genel-site.md`.
   başlatma yolunun çözülmesi. Debug yardımcı: `build/make_cdp_test.cjs`.
   **Kullanıcı gerçek Chrome'da elle denedi (7 Kas): SDM açık + tık → SDM indiriyor; Alt+tık → tarayıcı; SDM kapalı → tarayıcı. ✔**
   Kalan: `test_capture.cjs` Verify'da düşer → PR'dan önce test başlatma yolu çözülmeli (kontrol gevşetilmez).
-- [ ] F1 PySide6: bağımlılık kurulumu kullanıcı onayı bekliyor.
+- [ ] F1 PySide6 (dal `claude/2.0.0-ui`, klasör `SDM-2.0.0-ui`, pushed `6bb7866`): PySide6 6.12.0 SDM/.venv'e kuruldu
+  (kullanıcı "başla"). `ui/theme.py`, `ui/motion.py`, `ui/widgets.py` (şerit oklu ChevronBar, Ring, WeekBars, Rail,
+  ikonlar), `ui/main_window.py` (3b: üst çubuk, 5 KPI, kuyruk tablosu, sağ panel). `test_ui_qt_main.py` koyu/açık geçiyor.
+  Kalan ana pencere: satır eylemleri, sekme süzme, siteler/türler kartları, Ayarlar ikonu; sonra 16 ekran.
+- Karar (kullanıcı, 7 Kas): eski temalar (Atlas/Odak/Pano/Yörünge) + Tkinter görünüm kodu kaldırılacak — yeni arayüz
+  giriş noktası olunca aynı PR'da. `requirements` güncellemesi (PySide6) de o PR'da.
+- Kararsız test: `test_browser_bridge` stream_security_envelope 10053 (GPT'ye iletildi, A8/A5 sırasında).
 
 ### 1.1.0 YAYINLANDI (7 Kas)
 - [x] PR #36 → main `b743dec` (PR #35 kapatıldı). Build/release run 42391497842 başarılı.
