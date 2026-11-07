@@ -1,6 +1,6 @@
 # SDM — sonraki büyük sürüm: iş tanımları
 
-Durum: 7 Kasım 2026'da kullanıcı onayladı. **Sürüm: 2.0.0**, **arayüz: PySide6** (kullanıcı, 7 Kas). Model/ağırlık ve GPT iş bölümü **henüz yok**;
+Durum: 7 Kasım 2026'da kullanıcı onayladı. **Sürüm: 2.0.0**, **arayüz: PySide6** (kullanıcı, 7 Kas). İş bölümü onaylı (`docs/gpt/2.0.0-gorev.md`). Model/ağırlık **henüz onaylı değil**;
 bunlar onaylanmadan kod yazılmaz (proje `CLAUDE.md`). İş listesi (tikler): `CLAUDE_ILERLEME.md`.
 
 Her iş: **Neden** (kullanıcının sorunu) · **Nerede** (bugünkü kod) · **Nasıl** (yaklaşım) · **Bitti sayılır**
