@@ -11,10 +11,12 @@
     "storage",
     "tabs",
     "activeTab",
-    "scripting"
+    "scripting",
+    "webRequest"
   ],
   "host_permissions": [
-    "http://127.0.0.1/*"
+    "http://127.0.0.1/*",
+    "<all_urls>"
   ],
   "background": {
     "service_worker": "background.js"
@@ -30,17 +32,9 @@
   "content_scripts": [
     {
       "matches": [
-        "*://*.youtube.com/*",
-        "*://*.vimeo.com/*",
-        "*://*.dailymotion.com/*",
-        "*://*.tiktok.com/*",
-        "*://*.instagram.com/*",
-        "*://*.x.com/*",
-        "*://*.twitter.com/*",
-        "*://*.facebook.com/*",
-        "*://*.twitch.tv/*",
-        "*://*.soundcloud.com/*"
+        "<all_urls>"
       ],
+      "all_frames": true,
       "js": [
         "content.js"
       ],
@@ -53,16 +47,7 @@
         "fonts/*.ttf"
       ],
       "matches": [
-        "*://*.youtube.com/*",
-        "*://*.vimeo.com/*",
-        "*://*.dailymotion.com/*",
-        "*://*.tiktok.com/*",
-        "*://*.instagram.com/*",
-        "*://*.x.com/*",
-        "*://*.twitter.com/*",
-        "*://*.facebook.com/*",
-        "*://*.twitch.tv/*",
-        "*://*.soundcloud.com/*"
+        "<all_urls>"
       ]
     }
   ]
