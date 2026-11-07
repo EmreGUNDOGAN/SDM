@@ -85,4 +85,6 @@ def qss() -> str:
     QScrollArea > QWidget > QWidget {{ background: transparent; }}
     QFrame#qrow {{ border-bottom: 1px solid {c['line']}; background: transparent; }}
     QFrame#qrow:hover {{ background: {c['card2']}; }}
+    QToolButton#rowAct {{ background: transparent; border: 1px solid transparent; border-radius: 9px; }}
+    QToolButton#rowAct:hover {{ background: {c['card']}; border-color: {c['line']}; }}
     """

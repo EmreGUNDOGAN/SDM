@@ -7,7 +7,7 @@ from pathlib import Path
 
 os.environ.setdefault('SDM_DATA_DIR', tempfile.mkdtemp(prefix='sdm-ui-test-'))
 from PySide6.QtCore import QTimer  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QToolButton  # noqa: E402
 
 from ui import motion, theme  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
@@ -36,6 +36,16 @@ def main():
                                     ('Cmt', 10.3), ('Bugün', 14.2)])
     w.show()
     assert w.rail.buttons['queue'].icon().isNull() is False
+    clicked = []
+    for row in w.queue.rows.values():
+        row.action.connect(lambda i, k: clicked.append((i, k)))
+    assert [b.toolTip() for b in w.queue.rows[3].acts.findChildren(QToolButton)] == ['Devam et', 'Listeden kaldır']
+    w.queue.rows[4].acts.findChildren(QToolButton)[0].click()
+    assert clicked == [(4, 'retry')]
+    w.queue.set_filter('Hatalar')
+    assert [r.isVisibleTo(w) for r in w.queue.rows.values()].count(True) == 1
+    assert w.queue.tab_buttons['Sürenler'].text().endswith('4')  # 2 downloading + 1 waiting + 1 paused
+    w.queue.set_filter('Tümü')
     assert len(w.queue.rows) == len(ITEMS)
     assert w.queue.rows[1].bar._flow.state() == w.queue.rows[1].bar._flow.State.Running or not theme.animations_enabled()
     assert w.queue.rows[3].bar._flow.state() != w.queue.rows[3].bar._flow.State.Running  # paused: no flow

@@ -49,6 +49,11 @@ class ChevronBar(QWidget):
         self._flow.stop()
         super().hideEvent(e)
 
+    def showEvent(self, e):
+        super().showEvent(e)
+        if self._state == 'down' and theme.animations_enabled():
+            self._flow.start()  # resume after a filter or page hid the row
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -232,7 +237,13 @@ ICONS = {
     'scan': 'M16 16 L21 21',
     'stats': 'M4 20 L4 10 M10 20 L10 4 M16 20 L16 13 M22 20 L2 20',
     'settings': 'M4 12 L6 12 M18 12 L20 12 M12 4 L12 6 M12 18 L12 20',
+    'pause': 'M8 5 L8 19 M16 5 L16 19',
+    'play': 'M7 5 L19 12 L7 19 L7 5',
+    'retry': 'M20 4 L20 11 L13 11',
+    'folder': 'M3 7 L9 7 L11 9 L21 9 L21 19 L3 19 L3 7',
+    'remove': 'M6 6 L18 18 M18 6 L6 18',
 }
+ICON_ARCS = {'retry': (4, 4, 16, 16, 30, 300)}
 ICON_CIRCLES = {'music': [(6, 18, 3), (18, 16, 3)], 'scan': [(11, 11, 7)], 'settings': [(12, 12, 3)],
                 'history': []}
 
@@ -263,6 +274,9 @@ def icon_pixmap(key: str, color: str, size: int = 19, dpr: float = 2.0):
     p.drawPath(path)
     for cx, cy, r in ICON_CIRCLES.get(key, []):
         p.drawEllipse(QPointF(cx, cy), r, r)
+    if key in ICON_ARCS:
+        x, y, w, h, start, span = ICON_ARCS[key]
+        p.drawArc(QRectF(x, y, w, h), start * 16, span * 16)
     p.end()
     return pm
 

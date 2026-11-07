@@ -2,12 +2,15 @@
 
 Data arrives as plain dicts shaped like engine_contract events; this module never imports the engine.
 """
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
-                               QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+                               QScrollArea, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from ui import motion, theme
-from ui.widgets import ChevronBar, Rail, Ring, Sparkline, WeekBars, tile
+from ui.widgets import ChevronBar, Rail, Ring, Sparkline, WeekBars, icon_pixmap, tile
+
+FILTERS = {'Tümü': None, 'Sürenler': {'down', 'wait', 'paused'}, 'Bitenler': {'done'}, 'Hatalar': {'err'}}
 
 LINE_MIBS = 119.0  # 1000 Mbps line; ring shows share of it (setting later)
 
@@ -21,7 +24,19 @@ def fmt_size(mib: float) -> str:
     return f'{mib / 1024:.2f} GB' if mib >= 1024 else f'{mib:.0f} MB'
 
 
+ACTION_TIPS = {'pause': 'Duraklat', 'play': 'Devam et', 'retry': 'Tekrar dene', 'folder': 'Klasörde göster',
+               'remove': 'Listeden kaldır'}
+
+
+def row_actions(state: str) -> list:
+    """Which buttons a row shows, by state (canvas 3b)."""
+    first = {'down': ['pause'], 'wait': ['pause'], 'paused': ['play'], 'err': ['retry'], 'done': ['folder']}
+    return first.get(state, []) + ['remove']
+
+
 class QueueRow(QFrame):
+    action = Signal(int, str)  # download id, action key
+
     def __init__(self, item: dict):
         super().__init__()
         self.setObjectName('qrow')
@@ -69,7 +84,36 @@ class QueueRow(QFrame):
         self.chip.setFixedHeight(20)
         cb.addWidget(self.chip, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         g.addWidget(chip_box)
+        self.acts = QWidget()
+        self.acts.setFixedWidth(72)
+        self.acts_layout = QHBoxLayout(self.acts)
+        self.acts_layout.setContentsMargins(0, 0, 0, 0)
+        self.acts_layout.setSpacing(2)
+        g.addWidget(self.acts)
+        self.id = item['id']
+        self._shown_actions = None
         self.update_item(item)
+
+    def _build_actions(self, state):
+        keys = row_actions(state)
+        if keys == self._shown_actions:
+            return
+        self._shown_actions = keys
+        while self.acts_layout.count():
+            self.acts_layout.takeAt(0).widget().deleteLater()
+        self.acts_layout.addStretch(1)
+        for key in keys:
+            b = QToolButton()
+            b.setObjectName('rowAct')
+            b.setIcon(QIcon(icon_pixmap(key, theme.C['coral_tx' if key == 'remove' else 'tx2'], 15)))
+            b.setIconSize(QSize(15, 15))
+            b.setFixedSize(30, 30)
+            b.setToolTip(ACTION_TIPS[key])
+            b.setAccessibleName(ACTION_TIPS[key])
+            if key == 'remove':
+                b.setProperty('danger', True)
+            b.clicked.connect(lambda _=False, k=key: self.action.emit(self.id, k))
+            self.acts_layout.addWidget(b)
 
     def update_item(self, it: dict):
         self.name.setText(it['name'])
@@ -84,6 +128,8 @@ class QueueRow(QFrame):
         self.chip.setText(CHIP[it['state']])
         self.chip.setStyleSheet(f'color: {col}; border: 1px solid {col}; border-radius: 9px; padding: 1px 8px;'
                                 'font-size: 10.5px; font-weight: 700;')
+        self.state = it['state']
+        self._build_actions(it['state'])
 
 
 class QueuePage(QWidget):
@@ -120,11 +166,17 @@ class QueuePage(QWidget):
             kpis.addWidget(t, 0, i)
         lay.addLayout(kpis)
         tabs = QHBoxLayout()
-        for i, label in enumerate(('Tümü', 'Sürenler', 'Bitenler', 'Hatalar')):
+        self.tab_group = QButtonGroup(self)
+        self.tab_buttons = {}
+        self.filter = 'Tümü'
+        for i, label in enumerate(FILTERS):
             b = QPushButton(label)
             b.setProperty('tab', True)
             b.setCheckable(True)
             b.setChecked(i == 0)
+            b.clicked.connect(lambda _=False, k=label: self.set_filter(k))
+            self.tab_group.addButton(b)
+            self.tab_buttons[label] = b
             tabs.addWidget(b)
         tabs.addStretch(1)
         lay.addLayout(tabs)
@@ -170,6 +222,15 @@ class QueuePage(QWidget):
         self.side_tiles = [w for w in side.findChildren(QFrame) if w.property('role') == 'tile']
         return side
 
+    def set_filter(self, key):
+        self.filter = key
+        allowed = FILTERS[key]
+        for row in self.rows.values():
+            row.setVisible(allowed is None or row.state in allowed)
+        counts = {k: sum(1 for r in self.rows.values() if v is None or r.state in v) for k, v in FILTERS.items()}
+        for k, b in self.tab_buttons.items():
+            b.setText(f'{k}  {counts[k]}')
+
     def show_stats(self, total_mibs, peak_mibs, week):
         self.ring.set_value(total_mibs / LINE_MIBS, f'{total_mibs / LINE_MIBS * 100:.0f}%')
         self.peak.setText(f'Tepe: {peak_mibs:.1f} MB/sn')
@@ -195,6 +256,7 @@ class QueuePage(QWidget):
                 self.rows_layout.insertWidget(self.rows_layout.count() - 1, row)
             else:
                 row.update_item(it)
+        self.set_filter(self.filter)
 
 
 class MainWindow(QWidget):
