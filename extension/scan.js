@@ -1,5 +1,4 @@
-// Page scanner: runs only when the user presses "Bu sayfayı tara" (activeTab),
-// so the extension needs no access to every site.
+// Page scanner: runs only when the user presses "Bu sayfayı tara" (activeTab).
 const SCAN_TYPES = [
   ['Video', ['mp4', 'mkv', 'webm', 'mov', 'avi', 'm4v', 'm3u8', 'mpd']],
   ['Ses', ['mp3', 'm4a', 'ogg', 'oga', 'opus', 'wav', 'flac', 'aac']],
