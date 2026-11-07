@@ -109,3 +109,9 @@ Android. (MCP sunucusu ve gallery-dl seçilmedi; kullanıcı isterse.)
 - [x] Sürüm 2.0.0. İş bölümü onaylı (7 Kas): GPT = A1–A12, B1, B3, D, E, F2; Claude = F1 (PySide6), C, A13, B2,
   ölçüm, inceleme. Önce biten karşı tarafın başlanmamış işini alabilir. GPT görevi: `docs/gpt/2.0.0-gorev.md`.
 - [ ] Claude ilk iş: `engine_contract.py` taslağı (1.1.0 birleşince).
+- [x] Model Opus / yüksek: kullanıcı "başla" (7 Kas).
+- [ ] Ölçüm düzeneği: klasör `SDM-2.0.0-claude`, dal `claude/2.0.0-bench` (origin/main'den), `tools/bench/server.py` +
+  `run_sdm.py` yazıldı ve çalıştı. 1.0.2 temel (@8, ısınma + 3 tekrar ortancası, SHA): throttle 31,6 MiB/s · free 783 ·
+  limit4 8,1 · drop **1/3 başarısız** (41,7) · bellek ~40 MiB. Sıradaki: Prism çalıştırıcısı (kullanıcı onayı), commit, PR.
+- [x] GPT ikinci soru notu cevaplandı: `docs/gpt/2.0.0-claude-cevaplari-2.md` — B1 ayrı exe yerine süreç içi
+  zipimport güncelleme (vekil tasarımı geri çekildi), A5 bütçe köken başına ortak. Commit/push bekliyor.

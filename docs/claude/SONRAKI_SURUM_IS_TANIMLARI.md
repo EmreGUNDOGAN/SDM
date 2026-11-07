@@ -143,7 +143,9 @@ Prism'in motoru (§4.2) tek kaynak tasarım olarak alınır; Python'da `requests
 
 ## B. Video / müzik
 
-### B1. yt-dlp ayrı dosya + otomatik güncelleme + deno
+### B1. yt-dlp otomatik güncelleme + deno
+> **Değişti (7 Kas, `docs/gpt/2.0.0-claude-cevaplari-2.md`):** ayrı exe yerine süreç içi kütüphane; güncelleme resmi
+> zipimport sürümünün SHA doğrulamalı indirilmesiyle. Aşağıdaki "ayrı exe/alt süreç" ayrıntıları bu notla geçersiz.
 - **Neden:** yt-dlp bugün paketin içinde Python kütüphanesi (`video_downloader.py`: `import yt_dlp`). YouTube
   değişince video indirme yeni SDM sürümüne kadar bozuk kalıyor.
 - **Nasıl:** `yt-dlp.exe` ve `deno.exe` kullanıcı veri klasöründe `tools/` altına iner. İndirme önce etiketi kesinleştirir,
