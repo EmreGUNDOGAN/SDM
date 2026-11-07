@@ -75,6 +75,8 @@ def fetch_video_formats(url):
     opts = {'quiet': True, 'no_warnings': True, 'noplaylist': True,
             'skip_download': True, 'socket_timeout': 20, **tool_options()}
     with yt_dlp.YoutubeDL(opts) as ydl:
+        from budget_http import budget_yt_dlp
+        budget_yt_dlp(ydl)
         info = ydl.extract_info(url, download=False)
         if not info or info.get('has_drm'):
             raise ValueError('Video unavailable')
@@ -108,6 +110,8 @@ def fetch_video_info(url: str) -> Optional[Dict[str, Any]]:
     }
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            from budget_http import budget_yt_dlp
+            budget_yt_dlp(ydl)
             info = ydl.extract_info(url, download=False)
             if not info:
                 return None
@@ -368,6 +372,9 @@ class VideoDownloadTask:
                 factory = lambda options: StreamYoutubeDL(options, self.http_headers)
             else:factory = yt_dlp.YoutubeDL
             with factory(ydl_opts) as ydl:
+                if self.stream is None:
+                    from budget_http import budget_yt_dlp
+                    budget_yt_dlp(ydl, self)
                 if self.stream is not None:
                     from stream_media import extract_stream
                     info = extract_stream(ydl, self.url, self.stream['kind'])
@@ -396,7 +403,17 @@ class VideoDownloadTask:
                 if self.section:
                     from video_section import download_section
                     info=download_section(self,info,staging)
-                else:info = ydl.process_ie_result(info, download=True)
+                else:
+                    import origin_budget
+                    media_url = formats[0].get('url') or self.url
+                    with origin_budget.GLOBAL_BUDGET.reserve(media_url, self.connections,
+                            self.connections, self._cancel_flag.is_set) as reservation:
+                        self._origin_reservation = reservation
+                        ydl.params['concurrent_fragment_downloads'] = reservation.count
+                        try:
+                            info = ydl.process_ie_result(info, download=True)
+                        finally:
+                            self._origin_reservation = None
                 if info:
                     final_path = Path(ydl.prepare_filename(info))
                     for processed in info.get('requested_downloads', []):
