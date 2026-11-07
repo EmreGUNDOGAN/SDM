@@ -174,6 +174,24 @@ def qss() -> str:
         padding: 0; }}
     QPushButton#ibPush:hover {{ background: {c['card2']}; border-color: {c['line']}; }}
     QPushButton#dangerBtn {{ color: {c['coral_tx']}; border-color: {c['coral']}; }}
+    QPushButton#pathLink {{ background: transparent; border: 0; min-height: 0; padding: 0; color: {c['tx3']};
+        text-align: left; }}
+    QPushButton#pathLink:hover {{ color: {c['acc_tx']}; }}
+    QLabel#holdHint {{ color: {c['tx3']}; background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 9px;
+        padding: 2px 8px; font-size: 10.5px; }}
+    QFrame#factsRow {{ border-bottom: 1px solid {c['line']}; background: transparent; }}
+    QFrame#factCell {{ border-left: 1px solid {c['line']}; background: transparent; }}
+    QFrame#factFirst {{ background: transparent; }}
+    QFrame#scanCard2 {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 12px; }}
+    QFrame#scanCard2[tone="mint"] {{ border-color: rgba(95,195,149,0.55); background: rgba(95,195,149,0.08); }}
+    QFrame#scanCard2[tone="coral"] {{ border-color: rgba(232,97,77,0.65); background: rgba(232,97,77,0.09); }}
+    QFrame#scanCard2[tone="amber"] {{ border-color: rgba(242,184,75,0.55); background: rgba(242,184,75,0.08); }}
+    QFrame#scanCard2 QLabel {{ background: transparent; }}
+    QLabel#shieldBox {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 10px; }}
+    QCheckBox#smallCheck {{ color: {c['tx3']}; font-size: 12px; spacing: 8px; background: transparent; }}
+    QCheckBox#smallCheck:hover {{ color: {c['tx2']}; }}
+    QCheckBox#smallCheck::indicator {{ width: 14px; height: 14px; border-radius: 5px; border: 1.5px solid {c['tx3']}; }}
+    QCheckBox#smallCheck::indicator:checked {{ background: {c['acc']}; border-color: {c['acc']}; }}
     QFrame#qrow[sel="true"] {{ background: rgba(106,168,255,0.10); border-left-color: {c['acc']}; }}
     QToolButton#rowAct {{ background: transparent; border: 1px solid transparent; border-radius: 9px; }}
     QToolButton#rowAct:hover {{ background: {c['card']}; border-color: {c['line']}; }}

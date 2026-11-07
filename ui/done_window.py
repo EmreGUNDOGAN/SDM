@@ -1,115 +1,253 @@
-"""E7 · Tamamlandı penceresi (approved board Tamam.dc.html): 460 px window — vizör corners lock in, tick draws,
-mint pulse; name, folder, three facts (boyut, süre, ort. hız); Aç / Klasörde göster; 10 s countdown ring with
-"Açık kalsın". Frameless, always on top, takes no focus from the user's work when shown."""
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+"""E7 · Tamamlandı — A "Teslim fişi" (approved 7 Nov, board Tamam2.dc.html). 540 px frameless window:
+file tile whose vizör corners lock in + mint tick badge, "TESLİM EDİLDİ · time", name, clickable folder;
+pin (Açık kalsın) + close inside a 10 s countdown ring; a mint stripe with one shine; Boyut / Süre / Ort. hız and a
+self-drawing speed sparkline; the Kaspersky card (only on the user's click: idle → scanning → clean / threat /
+unsure, colour + words); "Bir daha gösterme", Klasörde göster, Oynat/Aç. Countdown holds while hovered, pinned
+or scanning. Never takes focus from the user's work."""
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ui import motion, theme
-from ui.widgets import icon_pixmap
+from ui.widgets import ElideLabel, icon_pixmap
 
 SECS = 10
+SCAN = {  # state: (head, detail)
+    'idle': ('Henüz taranmadı', 'Kaspersky ile; yalnız sen başlatınca taranır.'),
+    'scanning': ('Kaspersky ile taranıyor…', 'Pencere tarama bitene dek kapanmaz.'),
+    'clean': ('Tehdit bulunmadı', 'Taranan nesnelerde tehdit yok. Arşiv içi Kaspersky ayarına bağlı.'),
+    'threat': ('Tehdit veya şüpheli nesne bulundu', 'Dosyayı açma. Kaspersky raporunu incele.'),
+    'unsure': ('Sonuç tam doğrulanamadı', 'Dosya temiz olarak işaretlenmedi; Kaspersky raporuna bak.'),
+}
+TONE = {'clean': 'mint', 'threat': 'coral', 'unsure': 'amber', 'scanning': 'acc'}
+TONE_TX = {'mint': 'mint_tx', 'coral': 'coral_tx', 'amber': 'amber', 'acc': 'acc_tx'}
 
 
-class Badge(QWidget):
-    """Board .badge: 76 px; 4 mint corners fly in from 10 px outside (0.45 s), mint core pulses once (0.7 s),
-    the tick draws itself (0.5 s, 0.25 s delay)."""
+def scan_state(result: str) -> str:
+    """Map `antivirus.parse_report` text to a card state; anything unrecognised is never shown as clean."""
+    if result.startswith('Taranan nesnelerde tehdit bulunmadı'):
+        return 'clean'
+    if result.startswith('Tehdit'):
+        return 'threat'
+    return 'unsure'
 
-    def __init__(self):
+
+class Tile(QWidget):
+    """64 px file tile: ext face, 4 mint corners fly in from 8 px (0.45 s), tick badge pops (0.3 s delay) and
+    draws (0.5 s delay); while scanning a glowing accent line sweeps the face."""
+
+    def __init__(self, ext):
         super().__init__()
-        self.setFixedSize(76 + 40, 76 + 40)  # room for the 18 px pulse
-        self.corners = 0.0
-        self.tick = 0.0
-        self.pulse = 1.0
+        self.setFixedSize(64, 64)
+        self.ext = ext.upper()[:4]
+        self.c = self.pop = self.tick = 1.0
+        self.sweep = None
+        self._sweep = motion.loop(self, 1100, self._sw)
 
     def play(self):
-        self.corners = self.tick = 0.0
-        self.pulse = 0.0
-        motion.animate(self, 0.0, 1.0, 450, self._c)
-        motion.animate(self, 0.0, 1.0, 700, self._p)
-        QTimer.singleShot(250, lambda: motion.animate(self, 0.0, 1.0, 500, self._t))
+        self.c = self.pop = self.tick = 0.0
+        motion.animate(self, 0.0, 1.0, 450, lambda v: self._set('c', v))
+        QTimer.singleShot(300, lambda: motion.animate(self, 0.0, 1.0, 320, lambda v: self._set('pop', v),
+                                                      easing=QEasingCurve.Type.OutBack))
+        QTimer.singleShot(500, lambda: motion.animate(self, 0.0, 1.0, 400, lambda v: self._set('tick', v)))
 
-    def _c(self, v):
-        self.corners = v
+    def _set(self, k, v):
+        setattr(self, k, v)
         self.update()
 
-    def _p(self, v):
-        self.pulse = v
+    def set_scanning(self, on):
+        if on and theme.animations_enabled():
+            self._sweep.start()
+        else:
+            self._sweep.stop()
+            self.sweep = None
         self.update()
 
-    def _t(self, v):
-        self.tick = v
+    def _sw(self, v):
+        self.sweep = 1 - abs(2 * v - 1)  # alternate
         self.update()
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        c = QPointF(self.width() / 2, self.height() / 2)
-        mint = QColor(theme.C['mint'])
-        if self.pulse < 1.0:  # expanding ring: 0 → 18 px, fading
-            ring = QColor(mint)
-            ring.setAlphaF(0.55 * (1 - self.pulse))
-            p.setPen(QPen(ring, 2))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            r = 28 + 18 * self.pulse
-            p.drawEllipse(c, r, r)
-        core = QColor(mint)
-        core.setAlphaF(0.18)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(core)
-        p.drawEllipse(c, 28, 28)
-        # corners
-        p.setOpacity(self.corners)
-        p.setPen(QPen(mint, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        half, k, off = 38, 16, 10 * (1 - self.corners)
+        face = QRectF(6.5, 6.5, 51, 51)
+        p.setPen(QPen(QColor(theme.C['line']), 1))
+        p.setBrush(QColor(theme.C['card2']))
+        p.drawRoundedRect(face, 10, 10)
+        p.setPen(QColor(theme.C['tx2']))
+        p.setFont(theme.mono(12, True))
+        p.drawText(face, Qt.AlignmentFlag.AlignCenter, self.ext)
+        if self.sweep is not None:
+            y = 8 + 46 * self.sweep
+            glow = QColor(theme.C['acc'])
+            glow.setAlphaF(0.35)
+            p.setPen(QPen(glow, 6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(10, y), QPointF(54, y))
+            p.setPen(QPen(QColor(theme.C['acc']), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(10, y), QPointF(54, y))
+        p.setOpacity(self.c)
+        p.setPen(QPen(QColor(theme.C['mint']), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        off, k = 8 * (1 - self.c), 12
         for sx, sy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
-            x, y = c.x() + sx * (half + off), c.y() + sy * (half + off)
+            x = 32 + sx * (31 + off)
+            y = 32 + sy * (31 + off)
             p.drawLine(QPointF(x, y), QPointF(x - sx * k, y))
             p.drawLine(QPointF(x, y), QPointF(x, y - sy * k))
         p.setOpacity(1.0)
-        # tick
-        pts = [QPointF(c.x() - 11, c.y() + 1), QPointF(c.x() - 3, c.y() + 9), QPointF(c.x() + 12, c.y() - 8)]
-        total = 10.5 + 21.5
-        draw = total * self.tick
-        p.setPen(QPen(QColor(theme.C['mint_tx']), 2.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
-                      Qt.PenJoinStyle.RoundJoin))
-        path = QPainterPath(pts[0])
-        seg1 = 10.5
-        if draw <= seg1:
-            f = draw / seg1
-            path.lineTo(pts[0] + (pts[1] - pts[0]) * f)
-        else:
-            path.lineTo(pts[1])
-            f = (draw - seg1) / 21.5
-            path.lineTo(pts[1] + (pts[2] - pts[1]) * f)
-        if draw > 0:
-            p.drawPath(path)
+        if self.pop > 0:  # badge: 22 px mint disc with a 3 px card ring, bottom-right, overshoot pop
+            r = 11 * self.pop
+            c = QPointF(55, 55)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(theme.C['card']))
+            p.drawEllipse(c, r + 3, r + 3)
+            p.setBrush(QColor(theme.C['mint']))
+            p.drawEllipse(c, r, r)
+            if self.tick > 0:
+                pts = [QPointF(50.5, 55.5), QPointF(53.5, 58.5), QPointF(59.5, 52)]
+                d1, d2 = 4.2, 8.8
+                left = (d1 + d2) * self.tick
+                path = QPainterPath(pts[0])
+                if left <= d1:
+                    path.lineTo(pts[0] + (pts[1] - pts[0]) * (left / d1))
+                else:
+                    path.lineTo(pts[1])
+                    path.lineTo(pts[1] + (pts[2] - pts[1]) * ((left - d1) / d2))
+                p.setPen(QPen(QColor('#06150E'), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                              Qt.PenJoinStyle.RoundJoin))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawPath(path)
 
 
-class Countdown(QWidget):
-    """Board .cd: 26 px ring that empties over 10 s, seconds in the middle (mono 10 bold)."""
+class CloseRing(QPushButton):
+    """30 px close button inside a 2 px ring that empties over SECS; dimmed while the countdown is held."""
 
     def __init__(self):
         super().__init__()
-        self.setFixedSize(26, 26)
-        self.left = SECS
+        self.setObjectName('ibPush')
+        self.setFixedSize(30, 30)
+        self.setIcon(QIcon(icon_pixmap('remove', theme.C['tx2'], 14)))
+        self.setAccessibleName('Kapat')
+        self.left, self.held = float(SECS), False
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(2, 2, 26, 26)
+        p.setPen(QPen(QColor(theme.C['track']), 2))
+        p.drawEllipse(r)
+        acc = QColor(theme.C['acc'])
+        acc.setAlphaF(0.35 if self.held else 1.0)
+        p.setPen(QPen(acc, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawArc(r, 90 * 16, int(-360 * 16 * self.left / SECS))
+
+
+class Stripe(QWidget):
+    """3 px mint line; one white shine crosses it after 0.35 s."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedHeight(3)
+        self.x = None
+
+    def play(self):
+        QTimer.singleShot(350, lambda: motion.animate(self, -0.3, 1.2, 1100, self._x, lambda: self._x(None)))
+
+    def _x(self, v):
+        self.x = v
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.fillRect(self.rect(), QColor(theme.C['mint']))
+        if self.x is not None:
+            w = self.width() * 0.3
+            x0 = self.width() * self.x
+            g = QLinearGradient(x0, 0, x0 + w, 0)
+            clear, white = QColor(255, 255, 255, 0), QColor(255, 255, 255, 140)
+            g.setColorAt(0, clear)
+            g.setColorAt(0.5, white)
+            g.setColorAt(1, clear)
+            p.fillRect(QRectF(x0, 0, w, 3), g)
+
+
+class Spark(QWidget):
+    """Board .spark: 126×26 speed curve; the line draws itself (0.9 s, 0.3 s delay), then the area fades in."""
+
+    def __init__(self, values):
+        super().__init__()
+        self.setFixedSize(126, 26)
+        self.values = values if len(values) > 1 else [0, 0]
+        self.draw = self.area = 1.0
+
+    def play(self):
+        self.draw = self.area = 0.0
+        QTimer.singleShot(300, lambda: motion.animate(self, 0.0, 1.0, 900, self._d))
+        QTimer.singleShot(900, lambda: motion.animate(self, 0.0, 1.0, 400, self._a))
+
+    def _d(self, v):
+        self.draw = v
+        self.update()
+
+    def _a(self, v):
+        self.area = v
+        self.update()
 
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(3, 3, 20, 20)
-        p.setPen(QPen(QColor(theme.C['track']), 3))
-        p.drawEllipse(r)
-        p.setPen(QPen(QColor(theme.C['acc']), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawArc(r, 90 * 16, int(-360 * 16 * self.left / SECS))
-        p.setPen(QColor(theme.C['tx2']))
-        p.setFont(theme.mono(10, True))
-        p.drawText(QRectF(self.rect()), Qt.AlignmentFlag.AlignCenter, str(int(self.left)))
+        top = max(self.values) or 1
+        n = len(self.values) - 1
+        pts = [QPointF(126 * i / n, 24 - 20 * v / top) for i, v in enumerate(self.values)]
+        acc = QColor(theme.C['acc'])
+        if self.area > 0:
+            area = QPainterPath(QPointF(0, 26))
+            for q in pts:
+                area.lineTo(q)
+            area.lineTo(126, 26)
+            fill = QColor(acc)
+            fill.setAlphaF(0.14 * self.area)
+            p.fillPath(area, fill)
+        p.setClipRect(QRectF(0, 0, 126 * self.draw, 26))
+        line = QPainterPath(pts[0])
+        for q in pts[1:]:
+            line.lineTo(q)
+        p.setPen(QPen(acc, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        p.drawPath(line)
+
+
+class Indet(QWidget):
+    """2 px indeterminate bar along the scan card's bottom edge."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setFixedHeight(2)
+        self.v = 0.0
+        self._a = motion.loop(self, 1100, self._step)
+
+    def run(self, on):
+        self.setVisible(on)
+        if on and theme.animations_enabled():
+            self._a.start()
+        else:
+            self._a.stop()
+
+    def _step(self, v):
+        self.v = v
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        w = self.width() * 0.35
+        p.fillRect(QRectF(-w + (self.width() + w) * self.v, 0, w, 2), QColor(theme.C['acc']))
 
 
 class DoneWindow(QFrame):
     open_file = Signal()
     reveal = Signal()
+    scan_requested = Signal()
+    report = Signal()
+    hide_next_changed = Signal(bool)
     closed = Signal()
 
     def __init__(self, info: dict):
@@ -118,113 +256,240 @@ class DoneWindow(QFrame):
         self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
                             | Qt.WindowType.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setFixedWidth(460)
-        self.kept = False
+        self.setFixedWidth(540)
+        self.pinned = self.hovered = False
+        self.scan = 'idle'
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        tb = QHBoxLayout()
-        tb.setContentsMargins(16, 10, 10, 0)
-        cap = QLabel('Stenwick Download Manager')
-        cap.setStyleSheet(f"color: {theme.C['tx3']}; font-size: 12px;")
+        # header
+        hd = QHBoxLayout()
+        hd.setContentsMargins(16, 16, 12, 14)
+        hd.setSpacing(14)
+        self.tile = Tile(info.get('ext', 'FILE'))
+        hd.addWidget(self.tile)
+        meta = QVBoxLayout()
+        meta.setSpacing(3)
+        cap = QHBoxLayout()
+        cap.setSpacing(8)
+        c1 = QLabel('TESLİM EDİLDİ')
+        c1.setProperty('role', 'lbl')
+        c1.setStyleSheet(f"color: {theme.C['mint_tx']};")
+        when = QLabel(info.get('at', ''))
+        when.setFont(theme.mono(11, True))
+        when.setStyleSheet(f"color: {theme.C['tx3']};")
+        cap.addWidget(c1)
+        cap.addWidget(when)
+        cap.addStretch(1)
+        self.name = ElideLabel(info['name'])
+        self.name.setStyleSheet('font-size: 15px; font-weight: 700;')
+        self.name.setToolTip(info['name'])
+        self.path = QPushButton(info['folder'])
+        self.path.setObjectName('pathLink')
+        self.path.setIcon(QIcon(icon_pixmap('folder', theme.C['tx3'], 13)))
+        self.path.setFont(theme.mono(11.5))
+        self.path.setToolTip('Klasörde göster')
+        self.path.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.path.clicked.connect(self.reveal.emit)
+        meta.addLayout(cap)
+        meta.addWidget(self.name)
+        meta.addWidget(self.path, 0, Qt.AlignmentFlag.AlignLeft)
+        hd.addLayout(meta, 1)
         from ui.main_window import icon_button
-        self.theme_btn = icon_button('moon', 'Açık / koyu tema', 30, 15)
-        close = icon_button('remove', 'Kapat', 30, 15)
-        close.clicked.connect(self.close_window)
-        tb.addWidget(cap)
-        tb.addStretch(1)
-        tb.addWidget(self.theme_btn)
-        tb.addWidget(close)
-        lay.addLayout(tb)
-        self.badge = Badge()
-        lay.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignHCenter)
-        lay.addSpacing(-24)
-        title = QLabel('İndirme tamamlandı')
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        title.setStyleSheet('font-size: 18px; font-weight: 700;')
-        self.name = QLabel(info['name'])
-        self.name.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.name.setWordWrap(True)
-        self.name.setStyleSheet('font-weight: 600;')
-        self.folder = QLabel(info['folder'])
-        self.folder.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.folder.setFont(theme.mono(11.5))
-        self.folder.setStyleSheet(f"color: {theme.C['tx3']};")
-        lay.addWidget(title)
-        lay.addSpacing(6)
-        lay.addWidget(self.name)
-        lay.addSpacing(4)
-        lay.addWidget(self.folder)
-        facts = QHBoxLayout()
-        facts.setContentsMargins(18, 14, 18, 0)
-        facts.setSpacing(8)
-        from ui.widgets import tile
-        for cap_text, val in (('Boyut', info['size']), ('Süre', info['time']), ('Ort. hız', info['speed'])):
-            box = QFrame()
-            box.setObjectName('typeBox')
-            bl = QVBoxLayout(box)
-            bl.setContentsMargins(10, 8, 10, 8)
-            bl.setSpacing(2)
-            c = QLabel(cap_text.upper())
-            c.setProperty('role', 'lbl')
-            v = QLabel(val)
-            v.setFont(theme.mono(14, True))
-            bl.addWidget(c)
-            bl.addWidget(v)
-            facts.addWidget(box, 1)
-        lay.addLayout(facts)
-        lay.addSpacing(14)
-        foot = QFrame()
-        foot.setObjectName('modalFoot')
-        fl = QHBoxLayout(foot)
-        fl.setContentsMargins(18, 14, 18, 14)
-        fl.setSpacing(8)
-        play = QPushButton('Aç')
-        play.setProperty('primary', True)
-        play.clicked.connect(self.open_file.emit)
+        self.pin = icon_button('pin', 'Açık kalsın', 30, 15)
+        self.pin.setCheckable(True)
+        self.pin.toggled.connect(self._pin)
+        self.close_btn = CloseRing()
+        self.close_btn.clicked.connect(self.close_window)
+        tools = QHBoxLayout()
+        tools.setSpacing(2)
+        tools.addWidget(self.pin)
+        tools.addWidget(self.close_btn)
+        hd.addLayout(tools)
+        hd.setAlignment(tools, Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(hd)
+        self.hold_hint = QLabel(self)
+        self.hold_hint.setObjectName('holdHint')
+        self.hold_hint.hide()
+        self.stripe = Stripe()
+        lay.addWidget(self.stripe)
+        # facts
+        facts = QFrame()
+        facts.setObjectName('factsRow')
+        fl = QHBoxLayout(facts)
+        fl.setContentsMargins(0, 0, 0, 0)
+        fl.setSpacing(0)
+        self.fact_cells = []
+        for i, (k, v) in enumerate((('Boyut', info['size']), ('Süre', info['time']), ('Ort. hız', info['speed']))):
+            cell = QFrame()
+            cell.setObjectName('factCell' if i else 'factFirst')
+            cl = QVBoxLayout(cell)
+            cl.setContentsMargins(16, 10, 16, 10)
+            cl.setSpacing(3)
+            a = QLabel(k.upper())
+            a.setProperty('role', 'lbl')
+            b = QLabel(v)
+            b.setFont(theme.mono(14, True))
+            cl.addWidget(a)
+            cl.addWidget(b)
+            fl.addWidget(cell, 1)
+            self.fact_cells.append(cell)
+        sp = QFrame()
+        sp.setObjectName('factCell')
+        sp.setFixedWidth(150)
+        sl = QVBoxLayout(sp)
+        sl.setContentsMargins(12, 8, 12, 6)
+        sl.setSpacing(2)
+        peak = QLabel(f"TEPE {info.get('peak', '')}")
+        peak.setProperty('role', 'lbl')
+        self.spark = Spark(info.get('history', []))
+        sp.setToolTip(f"Hız eğrisi · tepe {info.get('peak', '')} MB/sn")
+        sl.addWidget(peak)
+        sl.addWidget(self.spark)
+        fl.addWidget(sp)
+        self.fact_cells.append(sp)
+        lay.addWidget(facts)
+        # scan card
+        self.card = QFrame()
+        self.card.setObjectName('scanCard2')
+        self.card.setAccessibleName('Virüs taraması')
+        kl = QHBoxLayout(self.card)
+        kl.setContentsMargins(12, 10, 10, 10)
+        kl.setSpacing(12)
+        self.shield = QLabel()
+        self.shield.setObjectName('shieldBox')
+        self.shield.setFixedSize(34, 34)
+        self.shield.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        kl.addWidget(self.shield)
+        st = QVBoxLayout()
+        st.setSpacing(2)
+        self.scan_head = QLabel()
+        self.scan_head.setStyleSheet('font-size: 13px; font-weight: 600;')
+        self.scan_detail = QLabel()
+        self.scan_detail.setWordWrap(True)
+        self.scan_detail.setStyleSheet(f"color: {theme.C['tx3']}; font-size: 11.5px;")
+        st.addWidget(self.scan_head)
+        st.addWidget(self.scan_detail)
+        kl.addLayout(st, 1)
+        self.scan_btn = QPushButton('Virüs tara')
+        self.scan_btn.clicked.connect(self._scan_clicked)
+        self.report_btn = QPushButton('Raporu aç')
+        self.report_btn.setObjectName('dangerBtn')
+        self.report_btn.clicked.connect(self.report.emit)
+        kl.addWidget(self.scan_btn)
+        kl.addWidget(self.report_btn)
+        self.indet = Indet(self.card)
+        wrap = QVBoxLayout()
+        wrap.setContentsMargins(16, 12, 16, 0)
+        wrap.addWidget(self.card)
+        lay.addLayout(wrap)
+        # footer
+        ft = QHBoxLayout()
+        ft.setContentsMargins(16, 12, 16, 14)
+        ft.setSpacing(8)
+        self.hide_next = QCheckBox('Bir daha gösterme')
+        self.hide_next.setObjectName('smallCheck')
+        self.hide_next.toggled.connect(self.hide_next_changed.emit)
         show = QPushButton('Klasörde göster')
         show.clicked.connect(self.reveal.emit)
-        self.keep = QPushButton('Açık kalsın')
-        self.keep.setObjectName('keepBtn')
-        self.keep.clicked.connect(self.keep_open)
-        self.cd = Countdown()
-        self.cd.setParent(self.keep)
-        self.cd.move(8, 3)
-        self.keep.setMinimumWidth(128)
-        self.keep.setStyleSheet('padding-left: 36px;')
-        self.kept_label = QLabel('Açık kalacak')
-        self.kept_label.setStyleSheet(f"color: {theme.C['tx3']}; font-size: 12px;")
-        self.kept_label.hide()
-        fl.addWidget(play)
-        fl.addWidget(show)
-        fl.addStretch(1)
-        fl.addWidget(self.keep)
-        fl.addWidget(self.kept_label)
-        lay.addWidget(foot)
+        media = info.get('media', False)
+        self.play_btn = QPushButton('Oynat' if media else 'Aç')
+        self.play_btn.setProperty('primary', True)
+        self.play_btn.setIcon(QIcon(icon_pixmap('play' if media else 'file', theme.C['on_acc'], 13)))
+        self.play_btn.clicked.connect(self.open_file.emit)
+        ft.addWidget(self.hide_next)
+        ft.addStretch(1)
+        ft.addWidget(show)
+        ft.addWidget(self.play_btn)
+        lay.addLayout(ft)
         self._tick = QTimer(self)
         self._tick.setInterval(100)
         self._tick.timeout.connect(self._step)
+        self.set_scan('idle')
 
-    def present(self, countdown=True):
-        self.show()
-        self.badge.play()
-        if countdown:
-            self._tick.start()
+    # ---- countdown ----
+    def held(self):
+        return self.pinned or self.hovered or self.scan == 'scanning'
+
+    def _refresh_hold(self):
+        h = self.held()
+        self.close_btn.held = h
+        self.close_btn.setToolTip('Kapat' if h else f'Kapat · {int(self.close_btn.left + 0.99)} sn sonra kendiliğinden')
+        self.close_btn.update()
+        if h and self.isVisible():
+            self.hold_hint.setText('Açık kalacak' if self.pinned else
+                                   'Tarama bitene dek açık' if self.scan == 'scanning' else 'Duraklatıldı')
+            self.hold_hint.adjustSize()
+            self.hold_hint.move(self.width() - 84 - self.hold_hint.width(), 21)
+            self.hold_hint.show()
+            self.hold_hint.raise_()
+        else:
+            self.hold_hint.hide()
 
     def _step(self):
-        if self.kept:
+        if self.held():
             return
-        self.cd.left = max(0.0, self.cd.left - 0.1)
-        self.cd.update()
-        if self.cd.left <= 0:
-            self._tick.stop()
+        self.close_btn.left = max(0.0, self.close_btn.left - 0.1)
+        self.close_btn.update()
+        if self.close_btn.left <= 0:
             self.close_window()
 
-    def keep_open(self):
-        self.kept = True
-        self._tick.stop()
-        self.keep.hide()
-        self.kept_label.show()
+    def _pin(self, on):
+        self.pinned = on
+        self.pin.setToolTip('Açık kalsın (açık) — tıkla: otomatik kapansın' if on else 'Açık kalsın')
+        self._refresh_hold()
+
+    def enterEvent(self, e):
+        self.hovered = True
+        self._refresh_hold()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self.hovered = False
+        self._refresh_hold()
+        super().leaveEvent(e)
+
+    # ---- scan ----
+    def _scan_clicked(self):
+        self.set_scan('scanning')
+        self.scan_requested.emit()
+
+    def set_scan(self, state, detail=None):
+        self.scan = state
+        head, text = SCAN[state]
+        self.scan_head.setText(head)
+        self.scan_detail.setText(detail or text)
+        tone = TONE.get(state, '')
+        self.card.setProperty('tone', tone)
+        self.card.style().unpolish(self.card)
+        self.card.style().polish(self.card)
+        color = theme.C[TONE_TX[tone]] if tone else theme.C['tx2']
+        self.shield.setPixmap(icon_pixmap({'clean': 'shield_ok', 'threat': 'shield_bad'}.get(state, 'shield'),
+                                          color, 17))
+        self.scan_btn.setVisible(state not in ('scanning', 'threat'))
+        self.scan_btn.setText('Virüs tara' if state == 'idle' else 'Yeniden tara')
+        self.report_btn.setVisible(state == 'threat')
+        self.tile.set_scanning(state == 'scanning')
+        self.indet.run(state == 'scanning')
+        if state not in ('idle', 'scanning'):
+            self.close_btn.left = max(self.close_btn.left, 6.0)  # time to read the verdict
+            motion.rise_in([self.scan_head])
+        self._refresh_hold()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.indet.setGeometry(0, self.card.height() - 2, self.card.width(), 2)
+
+    # ---- show / hide ----
+    def present(self, countdown=True):
+        self.show()
+        self.tile.play()
+        self.stripe.play()
+        self.spark.play()
+        motion.rise_in(self.fact_cells)
+        self.indet.setGeometry(0, self.card.height() - 2, self.card.width(), 2)
+        if countdown:
+            self._tick.start()
 
     def close_window(self):
         self._tick.stop()

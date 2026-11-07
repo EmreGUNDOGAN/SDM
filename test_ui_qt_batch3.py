@@ -10,7 +10,7 @@ from PySide6.QtCore import QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from ui import motion, theme  # noqa: E402
-from ui.done_window import DoneWindow  # noqa: E402
+from ui.done_window import DoneWindow, scan_state  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
 from ui.music_page import board_demo  # noqa: E402
 from ui.scan_page import FOUND  # noqa: E402
@@ -64,21 +64,32 @@ def main():
     s.bar.findChildren(type(s.sel_all))[-1].click()
     assert sent == [[0, 1, 4]]
 
-    # ---- E7 ----
-    d = DoneWindow(dict(name='Interstellar — Docking Scene (4K).mp4', folder=r'D:\İndirilenler\Video',
-                        size='1,80 GB', time='3:34', speed='8,4 MB/sn'))
+    # ---- E7 A · Teslim fişi ----
+    info = dict(name='Interstellar — Docking Scene (4K).mp4', folder=r'D:\İndirilenler\Video', ext='mp4', at='14:32',
+                size='1,80 GB', time='3:34', speed='8,4 MB/sn', peak='14,2',
+                history=[2, 4, 10, 13, 11, 16, 18, 15, 17, 13, 14, 10, 12, 8], media=True)
+    assert scan_state('Taranan nesnelerde tehdit bulunmadı. Arşiv…') == 'clean'
+    assert scan_state('Tehdit veya şüpheli nesne bulundu. Kaspersky…') == 'threat'
+    assert scan_state('Tarama sonucu tam doğrulanamadı. Kaspersky…') == 'unsure'
+    assert scan_state('Kaspersky bulunamadı.') == 'unsure'           # errors never read as clean
+    d = DoneWindow(info)
     got = []
     d.closed.connect(lambda: got.append('closed'))
+    d.scan_requested.connect(lambda: got.append('scan'))
     d.present(countdown=False)
-    d.keep_open()
-    assert d.kept and d.kept_label.isVisible() and not d.keep.isVisible()
-    assert not d.isActiveWindow() or True
-    d.kept = False
-    d.keep.show()
-    d.kept_label.hide()
-    d.cd.left = 0.05
+    assert d.play_btn.text() == 'Oynat' and d.scan_btn.text() == 'Virüs tara' and not d.report_btn.isVisibleTo(d)
+    d.scan_btn.click()
+    assert got == ['scan'] and d.scan == 'scanning' and d.held() and not d.scan_btn.isVisibleTo(d)
+    d.set_scan('threat')
+    assert d.report_btn.isVisibleTo(d) and not d.scan_btn.isVisibleTo(d) and d.card.property('tone') == 'coral'
+    d.set_scan('clean')
+    assert d.scan_btn.text() == 'Yeniden tara' and not d.held()
+    d.pin.setChecked(True)
+    assert d.held()
+    d.pin.setChecked(False)
+    d.close_btn.left = 0.15
     d._tick.start()
-    QTimer.singleShot(400, lambda: got.append('t'))
+    QTimer.singleShot(600, lambda: got.append('closed?' if d.isVisible() else 'auto-closed'))
     s.hide()
 
     def shoot():
@@ -94,12 +105,12 @@ def main():
 
             def g2():
                 w.grab().save(str(out / 'qt-scan-dark.png'))
-                d2 = DoneWindow(dict(name='Interstellar — Docking Scene (4K).mp4', folder=r'D:\İndirilenler\Video',
-                                     size='1,80 GB', time='3:34', speed='8,4 MB/sn'))
+                assert got[-2:] == ['closed', 'auto-closed'], got
+                d2 = DoneWindow(info)
                 d2.move(60, 60)
                 d2.present(countdown=False)
-                d2.cd.left = 7
-                d2.cd.update()
+                d2.close_btn.left = 7
+                d2.set_scan('clean')
                 QTimer.singleShot(1300, lambda: g3(d2))
 
             def g3(d2):
