@@ -77,6 +77,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Real browser HTTP failed' }
           node test_extension_refresh.cjs
           if ($LASTEXITCODE -ne 0) { throw 'Browser SHA validation failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-previews
+          path: build/phase3-extension-*.png
+          if-no-files-found: error
+          retention-days: 3
 
   windows-ui:
     runs-on: [self-hosted, Windows, X64, sdm-ui]
@@ -128,9 +134,51 @@ jobs:
         run: python tools/report_pano_details.py
       - name: Validate Pano tools, mode and conversion previews
         run: python tools/report_pano_tools.py
-      - name: Validate all download, tool, HUD and browser previews
-        run: python tools/report_dialog_previews.py
       - name: Validate all six settings sections in four appearances
         run: python tools/report_settings_previews.py
       - name: Validate Odak cards, drawer, settings and adjacent queue menu
         run: python tools/report_odak_previews.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: window-previews
+          path: build/*.png
+          if-no-files-found: error
+          retention-days: 3
+
+  dialog-and-browser-previews:
+    # Needs PNGs from both jobs: Tk dialogs (SDM runner) and browser previews (hosted).
+    needs: [engine-and-browser, windows-ui]
+    runs-on: ${{ vars.SDM_CI_HOSTED == 'false' && fromJSON('["self-hosted","Windows","X64","sdm-ui"]') || 'windows-latest' }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: runner.environment == 'github-hosted'
+        with:
+          python-version: '3.12'
+      - name: Create isolated Python environment
+        run: |
+          $python = if ($env:RUNNER_ENVIRONMENT -eq 'github-hosted') { (Get-Command python).Source } else { $env:SDM_RUNNER_PYTHON }
+          & $python -m venv .venv
+          if ($LASTEXITCODE -ne 0) { throw 'Isolated Python environment creation failed' }
+          (Join-Path $env:GITHUB_WORKSPACE '.venv/Scripts') >> $env:GITHUB_PATH
+      - name: Install locked dependencies
+        run: python -m pip install -r requirements-lock.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: window-previews
+          path: build
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-previews
+          path: build
+      - name: Validate all download, tool, HUD and browser previews
+        run: python tools/report_dialog_previews.py
