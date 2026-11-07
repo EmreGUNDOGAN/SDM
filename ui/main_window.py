@@ -1,0 +1,201 @@
+"""Main window, approved board "3b · Ana pencere" (first slice: rail, top bar, KPI tiles, queue table).
+
+Data arrives as plain dicts shaped like engine_contract events; this module never imports the engine.
+"""
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
+                               QStackedWidget, QVBoxLayout, QWidget)
+
+from ui import motion, theme
+from ui.widgets import ChevronBar, Rail, Sparkline, tile
+
+PAGES = [('queue', 'Kuyruk'), ('history', 'Geçmiş'), ('music', 'Müzik'), ('scan', 'Tarayıcı'),
+         ('stats', 'İstatistik'), ('settings', 'Ayarlar')]
+CHIP = {'down': 'İndiriliyor', 'paused': 'Duraklatıldı', 'err': 'Hata', 'done': 'Tamamlandı', 'wait': 'Sırada'}
+CHIP_COLOR = {'down': 'acc_tx', 'paused': 'amber', 'err': 'coral_tx', 'done': 'mint_tx', 'wait': 'tx3'}
+
+
+def fmt_size(mib: float) -> str:
+    return f'{mib / 1024:.2f} GB' if mib >= 1024 else f'{mib:.0f} MB'
+
+
+class QueueRow(QFrame):
+    def __init__(self, item: dict):
+        super().__init__()
+        self.setObjectName('qrow')
+        self.setFixedHeight(52)
+        g = QHBoxLayout(self)
+        g.setContentsMargins(12, 0, 12, 0)
+        g.setSpacing(12)
+        names = QVBoxLayout()
+        names.setSpacing(1)
+        self.name = QLabel()
+        self.name.setStyleSheet('font-weight: 600;')
+        self.site = QLabel()
+        self.site.setProperty('role', 'muted')
+        self.site.setStyleSheet('font-size: 11px;')
+        names.addWidget(self.name)
+        names.addWidget(self.site)
+        g.addLayout(names, 5)
+        # fixed column widths (canvas 3b grid) keep every row aligned
+        prog_box = QWidget()
+        prog_box.setFixedWidth(160)
+        prog = QVBoxLayout(prog_box)
+        prog.setContentsMargins(0, 0, 0, 0)
+        prog.setSpacing(4)
+        prog.addStretch(1)
+        self.bar = ChevronBar()
+        self.pct = QLabel()
+        self.pct.setFont(theme.mono(11))
+        prog.addWidget(self.bar)
+        prog.addWidget(self.pct)
+        prog.addStretch(1)
+        g.addWidget(prog_box)
+        self.size = QLabel()
+        self.speed = QLabel()
+        self.size.setFixedWidth(150)
+        self.speed.setFixedWidth(84)
+        for w in (self.size, self.speed):
+            w.setFont(theme.mono(12))
+        g.addWidget(self.size)
+        g.addWidget(self.speed)
+        chip_box = QWidget()
+        chip_box.setFixedWidth(100)
+        cb = QHBoxLayout(chip_box)
+        cb.setContentsMargins(0, 0, 0, 0)
+        self.chip = QLabel()
+        self.chip.setFixedHeight(20)
+        cb.addWidget(self.chip, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        g.addWidget(chip_box)
+        self.update_item(item)
+
+    def update_item(self, it: dict):
+        self.name.setText(it['name'])
+        self.site.setText(f"{it['site']} · {it.get('fmt', '')}")
+        frac = it['done'] / it['size'] if it['size'] else 0
+        self.bar.set_progress(frac, it['state'], it.get('speed', 0))
+        self.pct.setText(f'{frac * 100:.0f}%')
+        self.size.setText(fmt_size(it['size']) if it['state'] == 'done'
+                          else f"{fmt_size(it['done'])} / {fmt_size(it['size'])}")
+        self.speed.setText(f"{it['speed']:.1f} MB/sn" if it['state'] == 'down' else '—')
+        col = theme.C[CHIP_COLOR[it['state']]]
+        self.chip.setText(CHIP[it['state']])
+        self.chip.setStyleSheet(f'color: {col}; border: 1px solid {col}; border-radius: 9px; padding: 1px 8px;'
+                                'font-size: 10.5px; font-weight: 700;')
+
+
+class QueuePage(QWidget):
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 16)
+        lay.setSpacing(12)
+        kpis = QGridLayout()
+        kpis.setSpacing(10)
+        self.tiles = []
+        f, l = tile('Toplam hız')
+        self.total = QLabel()
+        self.total.setFont(theme.mono(22, True))
+        self.spark = Sparkline()
+        l.addWidget(self.total)
+        l.addWidget(self.spark)
+        self.tiles.append(f)
+        self.kpi_labels = {}
+        for key, label in (('queue', 'Kuyruk'), ('eta', 'Kalan süre'), ('today', 'Bugün'), ('disk', 'Disk')):
+            f2, l2 = tile(label)
+            v = QLabel()
+            v.setFont(theme.mono(22, True))
+            l2.addWidget(v)
+            self.kpi_labels[key] = v
+            self.tiles.append(f2)
+        for i, t in enumerate(self.tiles):
+            kpis.addWidget(t, 0, i)
+        lay.addLayout(kpis)
+        tabs = QHBoxLayout()
+        for i, label in enumerate(('Tümü', 'Sürenler', 'Bitenler', 'Hatalar')):
+            b = QPushButton(label)
+            b.setProperty('tab', True)
+            b.setCheckable(True)
+            b.setChecked(i == 0)
+            tabs.addWidget(b)
+        tabs.addStretch(1)
+        lay.addLayout(tabs)
+        table = QFrame()
+        table.setProperty('role', 'tile')
+        self.rows_layout = QVBoxLayout(table)
+        self.rows_layout.setContentsMargins(0, 4, 0, 4)
+        self.rows_layout.setSpacing(0)
+        self.rows_layout.addStretch(1)  # rows stack at the top, never stretch
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(table)
+        lay.addWidget(scroll, 1)
+        self.rows = {}
+
+    def show_items(self, items, history, today_gb, disk_free_gb):
+        down = [i for i in items if i['state'] == 'down']
+        total = sum(i['speed'] for i in down)
+        self.total.setText(f'{total:.1f} MB/sn')
+        self.spark.set_values(history)
+        waiting = sum(i['state'] in ('wait', 'paused') for i in items)
+        errors = sum(i['state'] == 'err' for i in items)
+        self.kpi_labels['queue'].setText(f'{len(down)} · {waiting} · {errors}')
+        left = sum(i['size'] - i['done'] for i in items if i['state'] in ('down', 'wait', 'paused'))
+        eta = left / total if total else 0
+        self.kpi_labels['eta'].setText(f'{int(eta // 60)}:{int(eta % 60):02d}' if total else '—')
+        self.kpi_labels['today'].setText(f'{today_gb:.1f} GB')
+        self.kpi_labels['disk'].setText(f'{disk_free_gb:.0f} GB')
+        for it in items:
+            row = self.rows.get(it['id'])
+            if row is None:
+                row = self.rows[it['id']] = QueueRow(it)
+                self.rows_layout.insertWidget(self.rows_layout.count() - 1, row)
+            else:
+                row.update_item(it)
+
+
+class MainWindow(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('root')
+        self.setWindowTitle('Stenwick Download Manager')
+        self.resize(1440, 900)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.rail = Rail(PAGES)
+        outer.addWidget(self.rail)
+        main = QVBoxLayout()
+        main.setSpacing(0)
+        top = QFrame()
+        top.setObjectName('top')
+        tl = QHBoxLayout(top)
+        tl.setContentsMargins(16, 10, 16, 10)
+        self.paste = QLineEdit()
+        self.paste.setObjectName('paste')
+        self.paste.setPlaceholderText('Bağlantıyı yapıştır — video, müzik, dosya, akış')
+        self.paste.setAccessibleName('Bağlantı')
+        self.add = QPushButton('İndir')
+        self.add.setProperty('primary', True)
+        tl.addWidget(self.paste, 1)
+        tl.addWidget(self.add)
+        main.addWidget(top)
+        self.stack = QStackedWidget()
+        self.queue = QueuePage()
+        self.stack.addWidget(self.queue)
+        self.placeholders = {}
+        for key, label in PAGES[1:]:
+            ph = QLabel(f'{label} — sonraki dilimde')
+            ph.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            ph.setProperty('role', 'muted')
+            self.placeholders[key] = ph
+            self.stack.addWidget(ph)
+        main.addWidget(self.stack, 1)
+        outer.addLayout(main, 1)
+        self.rail.changed.connect(self.go)
+        self.rail.select('queue')
+
+    def go(self, key):
+        w = self.queue if key == 'queue' else self.placeholders[key]
+        self.stack.setCurrentWidget(w)
+        motion.slide_in(w)
