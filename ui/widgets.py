@@ -190,6 +190,34 @@ class WeekBars(QWidget):
             p.drawText(QRectF(r.x() - 6, 92, r.width() + 12, 16), Qt.AlignmentFlag.AlignCenter, self.days[i][0])
 
 
+class StackBar(QWidget):
+    """Share bar (sites): segments with 2 px gaps; colours are theme keys."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedHeight(10)
+        self.parts: list[tuple[float, str]] = []
+
+    def set_parts(self, parts):
+        self.parts = list(parts)
+        self.update()
+
+    def paintEvent(self, _):
+        total = sum(v for v, _ in self.parts) or 1
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(self.rect()), 5, 5)
+        p.setClipPath(clip)
+        p.setPen(Qt.PenStyle.NoPen)
+        x = 0.0
+        for v, key in self.parts:
+            w = self.width() * v / total
+            p.setBrush(QColor(theme.C[key]))
+            p.drawRect(QRectF(x, 0, max(0.0, w - 2), self.height()))
+            x += w
+
+
 def tile(label: str) -> tuple[QFrame, QVBoxLayout]:
     f = QFrame()
     f.setProperty('role', 'tile')

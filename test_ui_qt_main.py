@@ -34,6 +34,9 @@ def main():
     w.queue.show_items(ITEMS, [7, 9, 8, 11, 10, 12, 9, 10.5], 14.2, 182)
     w.queue.show_stats(10.5, 18.6, [('Pzt', 6.1), ('Sal', 9.4), ('Çar', 3.2), ('Per', 12.8), ('Cum', 7.5),
                                     ('Cmt', 10.3), ('Bugün', 14.2)])
+    w.queue.show_breakdown([('youtube.com', 286), ('music.youtube.com', 137), ('vimeo.com', 52), ('Diğer', 82)],
+                           [('Video', 214), ('Müzik', 1082), ('Dosya', 67)], 96.4)
+    assert w.queue.site_rows.count() == 4 and w.queue.type_row.count() == 3
     w.show()
     assert w.rail.buttons['queue'].icon().isNull() is False
     clicked = []

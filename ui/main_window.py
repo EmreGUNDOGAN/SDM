@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, Q
                                QScrollArea, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from ui import motion, theme
-from ui.widgets import ChevronBar, Rail, Ring, Sparkline, WeekBars, icon_pixmap, tile
+from ui.widgets import ChevronBar, Rail, Ring, Sparkline, StackBar, WeekBars, icon_pixmap, tile
 
 FILTERS = {'Tümü': None, 'Sürenler': {'down', 'wait', 'paused'}, 'Bitenler': {'done'}, 'Hatalar': {'err'}}
 
@@ -218,6 +218,20 @@ class QueuePage(QWidget):
         self.week = WeekBars()
         l.addWidget(self.week)
         s.addWidget(f)
+        f, l = tile('Kaynak siteler · 30 gün')
+        self.site_bar = StackBar()
+        l.addWidget(self.site_bar)
+        self.site_rows = QVBoxLayout()
+        self.site_rows.setSpacing(4)
+        l.addLayout(self.site_rows)
+        s.addWidget(f)
+        f, l = tile('Türler · 30 gün')
+        self.type_row = QHBoxLayout()
+        l.addLayout(self.type_row)
+        self.success = QLabel()
+        self.success.setFont(theme.mono(12))
+        l.addWidget(self.success)
+        s.addWidget(f)
         s.addStretch(1)
         self.side_tiles = [w for w in side.findChildren(QFrame) if w.property('role') == 'tile']
         return side
@@ -235,6 +249,27 @@ class QueuePage(QWidget):
         self.ring.set_value(total_mibs / LINE_MIBS, f'{total_mibs / LINE_MIBS * 100:.0f}%')
         self.peak.setText(f'Tepe: {peak_mibs:.1f} MB/sn')
         self.week.set_days(week)
+
+    def show_breakdown(self, sites, types, success_pct):
+        """sites: [(name, gb)]; types: [(label, count)]."""
+        keys = ['acc', 'mint', 'amber', 'tx3']
+        self.site_bar.set_parts([(gb, keys[i % 4]) for i, (_, gb) in enumerate(sites)])
+        for lay in (self.site_rows, self.type_row):
+            while lay.count():
+                lay.takeAt(0).widget().deleteLater()
+        total = sum(gb for _, gb in sites) or 1
+        for i, (name, gb) in enumerate(sites):
+            row = QLabel(f"<span style='color:{theme.C[keys[i % 4]]}'>■</span>&nbsp; {name}"
+                         f"<span style='color:{theme.C['tx3']}'>&nbsp;·&nbsp;{gb:.0f} GB · {gb / total * 100:.0f}%</span>")
+            self.site_rows.addWidget(row)
+        for label, n in types:
+            box = QLabel(f"<span style='color:{theme.C['tx3']};font-size:10px;font-weight:800'>{label.upper()}</span>"
+                         f"<br><span style='font-family:\"{theme.MONO}\";font-size:17px;font-weight:700'>{n:,}</span>"
+                         .replace(',', '.'))
+            box.setStyleSheet(f"background:{theme.C['card2']};border:1px solid {theme.C['line']};"
+                              'border-radius:10px;padding:6px 10px;')
+            self.type_row.addWidget(box)
+        self.success.setText(f'Başarı oranı  %{success_pct:.1f}'.replace('.', ','))
 
     def show_items(self, items, history, today_gb, disk_free_gb):
         down = [i for i in items if i['state'] == 'down']
