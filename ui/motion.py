@@ -94,9 +94,16 @@ def install():
         QApplication.instance().installEventFilter(_installed)
 
 
+_running = {}  # widget id -> (animation, final position): a new fade interrupts the old one cleanly
+
+
 def _fade_rise(w: QWidget, dx: int, dy: int, ms: int):
     if not theme.animations_enabled() or not w.isVisible():
         return
+    old = _running.pop(id(w), None)
+    if old:
+        old[0].stop()          # stop first: its effect is deleted by setGraphicsEffect below
+        w.move(old[1])
     effect = QGraphicsOpacityEffect(w)
     w.setGraphicsEffect(effect)
     end = w.pos()
@@ -106,9 +113,12 @@ def _fade_rise(w: QWidget, dx: int, dy: int, ms: int):
         w.move(end.x() + round(dx * (1 - v)), end.y() + round(dy * (1 - v)))
 
     def done():
+        _running.pop(id(w), None)
         w.move(end)
         w.setGraphicsEffect(None)
-    animate(w, 0.0, 1.0, ms, step, done)
+    anim = animate(w, 0.0, 1.0, ms, step, done)
+    if anim:
+        _running[id(w)] = (anim, end)
 
 
 def slide_in(w: QWidget):

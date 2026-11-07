@@ -10,6 +10,10 @@ from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, Q
 from ui import motion, theme
 from ui.widgets import ChevronBar, Rail, Ring, Sparkline, StackBar, WeekBars, icon_pixmap, tile
 
+from ui.settings_page import SettingsPage  # noqa: E402
+
+DEFAULT_SETTINGS = dict(par=2, conn=16, limit=0, clip=True, done_toast=True, verify=True, sleep_after=False,
+                        look='dark', anim=True)
 FILTERS = {'Tümü': None, 'Sürenler': {'down', 'wait', 'paused'}, 'Bitenler': {'done'}, 'Hatalar': {'err'}}
 
 LINE_MIBS = 119.0  # 1000 Mbps line; ring shows share of it (setting later)
@@ -324,7 +328,10 @@ class MainWindow(QWidget):
         self.queue = QueuePage()
         self.stack.addWidget(self.queue)
         self.placeholders = {}
-        for key, label in PAGES[1:]:
+        self.settings = SettingsPage(dict(DEFAULT_SETTINGS))
+        self.stack.addWidget(self.settings)
+        self.settings.look_changed.connect(self.apply_look)
+        for key, label in PAGES[1:-1]:
             ph = QLabel(f'{label} — sonraki dilimde')
             ph.setAlignment(Qt.AlignmentFlag.AlignCenter)
             ph.setProperty('role', 'muted')
@@ -335,7 +342,18 @@ class MainWindow(QWidget):
         self.rail.changed.connect(self.go)
         self.rail.select('queue')
 
+    def apply_look(self, look):
+        from PySide6.QtWidgets import QApplication
+        theme.use('dark' if look == 'system' else look)  # system follows Windows later (needs registry watch)
+        QApplication.instance().setStyleSheet(theme.qss())
+        for row in self.queue.rows.values():
+            row._shown_actions = None
+            row._build_actions(row.state)
+        for b in self.rail.buttons.values():
+            b.toggled.emit(b.isChecked())
+        self.update()
+
     def go(self, key):
-        w = self.queue if key == 'queue' else self.placeholders[key]
+        w = {'queue': self.queue, 'settings': self.settings}.get(key) or self.placeholders[key]
         self.stack.setCurrentWidget(w)
         motion.slide_in(w)

@@ -85,6 +85,18 @@ def qss() -> str:
     QScrollArea > QWidget > QWidget {{ background: transparent; }}
     QFrame#qrow {{ border-bottom: 1px solid {c['line']}; background: transparent; }}
     QFrame#qrow:hover {{ background: {c['card2']}; }}
+    QPushButton#secBtn {{ text-align: left; border: 0; border-radius: 10px; min-height: 38px; padding: 0 12px;
+        color: {c['tx2']}; background: transparent; }}
+    QPushButton#secBtn:hover {{ background: {c['card']}; color: {c['tx']}; }}
+    QPushButton#secBtn:checked {{ background: {c['card']}; color: {c['tx']}; border-left: 3px solid {c['acc']}; }}
+    QFrame#seg {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 17px; }}
+    QPushButton#segBtn {{ border: 0; min-height: 28px; border-radius: 14px; padding: 0 11px; color: {c['tx3']};
+        background: transparent; font-size: 11.5px; font-weight: 700; }}
+    QPushButton#segBtn:checked {{ background: {c['card2']}; color: {c['tx']}; }}
+    QFrame#setrow {{ border-top: 1px solid {c['line']}; }}
+    QFrame#savebar {{ background: {c['tx']}; border-radius: 14px; }}
+    QLabel#saveText {{ color: {c['bg']}; font-weight: 600; }}
+    QPushButton#saveGhost {{ background: transparent; color: {c['bg']}; border-color: transparent; }}
     QToolButton#rowAct {{ background: transparent; border: 1px solid transparent; border-radius: 9px; }}
     QToolButton#rowAct:hover {{ background: {c['card']}; border-color: {c['line']}; }}
     """
