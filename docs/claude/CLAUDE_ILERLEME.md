@@ -39,6 +39,13 @@ Sözleşme + GPT görevi: `docs/gpt/1.1.0-genel-site.md`.
   (kullanıcı "başla"). `ui/theme.py`, `ui/motion.py`, `ui/widgets.py` (şerit oklu ChevronBar, Ring, WeekBars, Rail,
   ikonlar), `ui/main_window.py` (3b: üst çubuk, 5 KPI, kuyruk tablosu, sağ panel). `test_ui_qt_main.py` koyu/açık geçiyor.
   Kalan ana pencere: satır eylemleri, sekme süzme, siteler/türler kartları, Ayarlar ikonu; sonra 16 ekran.
+  Durum (7 Kas): ana pencere, E1 Ayarlar, E2 Ayrıntı, E3 İstatistik, E4 Ekle, E5 Müzik, E6 Tarayıcı, E7 Tamamlandı kodlandı
+  + E8 HUD, E9 Güncelleme, E10 Tepsi (son `5c7a2d2`); karşılaştırma çiftleri artifact "Karşılaştırma" sayfasında. Kullanıcı 3'er ekran ister, her seferde durmadan.
+  - [x] E7 yeniden tasarım (A kodlandı, `ui/done_window.py`; tarama motoru bağlantısı giriş PR'ında): kullanıcı "aşırı sade, virüs tarama yok" dedi. Artifact `Tamam2.dc.html`: kullanıcı **A · Teslim fişi**ni onayladı (7 Kas);
+    B kullanılmayacak. İçermesi gereken: Kaspersky "Virüs tara" (bugünkü `completion_dialog.py` +
+    `antivirus.scan_file`; yalnız kullanıcı başlatır; sonuçlar temiz/tehdit/doğrulanamadı), "Bir daha gösterme"
+    (`settings['completion_popup']`), Oynat/Aç, Klasörde göster. Üstüne gelince/tarama sürerken otomatik kapanma durur.
+    Onaydan sonra `ui/done_window.py` yeniden yazılır.
 - Karar (kullanıcı, 7 Kas): eski temalar (Atlas/Odak/Pano/Yörünge) + Tkinter görünüm kodu kaldırılacak — yeni arayüz
   giriş noktası olunca aynı PR'da. `requirements` güncellemesi (PySide6) de o PR'da.
 - Kararsız test: `test_browser_bridge` stream_security_envelope 10053 (GPT'ye iletildi, A8/A5 sırasında).
