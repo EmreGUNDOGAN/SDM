@@ -31,7 +31,9 @@ def main():
     app.setStyleSheet(theme.qss())
     motion.install()
     w = MainWindow()
-    w.queue.show_items(ITEMS, [7, 9, 8, 11, 10, 12, 9, 10.5], 14.2, 182)
+    w.queue.show_items(ITEMS, [7, 9, 8, 11, 10, 12, 9, 10.5], 14.2, 182, yesterday_gb=10.3, disk_used_frac=0.82)
+    assert w.queue.count_labels['err'].text() == '1' and 'kaldı' in w.queue.kpi['eta'][1].text()
+    assert '+38%' in w.queue.kpi['today'][1].text()
     w.queue.show_stats(10.5, 18.6, [('Pzt', 6.1), ('Sal', 9.4), ('Çar', 3.2), ('Per', 12.8), ('Cum', 7.5),
                                     ('Cmt', 10.3), ('Bugün', 14.2)])
     w.queue.show_breakdown([('youtube.com', 286), ('music.youtube.com', 137), ('vimeo.com', 52), ('Diğer', 82)],

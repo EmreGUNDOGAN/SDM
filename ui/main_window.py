@@ -5,7 +5,7 @@ Data arrives as plain dicts shaped like engine_contract events; this module neve
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-                               QScrollArea, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
+                               QScrollArea, QSizePolicy, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from ui import motion, theme
 from ui.widgets import ChevronBar, Rail, Ring, Sparkline, StackBar, WeekBars, icon_pixmap, tile
@@ -151,23 +151,55 @@ class QueuePage(QWidget):
         kpis = QGridLayout()
         kpis.setSpacing(10)
         self.tiles = []
+        # KPI tiles exactly as board 3b: big mono value + small muted unit, one detail line or graphic below
         f, l = tile('Toplam hız')
         self.total = QLabel()
-        self.total.setFont(theme.mono(22, True))
         self.spark = Sparkline()
         l.addWidget(self.total)
         l.addWidget(self.spark)
         self.tiles.append(f)
-        self.kpi_labels = {}
-        for key, label in (('queue', 'Kuyruk'), ('eta', 'Kalan süre'), ('today', 'Bugün'), ('disk', 'Disk')):
-            f2, l2 = tile(label)
+        f, l = tile('Kuyruk')
+        counts = QHBoxLayout()
+        counts.setSpacing(14)
+        self.count_labels = {}
+        for key, caption, color in (('down', 'süren', 'acc_tx'), ('wait', 'sırada', 'tx2'), ('err', 'hata', 'coral_tx')):
+            col = QVBoxLayout()
+            col.setSpacing(0)
+            n = QLabel()
+            n.setFont(theme.mono(20, True))
+            n.setStyleSheet(f"color: {theme.C[color]};")
+            c = QLabel(caption)
+            c.setProperty('role', 'muted')
+            c.setStyleSheet('font-size: 10.5px; font-weight: 600;')
+            col.addWidget(n)
+            col.addWidget(c)
+            counts.addLayout(col)
+            self.count_labels[key] = n
+        counts.addStretch(1)
+        l.addLayout(counts)
+        self.tiles.append(f)
+        self.kpi = {}
+        for key, label in (('eta', 'Kalan süre'), ('today', 'Bugün'), ('disk', 'Disk · D:')):
+            f, l = tile(label)
             v = QLabel()
-            v.setFont(theme.mono(22, True))
-            l2.addWidget(v)
-            self.kpi_labels[key] = v
-            self.tiles.append(f2)
+            sub = QLabel()
+            sub.setProperty('role', 'muted')
+            sub.setStyleSheet('font-size: 11px;')
+            l.addWidget(v)
+            if key == 'disk':
+                self.disk_bar = ChevronBar(5)
+                l.addSpacing(6)
+                l.addWidget(self.disk_bar)
+                l.addStretch(1)
+            else:
+                l.addWidget(sub)
+            self.kpi[key] = (v, sub)
+            self.tiles.append(f)
         for i, t in enumerate(self.tiles):
             kpis.addWidget(t, 0, i)
+            kpis.setColumnStretch(i, 1)  # five equal columns (board 3b)
+            t.setMinimumWidth(0)
+            t.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         lay.addLayout(kpis)
         tabs = QHBoxLayout()
         self.tab_group = QButtonGroup(self)
@@ -275,19 +307,37 @@ class QueuePage(QWidget):
             self.type_row.addWidget(box)
         self.success.setText(f'Başarı oranı  %{success_pct:.1f}'.replace('.', ','))
 
-    def show_items(self, items, history, today_gb, disk_free_gb):
+    @staticmethod
+    def _value(number: str, unit: str = '') -> str:
+        """Big mono number + small muted unit (rich text, colours from the theme)."""
+        u = (f"<span style='font-family:\"Segoe UI\"; font-size:11px; font-weight:600; color:{theme.C['tx3']}'>"
+             f"&nbsp;{unit}</span>") if unit else ''
+        return (f"<span style='font-family:\"{theme.MONO}\"; font-size:22px; font-weight:700; color:{theme.C['tx']}'>"
+                f"{number}</span>{u}")
+
+    def show_items(self, items, history, today_gb, disk_free_gb, yesterday_gb=None, disk_used_frac=None):
         down = [i for i in items if i['state'] == 'down']
         total = sum(i['speed'] for i in down)
-        self.total.setText(f'{total:.1f} MB/sn')
+        self.total.setText(self._value(f'{total:.1f}', 'MB/sn'))
         self.spark.set_values(history)
-        waiting = sum(i['state'] in ('wait', 'paused') for i in items)
-        errors = sum(i['state'] == 'err' for i in items)
-        self.kpi_labels['queue'].setText(f'{len(down)} · {waiting} · {errors}')
+        self.count_labels['down'].setText(str(len(down)))
+        self.count_labels['wait'].setText(str(sum(i['state'] in ('wait', 'paused') for i in items)))
+        self.count_labels['err'].setText(str(sum(i['state'] == 'err' for i in items)))
         left = sum(i['size'] - i['done'] for i in items if i['state'] in ('down', 'wait', 'paused'))
         eta = left / total if total else 0
-        self.kpi_labels['eta'].setText(f'{int(eta // 60)}:{int(eta % 60):02d}' if total else '—')
-        self.kpi_labels['today'].setText(f'{today_gb:.1f} GB')
-        self.kpi_labels['disk'].setText(f'{disk_free_gb:.0f} GB')
+        v, sub = self.kpi['eta']
+        v.setText(self._value(f'{int(eta // 60)}:{int(eta % 60):02d}' if total else '—'))
+        sub.setText(f'{fmt_size(left)} kaldı')
+        v, sub = self.kpi['today']
+        v.setText(self._value(f'{today_gb:.1f}', 'GB'))
+        if yesterday_gb:
+            change = (today_gb - yesterday_gb) / yesterday_gb * 100
+            color = theme.C['mint_tx'] if change >= 0 else theme.C['coral_tx']
+            sub.setText(f"<b style='color:{color}'>{change:+.0f}%</b> düne göre")
+        v, _ = self.kpi['disk']
+        v.setText(self._value(f'{disk_free_gb:.0f}', 'GB boş'))
+        if disk_used_frac is not None:
+            self.disk_bar.set_progress(disk_used_frac, 'done')
         for it in items:
             row = self.rows.get(it['id'])
             if row is None:
