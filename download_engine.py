@@ -93,6 +93,7 @@ class DownloadTask:
         status_callback: Optional[Callable[[int, str, str], None]] = None,
         metadata_callback: Optional[Callable[[int, str, str, int, str], None]] = None,
         resume_legacy_parts: bool = False,
+        headers_ref: Optional[str] = None,
     ):
         self.download_id = download_id
         self.resume_legacy_parts = resume_legacy_parts
@@ -100,6 +101,8 @@ class DownloadTask:
         self.dest_path = Path(dest_path)
         self.num_connections = max(1, min(32, num_connections))
         self.headers = headers or {}
+        self.headers_ref = headers_ref
+        self._private_request = headers_ref is not None
         self.speed_limit_kbs = speed_limit_kbs
 
         self.progress_callback = progress_callback
@@ -142,7 +145,19 @@ class DownloadTask:
     def _create_session(self) -> requests.Session:
         return budget_session(self.num_connections, self._stopped,
                               lambda: self.origin_reservation,
-                              lambda: self._received_remote_byte)
+                              lambda: self._received_remote_byte,
+                              headers_ref=(lambda: self.headers_ref) if self._private_request else None)
+
+    def _drop_headers(self):
+        if self.headers_ref is not None:
+            import secret_headers
+            secret_headers.STORE.drop(self.headers_ref)
+            self.headers_ref = None
+
+    def _error_text(self, error):
+        # Network exceptions can contain request headers. A13 tasks never send
+        # raw exception text to logging, legacy callbacks, SQLite or UI events.
+        return 'İşlem tamamlanamadı; kaynak sayfadan bağlantıyı yenileyin.' if self._private_request else str(error)
 
     def _stopped(self):
         return (self._pause_event.is_set() or self._cancel_event.is_set()
@@ -243,8 +258,8 @@ class DownloadTask:
                 ensure_space(self.dest_path,self.filesize,2,existing)
             return True
         except Exception as e:
-            logger.error(f"Error inspecting remote file: {e}")
-            self.error_message = str(e)
+            self.error_message = self._error_text(e)
+            logger.error('Error inspecting remote file: %s', self.error_message)
             self.error_code = self._failure_code(e)
             return False
         finally:
@@ -279,6 +294,7 @@ class DownloadTask:
             self._cancel_event.set()
             self._pause_event.set()
             self.status = "İptal Edildi"
+        self._drop_headers()
         self._notify_status("İptal Edildi")
         if not self._worker or not self._worker.is_alive():
             self._cleanup_parts()
@@ -514,13 +530,19 @@ class DownloadTask:
             self._notify_status("Tamamlandı")
 
         except Exception as e:
-            logger.exception(f"Unexpected error in download task {self.download_id}: {e}")
+            if self._private_request:
+                logger.error('Download task %s failed; refresh the source page.', self.download_id)
+            else:
+                logger.exception(f"Unexpected error in download task {self.download_id}: {e}")
             self.status = "İptal Edildi" if self._cancel_event.is_set() else "Hata"
-            self.error_message = str(e)
+            self.error_message = self._error_text(e)
             fallback = 'disk_error' if isinstance(e, OSError) else 'transient_network'
             self.error_code = self._failure_code(e, self.error_code or fallback)
-            self._notify_status(self.status, str(e))
+            self._notify_status(self.status, self.error_message)
         finally:
+            if (self.status in ('Tamamlandı', 'İptal Edildi') or self._cancel_event.is_set()
+                    or self.error_code in ('auth_required', 'link_expired')):
+                self._drop_headers()
             if self._cancel_event.is_set():
                 self._cleanup_parts()
                 self.dest_path.with_name(f'{self.dest_path.name}.sdm-{self.download_id}.temp_final').unlink(missing_ok=True)
@@ -613,24 +635,24 @@ class DownloadTask:
                 if isinstance(e, BudgetCancelled):
                     break
                 if isinstance(e, OSError) and not isinstance(e, requests.RequestException):
-                    self.error_message = f'İndirme diske kaydedilemedi: {e}'
+                    self.error_message = f'İndirme diske kaydedilemedi: {self._error_text(e)}'
                     self.error_code = 'disk_full' if getattr(e, 'errno', None) == 28 else 'disk_error'
                     self._storage_failed.set()
                     segment.status = 'Hata'
                     break
                 if isinstance(e, TransferFailure) and not e.retryable or not isinstance(e, (TransferFailure, requests.RequestException)):
-                    self.error_message = str(e)
+                    self.error_message = self._error_text(e)
                     self.error_code = self._failure_code(e)
                     self._fatal_error.set()
                     segment.status = 'Hata'
                     break
                 retry_count += 1
                 logger.warning(
-                    f"Segment {segment.index} attempt {retry_count}/{max_retries} failed: {e}"
+                    f"Segment {segment.index} attempt {retry_count}/{max_retries} failed: {self._error_text(e)}"
                 )
                 if retry_count >= max_retries:
                     segment.status = "Hata"
-                    self.error_message = f"Parça {segment.index} indirme hatası: {e}"
+                    self.error_message = f"Parça {segment.index} indirme hatası: {self._error_text(e)}"
                     self.error_code = 'transient_network'
                 else:
                     if not self.supports_ranges:
@@ -725,6 +747,7 @@ class DownloadEngine:
         status_callback: Optional[Callable] = None,
         metadata_callback: Optional[Callable] = None,
         resume_legacy_parts: bool = False,
+        headers_ref: Optional[str] = None,
     ) -> DownloadTask:
         """Register a new download task."""
         conns = num_connections if num_connections is not None else self.default_connections
@@ -740,6 +763,7 @@ class DownloadEngine:
             status_callback=status_callback,
             metadata_callback=metadata_callback,
             resume_legacy_parts=resume_legacy_parts,
+            headers_ref=headers_ref,
         )
         with self._lock:
             self.tasks[download_id] = task
