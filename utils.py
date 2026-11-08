@@ -37,7 +37,11 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "capture_paused_until": 0,
     "update_check_on_start": False,
     "scheduled_start": '',
-    "queues": [dict(name='Ana kuyruk',limit=3,enabled=False,days=list(range(7)),start='02:00',stop='07:00',once='')],
+    "queues": [dict(name='Ana kuyruk',limit=3,enabled=False,days=list(range(7)),start='02:00',stop='07:00',once='',speed_limit_kbs=0)],
+    "queue_end_action": "none",
+    "limit_only_when_active": False,
+    "idle_threshold_seconds": 120,
+    "category_folders": {},
     "relax_mode": False,
     "relax_limit_kbs": 2048,
     "auto_extract": False,
@@ -67,6 +71,42 @@ CATEGORY_MAP = {
 }
 
 
+def normalize_download_settings(data):
+    """Validate owned settings without deleting another component's keys."""
+    if not isinstance(data, dict):
+        raise ValueError('Ayar dosyası geçersiz.')
+    result = copy.deepcopy(data)
+    if 'queue_end_action' not in result and 'shutdown_after_queue' in result:
+        if type(result['shutdown_after_queue']) is not bool:
+            raise ValueError('Geçersiz kuyruk bitiş ayarı.')
+        result['queue_end_action'] = 'shutdown' if result['shutdown_after_queue'] else 'none'
+    if 'queue_end_action' in result and result['queue_end_action'] not in ('none','sleep','shutdown','lock'):
+        raise ValueError('Geçersiz kuyruk bitiş eylemi.')
+    if 'limit_only_when_active' in result and type(result['limit_only_when_active']) is not bool:
+        raise ValueError('Geçersiz etkinlik ayarı.')
+    if 'idle_threshold_seconds' in result and (type(result['idle_threshold_seconds']) is not int
+            or not 1<=result['idle_threshold_seconds']<=86400):
+        raise ValueError('Geçersiz boşta kalma süresi.')
+    if 'queues' in result:
+        from queue_rules import validate_queues
+        result['queues'] = validate_queues(result['queues'])
+    if 'category_folders' in result:
+        folders = result['category_folders']
+        if not isinstance(folders, dict):
+            raise ValueError('Geçersiz kategori klasörleri.')
+        for category, folder in folders.items():
+            if (category not in (*CATEGORY_MAP, 'Diğer') or not isinstance(folder, str)
+                    or '\0' in folder or folder and not Path(folder).expanduser().is_absolute()):
+                raise ValueError('Geçersiz kategori klasörü.')
+    return result
+
+
+def download_folder_for(filename, settings, folder=None):
+    """Explicit folder wins; otherwise route the file by its known category."""
+    selected = folder or settings.get('category_folders', {}).get(get_category_by_extension(filename)) or settings['download_dir']
+    return Path(selected).expanduser().absolute()
+
+
 def ensure_config_dir() -> Path:
     """Ensure configuration directory exists."""
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -87,7 +127,10 @@ def load_settings() -> Dict[str, Any]:
         return copy.deepcopy(DEFAULT_SETTINGS)
     # Migrate BEFORE adding defaults: defaults must not shadow old theme keys.
     from theme_catalog import migrate_settings
-    migrated = migrate_settings(data)
+    try:
+        migrated = normalize_download_settings(migrate_settings(data))
+    except (ValueError, TypeError):
+        return copy.deepcopy(DEFAULT_SETTINGS)
     settings = copy.deepcopy(DEFAULT_SETTINGS)
     settings.update(migrated)
     if migrated != data and not save_settings(settings):
@@ -99,9 +142,10 @@ def save_settings(settings: Dict[str, Any]) -> bool:
     """Save settings dictionary to JSON file."""
     ensure_config_dir()
     try:
+        from theme_catalog import migrate_settings
+        normalized = normalize_download_settings(migrate_settings(settings))
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-            from theme_catalog import migrate_settings
-            json.dump(migrate_settings(settings), f, indent=4, ensure_ascii=False)
+            json.dump(normalized, f, indent=4, ensure_ascii=False)
         return True
     except Exception:
         return False

@@ -183,9 +183,14 @@ class DownloadDatabase:
                                  (url, '{}', connections, json.dumps(options, ensure_ascii=False), download_id))
 
     def set_priority(self,download_id,value):
-        if value not in (-1,0,1):raise ValueError('Geçersiz öncelik.')
+        if type(value) is not int or not -(2**31)<=value<2**31:raise ValueError('Geçersiz öncelik.')
         with self._db_lock:
-            with self._get_connection() as conn:conn.execute('UPDATE downloads SET priority=? WHERE id=?',(value,download_id))
+            with closing(self._get_connection()) as conn, conn:conn.execute('UPDATE downloads SET priority=? WHERE id=?',(value,download_id))
+
+    def get_priorities(self):
+        with self._db_lock:
+            with closing(self._get_connection()) as conn:
+                return dict(conn.execute('SELECT id,priority FROM downloads'))
 
     def get_all_downloads(self, category: Optional[str] = None, search_term: Optional[str] = None) -> List[Dict[str, Any]]:
         """Fetch all downloads with optional filtering by category and search keyword."""

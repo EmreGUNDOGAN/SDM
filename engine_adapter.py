@@ -35,7 +35,8 @@ import origin_budget
 import secret_headers
 from transfer_control import GLOBAL_LIMITER, TransferLimiter
 from queue_rules import default_queue, scheduled_active, validate_queues
-from utils import clean_filename, extract_filename_from_url, get_category_by_extension
+from utils import (DEFAULT_SETTINGS, clean_filename, extract_filename_from_url, get_category_by_extension,
+                   normalize_download_settings, download_folder_for)
 
 logger = logging.getLogger('SDM.EngineAdapter')
 
@@ -95,13 +96,13 @@ class _SafeBody:
         except Exception:
             self.raw.close()
             raise ProtocolError('Aktarım bağlantısı kesildi') from None
-        self.task.limiter.consume(len(data or b''), self.task._stopped)
+        self.task._consume_limits(len(data or b''))
         return data
 
     def stream(self, *args, **kwargs):
         try:
             for data in self.raw.stream(*args, **kwargs):
-                self.task.limiter.consume(len(data), self.task._stopped)
+                self.task._consume_limits(len(data))
                 yield data
         except Exception:
             raise ProtocolError('Aktarım bağlantısı kesildi') from None
@@ -122,11 +123,15 @@ class _Task(DownloadTask):
         self.validators = {}
         self.worker_slots = threading.Condition()
         self.workers_open = 0
-        self.limiter = TransferLimiter()
+        self.limiter = TransferLimiter(adapter._limits_enabled)
         self.limiter.configure_bps(record.speed_limit)
         super().__init__(record.did, record.url, record.path, record.layout_connections or record.connections,
                          headers=dict(record.headers), progress_callback=self._durable_progress,
                          headers_ref=record.headers_ref)
+
+    def _consume_limits(self, size):
+        self.limiter.consume(size, self._stopped)
+        self.adapter.queue_limiters[self.record.queue].consume(size, self._stopped)
 
     def _transport(self, event, origin):
         with self.observe_lock:
@@ -280,11 +285,22 @@ class _Record:
 
 
 class EngineAdapter:
-    def __init__(self, database=None, max_concurrent=3, clock=time.monotonic, queues=None):
+    def __init__(self, database=None, max_concurrent=3, clock=time.monotonic, queues=None,
+                 settings=None, idle_reader=None):
         self.database = database or DownloadDatabase()
         self.max_concurrent = max(1, int(max_concurrent))
         self.clock = clock
-        self.queues = {q['name']: q for q in validate_queues(queues or [default_queue()])}
+        self.settings = normalize_download_settings(dict(DEFAULT_SETTINGS, **(settings or {})))
+        self.queues = {q['name']: q for q in validate_queues(queues or self.settings['queues'])}
+        from user_activity import idle_seconds
+        self.idle_reader = idle_reader or idle_seconds
+        self.queue_limiters = {}
+        for queue in self.queues.values():
+            limiter = TransferLimiter(self._limits_enabled)
+            limiter.configure(queue['speed_limit_kbs'])
+            self.queue_limiters[queue['name']] = limiter
+        if settings is not None:
+            self._configure_global_limit()
         self.condition = threading.Condition(threading.RLock())
         self.records = {}
         self.views = {}
@@ -301,6 +317,35 @@ class EngineAdapter:
         self._restore()
         self.thread = threading.Thread(target=self._loop, name='SDM-EngineAdapter', daemon=True)
         self.thread.start()
+
+    def _limits_enabled(self):
+        if not self.settings['limit_only_when_active']:
+            return True
+        try:
+            idle = self.idle_reader()
+            return idle is None or not math.isfinite(idle) or idle < self.settings['idle_threshold_seconds']
+        except Exception:
+            return True
+
+    def _configure_global_limit(self):
+        rate = self.settings['speed_limit_kbs']
+        if self.settings.get('relax_mode'):
+            rate = min(rate or self.settings['relax_limit_kbs'], self.settings['relax_limit_kbs'])
+        GLOBAL_LIMITER.enabled = self._limits_enabled
+        GLOBAL_LIMITER.configure(rate)
+
+    def apply_settings(self, settings):
+        normalized = normalize_download_settings(dict(DEFAULT_SETTINGS, **settings))
+        queues = {q['name']:q for q in normalized['queues']}
+        with self.condition:
+            if any(record.queue not in queues for record in self.records.values()):
+                raise ValueError('Görev içeren kuyruk kaldırılamaz.')
+            self.settings, self.queues = normalized, queues
+            for name, queue in queues.items():
+                limiter = self.queue_limiters.setdefault(name, TransferLimiter(self._limits_enabled))
+                limiter.configure(queue['speed_limit_kbs'])
+            self._configure_global_limit()
+            self.condition.notify_all()
 
     def _restore(self):
         reverse = {value: key for key, value in LEGACY.items()}
@@ -378,7 +423,10 @@ class EngineAdapter:
             name = command.file_name or extract_filename_from_url(command.url)
             if not isinstance(name, str) or clean_filename(name) != name or not name or Path(name).name != name:
                 raise ValueError()
-            path = Path(command.folder).absolute() / name
+            folder = Path(command.folder).expanduser().absolute()
+            if folder == Path(self.settings['download_dir']).expanduser().absolute():
+                folder = download_folder_for(name, self.settings)
+            path = folder / name
             if any(r.path == path for r in self.records.values()):
                 raise ValueError()
             reference = self._claim_headers(reference, _url(command.url).hostname)
@@ -840,6 +888,14 @@ class EngineAdapter:
                 except Exception as error:
                     self._fail_after_stop(record, self._code(None, error))
             active = sum(bool(r.worker and r.worker.is_alive()) for r in records)
+            priorities = {}
+            priority_ready = True
+            if active < self.max_concurrent and any(r.wanted and not r.terminal for r in records):
+                try:
+                    priorities = self.database.get_priorities()
+                except sqlite3.Error:
+                    priority_ready = False
+            records.sort(key=lambda record:(-priorities.get(record.did,0), record.did))
             for record in records:
                 try:
                     if record.worker and not record.worker.is_alive() or record.stopping and record.worker is None:
@@ -861,7 +917,7 @@ class EngineAdapter:
                                 else:
                                     order = self.pending_progress[record.did][0]
                                 self.pending_progress[record.did] = (order, c.Progress(self._env(record), **snap))
-                    elif record.wanted and not record.terminal and active < self.max_concurrent and self._queue_ready(record, records) and len(self.messages) < 1000:
+                    elif priority_ready and record.wanted and not record.terminal and active < self.max_concurrent and self._queue_ready(record, records) and len(self.messages) < 1000:
                         self._insert(record)
                         if record.restart:
                             record.layout_connections = record.connections
@@ -902,6 +958,8 @@ class EngineAdapter:
         return count < queue['limit']
 
     def close(self):
+        if getattr(GLOBAL_LIMITER.enabled, '__self__', None) is self:
+            GLOBAL_LIMITER.enabled = lambda: True
         with self.condition:
             records = list(self.records.values())
             for record in records:
