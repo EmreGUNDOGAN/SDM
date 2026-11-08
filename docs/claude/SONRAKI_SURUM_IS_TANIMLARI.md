@@ -90,6 +90,14 @@ Prism'in motoru (§4.2) tek kaynak tasarım olarak alınır; Python'da `requests
   başlar); reddedilen bağlantı üstel beklemeyle sonra yeniden denenir. Tek bağlantı bile açılamıyorsa normal hata.
 - **Bitti:** `limit4` senaryosunda 503 sayısı ilk indirmeden sonra ~0; OVH gerçek hat testi **tamamlanıyor**.
 
+### A5b. Bölüm indirmeyi (FFmpeg) ortak bütçeye bağlama
+- **Neden:** "Zaman aralığı indir" ağa FFmpeg ile doğrudan çıkıyor; A5'in ana makine bütçesini görmüyor.
+  Aynı siteden başka indirme sürerken sınırı aşabilir. (GPT A8+A5 sırasında buldu; A5 dalının kapsamı dışında.)
+- **Nasıl:** FFmpeg işi başlamadan önce o ana makineden açacağı akış sayısı kadar (video+ses = 2) bütçe yeri ayırır,
+  iş bitince ya da hata verince bırakır. Yer yoksa A5 kuralıyla bekler; bütçe 0 iken bağlantı açılmaz.
+- **Bitti:** birim test: sınır 2 olan sitede bir Range indirmesi sürerken bölüm indirme beklemeye geçiyor,
+  Range bitince başlıyor; sayaç işten sonra sıfıra dönüyor.
+
 ### A6. Yavaş bağlantıyı atıp yeniden açma
 - **Neden:** Kötü bir TCP yolu tüm indirmeyi uzatıyor. (Fikir: Mister DM; kendi ölçümleri 14 sn → ~2 sn.)
 - **Nasıl:** Bir bağlantı belli süreden sonra diğerlerinin ortancasının çok altındaysa (ör. ¼) ve önemli iş kaldıysa
@@ -140,6 +148,13 @@ Prism'in motoru (§4.2) tek kaynak tasarım olarak alınır; Python'da `requests
   yazılmaz; indirme bitince bellekten silinir. Sürdürmede çerez yoksa ve sunucu 401/403 verirse "Sayfayı tarayıcıda
   yenileyin" denir. Farklı alan adına yönlendirmede çerez yalnız kendi alan adına gider.
 - **Bitti:** giriş gerektiren bir test sitesinde indirme oluyor; gizli bilgi taraması logda çerez bulmuyor.
+- **Bölüşüm (Claude kararı, 7 Kas):** Claude = eklenti (`onSendHeaders` + `extraHeaders` ile yalnız o isteğin `Cookie`
+  başlığı, sekme/kare/URL eşleşmesiyle; `storage`'a yazılmaz) + `browser_bridge.py` eklenti uçları (`cookie` alanını
+  alır, süreç içi `SecretHeaders` deposuna koyar, isteğe yalnız opak `headers_ref` döner; repr/log maskeli; görev
+  bitince/iptalde/silinince ve en geç 24 sa'te bellekten atılır). GPT = motor `headers_ref` ile depodan okur, yalnız
+  çerezin ait olduğu alan adına gönderir (yönlendirmede başka alana düşürür), 401/403'te `LINK_EXPIRED`/`AUTH_REQUIRED`
+  (`next_action=CHANGE_URL`), DB'ye/loga/hata metnine asla yazmaz. Sıra: sözleşme kabulü → Claude eklenti+depo PR'ı →
+  GPT motor kullanımı. `stream_media.StreamSession`'ın "çerezsiz" kuralı yalnız A13 yoluyla gelen ref için gevşer.
 
 ## B. Video / müzik
 
@@ -183,6 +198,17 @@ Prism'in motoru (§4.2) tek kaynak tasarım olarak alınır; Python'da `requests
 ### C2. Sürüklenebilir video düğmesi
 - **Nasıl:** Köşe düğmesi (tasarım E12) sürüklenebilir; site başına konum `storage.local`'da. Tam ekranda öğenin içine taşınır.
 - **Bitti:** konum sayfa yenilense de korunuyor; klavyeyle de erişilebilir.
+
+### C3. E12 ekleri (kullanıcı onayı 7 Kasım 2026)
+- **Neden:** Onaylı E12 taslağında var, eklentide yok; kullanıcı gönderdiğini göremiyor, sayfadaki medyayı bilmiyor.
+- **Nerede:** `extension/content.js` (kalite menüsü `#panel`, `choice()`), `extension/background.js` (simge rozeti).
+- **Nasıl:** Menü altına iki düğme: "Diğer seçenekler…" = bugünkü `download` isteği (SDM'de seçim penceresi açılır),
+  "Sayfayı tara" = bugünkü sayfa tarayıcısı (`scan.js` akışı). Gönderim başarılı olunca köşe düğmesinin altında 2,4 sn
+  "SDM'ye gönderildi · <kalite>" balonu (taslak `.sent`, `role="status"`). Sekmede yakalanan medya sayısı
+  `chrome.action.setBadgeText` ile (mavi `#1F63D6`, 0 ise boş). Satırdaki boyut (≈ MB) kalır.
+- **Bitti:** test_extension'da iki düğme doğru isteği gönderiyor; balon görünüp kayboluyor; stream testinde rozet medya
+  sayısını gösteriyor, sekme kapanınca/gezinince sıfırlanıyor. YouTube Music görünümü değişmiyor.
+- **Dikkat:** Rozet sayfa adresi/başlığı içermez (yalnız sayı). Yeni izin eklenmez; gerekirse önce kullanıcıya sorulur.
 
 ## D. Yeni özellikler
 
@@ -233,11 +259,27 @@ Bugün: `queue_rules.py` 1–30 adlı kuyruk + zamanlama; `database.py` `categor
 - **F1. Kargo Terminali teması:** 17 onaylı ekran — tuval https://claude.ai/artifact/TzKcRozycVq6KoKStJTMCY.
   Kurallar: Stenwick koyu zemin `#0B0E0D`, mint `#5FC395` menü/başarı, mercan hata, amber duraklatma, SDM mavisi
   `#6AA8FF`; şerit okları imzası (ilerleme çubuğunda hıza bağlı akış); JetBrains Mono rakamlar; açık + koyu.
+  **Eski temalar kaldırılır (kullanıcı, 7 Kas):** Atlas, Odak, Pano, Yörünge ve Tkinter görünüm kodu/testleri silinir;
+  yalnız Kargo Terminali (Koyu / Açık / Sisteme uy). Kayıtlı `ui_style` değeri ne olursa olsun yeni temaya geçilir; ayar silinmez.
   Geçmiş sol menüye 6. öğe olarak eklenir (ana pencerede de). **Teknoloji: PySide6** (kullanıcı kararı). Tkinter
   kaldırılır. Hareket kuralları ve yardımcıları Stenwick Alerts `alerts_ui/motion.py` ve Relay
   `docs/claude/TASARIM_REHBERI.md` §4–6'dan (QVariantAnimation, OutCubic, 180/160/240 ms, Windows animasyonları
   kapalıysa anında). Ekranlar artifact'taki HTML'den birebir aktarılır; fark çıkarsa kullanıcıya söylenir.
   Ekran görüntüsü yalnız `widget.grab()`. Paket boyutu artışı ölçülüp raporlanır.
+- **F1b. Giriş noktası (yeni arayüzü programa bağlama, kapsam çıkarıldı 7 Kas):**
+  - **Neden:** 17 Qt ekranı kodlandı ama program hâlâ Tkinter `gui.py` ile açılıyor; ekranlar örnek veriyle çalışıyor.
+  - **Nerede:** `main.py` (Tkinter + pystray tepsi, tek örnek, köprü, pano izleyici), `gui.py` (613 satır, motor ↔ arayüz),
+    `app_actions.py`; silinecek: Tkinter/tema kodu 33 dosya ≈ 7.440 satır, eski arayüz testleri 37 dosya, `verify.yml`'deki
+    Atlas/Odak/Pano/Yörünge önizleme adımları; `requirements*.txt` (+PySide6, pystray kalkar), `SDM.spec`, SOURCE-MANIFEST.
+  - **Önkoşul:** `engine_contract.py` taslağı (`claude/2.0.0-contract`, `06d9a8f`, push edilmiş, PR yok) GPT incelemesinden
+    geçmeli; arayüz motoru yalnız bu sözleşmeden görür. Uyarlayıcı (bugünkü `DownloadTask` → sözleşme olayları) ortak dosya.
+  - **Nasıl (sıra):** (1) sözleşme PR'ı + GPT incelemesi → (2) uyarlayıcı + Qt `main.py` (ui/tray.py, tek örnek, köprü,
+    pano) → (3) eski her Tkinter ekranının işlevi Qt karşılığıyla eşleştirilir (liste PR'a yazılır; karşılığı olmayan
+    işlev silinmez, kullanıcıya sorulur) → (4) eski kod/testler/CI adımları silinir → (5) paket boyutu ölçülür.
+  - **Bitti:** kurulu programda Qt arayüz açılıyor; ekle/başlat/duraklat/sürdür/iptal/bitti/hata gerçek indirmeyle
+    çalışıyor; eski `ui_style` değeri ne olursa olsun Kargo açılıyor, ayar silinmiyor; Verify yeşil; boyut farkı raporlu.
+  - **Dikkat:** işlev kaybı (eski ekranlardaki her düğme); tepsi ve tek örnek davranışı; kurulum/güncelleme akışı
+    (`update_handoff.py`) bozulmamalı; GPT'nin açık PR'larıyla `gui.py`/`requirements` çakışması.
 - **F2. Sesler:** Prism `app/public/sounds/*.wav` (kendi betikleriyle sentezlenmiş, MIT). `UPSTREAM-NOTICES.md`'ye
   Prism telif satırı eklenir. Ayarlar'da ses seçimi ve kapatma.
 

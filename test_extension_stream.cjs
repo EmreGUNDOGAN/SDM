@@ -88,6 +88,11 @@ function serve(handler) {
     assert.equal(download.media_url, formats.media_url);
     const media = (await stored())[0].media;
     assert.deepEqual(media.map(item => item.url.split('/').pop()), ['master.m3u8', 'v720.m3u8']);  // no .ts segments
+    const badge = () => worker.evaluate(async () => {
+      const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
+      return chrome.action.getBadgeText({tabId: tab.id});
+    });
+    assert.equal(await badge(), '2');  // board E12: the toolbar icon counts this tab's media
 
     // 2. No page <video>: the top page shows the button in its corner.
     await page.goto(`http://127.0.0.1:${port}/bare`);
@@ -102,6 +107,7 @@ function serve(handler) {
     await page.goto(`http://127.0.0.1:${port}/small`);
     await page.waitForTimeout(1000);
     assert.equal((await stored()).reduce((count, tab) => count + tab.media.length, 0), 0);
+    assert.equal(await badge(), '');
 
     // 4. A <video> with nothing captured still shows the button but says what to do.
     await page.goto(`http://127.0.0.1:${port}/plain`);

@@ -61,7 +61,7 @@ jobs:
           npx playwright install chromium
           if ($LASTEXITCODE -ne 0) { throw 'Isolated browser preparation failed' }
       - name: Engine, security and manifest regressions (no Tk)
-        run: python -m unittest test_responsiveness test_download_safety test_engine_adapter test_origin_budget test_progress_meter test_browser_files test_source_manifest test_preview_report test_window_capture test_atlas_view test_atlas_preview_report test_package_checks test_stats test_pano_preview_report test_yorunge_view
+        run: python -m unittest test_media_runtime test_responsiveness test_download_safety test_engine_adapter test_origin_budget test_progress_meter test_browser_files test_source_manifest test_preview_report test_window_capture test_atlas_view test_atlas_preview_report test_package_checks test_stats test_pano_preview_report test_yorunge_view
       - name: Real browser HTTP and SHA-256 checks
         env:
           PLAYWRIGHT_BROWSERS_PATH: '${{ github.workspace }}/build/pw-browsers'
@@ -119,7 +119,7 @@ jobs:
           SDM_COMPONENT_VIEWPORT_HEIGHT: '640'
         run: python tools/run_ui_checks.py
       - name: Real media section and updater handoff checks in disposable profiles
-        run: python tools/run_ui_checks.py test_section_live.py test_update_handoff_live.py
+        run: python tools/run_ui_checks.py test_media_startup_live.py test_section_live.py test_update_handoff_live.py
       - name: Validate all eight previews and write job summary
         run: python tools/report_component_previews.py
       - name: Validate Atlas workspace and menu previews
