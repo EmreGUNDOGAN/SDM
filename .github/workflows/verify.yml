@@ -118,6 +118,14 @@ jobs:
         env:
           SDM_COMPONENT_VIEWPORT_HEIGHT: '640'
         run: python tools/run_ui_checks.py
+      - name: 2.0.0 Qt screens and the Qt window on the real engine
+        run: |
+          python -m unittest test_ui_qt_engine
+          if ($LASTEXITCODE -ne 0) { throw 'Qt engine link failed' }
+          foreach ($test in Get-ChildItem test_ui_qt_*.py -Exclude test_ui_qt_engine.py) {
+            python $test.Name
+            if ($LASTEXITCODE -ne 0) { throw "$($test.Name) failed" }
+          }
       - name: Real media section and updater handoff checks in disposable profiles
         run: python tools/run_ui_checks.py test_media_startup_live.py test_section_live.py test_update_handoff_live.py
       - name: Validate all eight previews and write job summary
