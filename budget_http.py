@@ -11,6 +11,9 @@ import origin_budget
 class BudgetRaw:
     def __init__(self, raw, lease, successful):
         self.raw, self.lease, self.successful = raw, lease, successful
+        # yt-dlp can retain raw after the requests.Response is gone. Cleanup
+        # follows the body owner and must not retain that owner itself.
+        self._release = weakref.finalize(self, BudgetRaw._close, raw, lease, successful)
 
     def __getattr__(self, key):
         return getattr(self.raw, key)
@@ -37,17 +40,21 @@ class BudgetRaw:
             self.close()
 
     def close(self):
-        abandoned = (not self.lease.closed and self.successful
-                     and (getattr(self.raw, 'length_remaining', 0) or 0) > 0)
+        self._release()
+
+    @staticmethod
+    def _close(raw, lease, successful):
+        abandoned = (not lease.closed and successful
+                     and (getattr(raw, 'length_remaining', 0) or 0) > 0)
         try:
-            self.raw.close()
+            raw.close()
         finally:
             if abandoned:
                 # A split/cancel closes a body before EOF. Give the peer a short
                 # FIN processing interval before reusing that socket's credit.
                 # Complete bodies (including small HLS fragments) never wait.
                 time.sleep(.05)
-            self.lease.close()
+            lease.close()
 
     def release_conn(self):
         try:
@@ -62,9 +69,6 @@ def attach_response(response, lease, capacity, authenticated=False):
                                       and not (authenticated and response.status_code == 403)
                                       and lease.budget.reject(lease))
     response.raw = BudgetRaw(response.raw, lease, 200 <= response.status_code < 300)
-    # Dropping a streamed response without reading/closing it must not hold a
-    # global origin credit forever. The finalizer owns only raw+lease, not response.
-    response._sdm_release = weakref.finalize(response, response.raw.close)
     if response.status_code >= 300 or response.status_code == 204:
         # Error/redirect response bodies are never download progress. Closing
         # them also prevents rejected sockets from occupying the learned budget.
