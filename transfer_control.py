@@ -10,8 +10,11 @@ class TransferLimiter:
         self.next_time = time.monotonic()
 
     def configure(self, kbs):
+        self.configure_bps(max(0, int(kbs)) * 1024)
+
+    def configure_bps(self, bytes_per_sec):
         with self.lock:
-            self.rate = max(0, int(kbs)) * 1024
+            self.rate = max(0, int(bytes_per_sec))
             self.next_time = time.monotonic()
 
     def consume(self, size, stopped=lambda: False):

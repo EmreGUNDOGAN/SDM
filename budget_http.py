@@ -1,5 +1,6 @@
 """Budget the actual requests transport, including each redirect hop."""
 import requests
+import threading
 from requests.adapters import HTTPAdapter
 import origin_budget
 
@@ -57,9 +58,23 @@ def attach_response(response, lease, capacity):
     return response
 
 
-def budget_send(send, request, initial, stopped, reservation, capacity, **kwargs):
+def budget_send(send, request, initial, stopped, reservation, capacity, observer=None, **kwargs):
+    if observer:
+        observer('waiting', origin_budget.origin_key(request.url))
     lease = origin_budget.GLOBAL_BUDGET.connection(request.url, initial, stopped, reservation())
     try:
+        if observer:
+            observer('opened', lease.origin)
+            original_close = lease.close
+            close_lock = threading.Lock()
+            def close():
+                with close_lock:
+                    if not lease.closed:
+                        try:
+                            original_close()
+                        finally:
+                            observer('closed', lease.origin)
+            lease.close = close
         return attach_response(send(request, **kwargs), lease, capacity())
     except (requests.ConnectionError, requests.Timeout):
         if capacity():
@@ -72,19 +87,20 @@ def budget_send(send, request, initial, stopped, reservation, capacity, **kwargs
 
 
 class BudgetAdapter(HTTPAdapter):
-    def __init__(self, initial, stopped, reservation, capacity):
+    def __init__(self, initial, stopped, reservation, capacity, observer=None):
         super().__init__(max_retries=0, pool_connections=32, pool_maxsize=32)
         self.initial, self.stopped = initial, stopped
         self.reservation, self.capacity = reservation, capacity
+        self.observer = observer
 
     def send(self, request, **kwargs):
         return budget_send(super().send, request, self.initial, self.stopped,
-                           self.reservation, self.capacity, **kwargs)
+                            self.reservation, self.capacity, self.observer, **kwargs)
 
 
-def budget_session(initial, stopped, reservation=lambda: None, capacity=lambda: False):
+def budget_session(initial, stopped, reservation=lambda: None, capacity=lambda: False, observer=None):
     session = requests.Session()
-    adapter = BudgetAdapter(initial, stopped, reservation, capacity)
+    adapter = BudgetAdapter(initial, stopped, reservation, capacity, observer)
     session.mount('http://', adapter)
     session.mount('https://', adapter)
     return session
