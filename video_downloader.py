@@ -33,8 +33,11 @@ def tool_options():
     root = Path(getattr(sys, '_MEIPASS', Path(__file__).parent))
     tools = root / 'tools'
     options = {'ffmpeg_location': str(tools)} if (tools / 'ffmpeg.exe').exists() else {}
-    if (tools / 'deno.exe').exists():
-        options['js_runtimes'] = {'deno': {'path': str(tools / 'deno.exe')}}
+    from media_runtime import deno_path
+    deno = deno_path()
+    options['js_runtimes'] = {'deno': {'path': str(deno)}} if deno else {}
+    # EJS ships in the verified archive/bundle; Deno must not fetch npm code.
+    options['remote_components'] = []
     return options
 
 
@@ -103,6 +106,7 @@ def fetch_video_info(url: str) -> Optional[Dict[str, Any]]:
         "no_warnings": True,
         "extract_flat": "in_playlist",
         "skip_download": True,
+        **tool_options(),
     }
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:

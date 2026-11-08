@@ -19,9 +19,7 @@ except ImportError:
 
 from assets.icon import create_default_icon_image
 from clipboard_monitor import ClipboardMonitor
-from gui import MainWindow
 from utils import ensure_config_dir, load_settings
-from browser_bridge import BrowserBridge
 from utils import clean_filename, get_unique_filepath
 
 # Setup Logging
@@ -116,12 +114,23 @@ class TrayManager:
 
 
 def main() -> None:
+    isolated_check = any(flag in sys.argv for flag in (
+        '--package-self-test', '--smoke-test', '--integration-test'))
+    skip_instance = '--package-self-test' in sys.argv or '--smoke-test' in sys.argv
+    if not skip_instance and not check_single_instance():
+        print("SDM zaten çalışıyor.")
+        sys.exit(0)
+    # Must precede GUI/bridge imports: both bind yt-dlp classes at import time.
+    from media_runtime import activate, start_update_check
+    activate()
     if '--package-self-test' in sys.argv:
         from package_smoke import run
         run();return
     if sys.platform == 'win32':
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('SDM.DownloadManager')
+    from gui import MainWindow
+    from browser_bridge import BrowserBridge
     if "--smoke-test" in sys.argv:
         app = MainWindow()
         assert app._icon_photo.width() == 64, 'SDM window icon was not loaded'
@@ -131,14 +140,12 @@ def main() -> None:
         finally:
             app.engine.stop_engine()
         return
-    if not check_single_instance():
-        print("SDM zaten çalışıyor.")
-        sys.exit(0)
-
     logger.info("Starting SDM...")
     settings = load_settings()
 
     app = MainWindow()
+    if not isolated_check:
+        app.after(0, start_update_check)
     # Explicit integration test mode is restricted to isolated ports/data.
     app.integration_test = ('--integration-test' in sys.argv
         and os.environ.get('SDM_INSTANCE_PORT','49281') != '49281'
