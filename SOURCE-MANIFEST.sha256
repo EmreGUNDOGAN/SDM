@@ -138,7 +138,7 @@ f073d756485b2331d62b73d363e34431282d250cda988e211bbf2ad44faae21a  docs/1.0.0-yor
 923d9e2c0a3f2acb71c96da52da2fa33bd751adb8cddaaf4ead9413731ac69e4  docs/claude/SONRAKI_SURUM_IS_TANIMLARI.md
 a34ce24a389ba989d0b0e86ceb4f891d394a66309d758ebaf3ce40ca98b96633  docs/gpt/1.1.0-genel-site.md
 1b6970ca4aeb02edcd7ac1c2664214ec666d84656aa87f7c2178203ea82cc612  docs/gpt/1.1.0-python-streams.md
-526b61acd8fd0e5c356246819f44f409c47b35385f3ec3a382d094c44844acc0  docs/gpt/2.0.0-A13-motor.md
+aea5dd342b93982acb94a0117678f32d744f24ee968b9cf1980b5bac6316f85f  docs/gpt/2.0.0-A13-motor.md
 35b972a904c21eb56ff356151ad4af8deeb95e58bc904efa3645eb32523776c7  docs/gpt/2.0.0-A5b.md
 de49b115f25607b31be89ffd2e00cd9904740e141896c868a9311bfb712492c4  docs/gpt/2.0.0-A9-duzeltme.md
 b9abcec3b7c7a33a9f263af68b797fb6ad4946304f20f4785fea1b30b973c64b  docs/gpt/2.0.0-A9-inceleme.md
@@ -148,7 +148,7 @@ b9c66fbae7b19c8997b54c3055acff3a529e6e8ee752bce749192590ef6eee13  docs/gpt/2.0.0
 e893eb14d3d2eddd72c64f496f78d9dc6b6512da1664aa868c578ddd173d7b7d  docs/gpt/2.0.0-claude-cevaplari-2.md
 4f5e1b2ee4764ca72932bc7c8321fe9cd06c494347c398e426cc0df0071dc05d  docs/gpt/2.0.0-claude-cevaplari.md
 701010b58756f1d23d0cd2e540b546a320c4353a35dedcfc3554a6789480f354  docs/gpt/2.0.0-gorev.md
-7e113f48cbf1de7be60b0524c1ff3b119f64523c4bda0664766159b3f726dd44  docs/gpt/2.0.0-gpt-kaptan.md
+ed71a81e240e9e8710565d0fc5f7a4bc06268d68db9c2d3c43aef87c26105787  docs/gpt/2.0.0-gpt-kaptan.md
 2e8cd57d1d3234d4203b8f2dfb57b3ec0c66e0a0a8dc3b8a516ef7c25376823d  docs/gpt/2.0.0-okuma-sorulari-2.md
 fbc548896d93d31bfe89a8b96dfe6dc3990564c140db077e075982f234f548ac  docs/gpt/2.0.0-okuma-sorulari.md
 a64326473809dddc8f37e2f54fd0cf02daf36f46e83f0e44000e5984174712ee  docs/self-hosted-runner.md
@@ -233,7 +233,7 @@ ff77b09ee98128230b4246ab7adb0e66dcc4cb2b52553ac2f4938947bd22b122  test_capture.c
 d483f21af80788523de65510168fe3db045b7386b69f369f5074d4e2b60bc3bf  test_dialog_inspection.py
 8c94aa22f8cffcbd9508a8150cf4b4b40f04de4a47619bb54f1ef09e6fb4418d  test_download_safety.py
 bdf8ced3defd082bce66d043d745f8be8d433b8352e3ae9f564b015e68f25e2b  test_engine_adapter.py
-e213ab317e1ff642deea707207293707294daa72e0bc7df4ac4b8d4155329a2e  test_engine_auth.py
+b3c7149e5a627731239c22d7c5bcba396081a3407d590a294110b78131c5f963  test_engine_auth.py
 f1c9d56aa8f9361bcd06da0c14d53181639bcc9640d4bf7cc687c64223b3d560  test_extension.cjs
 7d99b42ff195d86aefafba1c3831a37ad0478e78d1163b03a5830b20eb683d7b  test_extension_live.cjs
 ae29a4e5255961f7cfac4d17fad3496761cf03ddc2d7eb63f94794d10bbea4b7  test_extension_music.cjs
