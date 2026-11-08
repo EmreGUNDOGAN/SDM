@@ -2,6 +2,7 @@
 from pathlib import Path
 import shutil
 from download_checkpoint import checkpoint_path
+from download_storage import data_path
 
 
 def video_staging(dest_folder, did):
@@ -45,7 +46,7 @@ def delete_download_files(record, task=None, timeout=45):
              target.with_name(f'{target.name}.sdm-{did}.temp_final')]
     checkpoint = checkpoint_path(target, did)
     # Invalidate the resume record before deleting its data files.
-    paths = [checkpoint, checkpoint.with_name(checkpoint.name + '.tmp')] + paths
+    paths = [checkpoint, checkpoint.with_name(checkpoint.name + '.tmp'), data_path(target)] + paths
     for index in range(32):
         paths += [target.with_name(f'{target.name}.part.{index}'),
                   target.with_name(f'{target.name}.sdm-{did}.part.{index}')]

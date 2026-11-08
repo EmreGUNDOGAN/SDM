@@ -29,6 +29,7 @@ from budget_http import budget_session
 from database import DownloadDatabase
 from download_engine import DownloadTask
 from download_checkpoint import checkpoint_path
+from download_storage import data_path, recoverable_final
 from file_removal import pending_delete
 import origin_budget
 import secret_headers
@@ -140,7 +141,7 @@ class _Task(DownloadTask):
                                               else c.SegmentState.ACTIVE, None)
 
     def _create_session(self):
-        session = budget_session(self.num_connections, self._stopped,
+        session = budget_session(self.record.connections, self._stopped,
                                  lambda: self.origin_reservation,
                                  lambda: self._received_remote_byte, self._transport,
                                  headers_ref=lambda: self.headers_ref)
@@ -159,6 +160,9 @@ class _Task(DownloadTask):
                 return response
             adapter.send = safe_send
         return session
+
+    def _connection_target(self):
+        return self.record.connections
 
     def inspect_remote_file(self):
         result = super().inspect_remote_file()
@@ -757,7 +761,7 @@ class EngineAdapter:
     def _files(self, record, include_final):
         task = record.task or _Task(self, record)
         checkpoint = checkpoint_path(record.path, record.did)
-        return [checkpoint, checkpoint.with_name(checkpoint.name + '.tmp'),
+        return [checkpoint, checkpoint.with_name(checkpoint.name + '.tmp'), data_path(record.path),
                 record.path.with_name(f'{record.path.name}.sdm-{record.did}.temp_final'),
                 *(task.get_part_file(i) for i in range(32)),
                 *([record.path] if include_final else [])]
@@ -833,7 +837,7 @@ class EngineAdapter:
                             record.layout_connections = record.connections
                         self.database.update_adapter_source(record.did, _public_url(record.url), record.layout_connections)
                         task = _Task(self, record)
-                        if record.path.exists():
+                        if record.path.exists() and not recoverable_final(record.path, record.did):
                             raise FileExistsError('Çıktı dosyası zaten var')
                         with self.condition:
                             if record.stopping or record.terminal or self.closed:

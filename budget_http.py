@@ -1,6 +1,8 @@
 """Budget the actual requests transport, including each redirect hop."""
 import requests
 import threading
+import weakref
+import time
 from requests.adapters import HTTPAdapter
 from urllib.parse import urlsplit
 import origin_budget
@@ -9,6 +11,9 @@ import origin_budget
 class BudgetRaw:
     def __init__(self, raw, lease, successful):
         self.raw, self.lease, self.successful = raw, lease, successful
+        # yt-dlp can retain raw after the requests.Response is gone. Cleanup
+        # follows the body owner and must not retain that owner itself.
+        self._release = weakref.finalize(self, BudgetRaw._close, raw, lease, successful)
 
     def __getattr__(self, key):
         return getattr(self.raw, key)
@@ -35,10 +40,21 @@ class BudgetRaw:
             self.close()
 
     def close(self):
+        self._release()
+
+    @staticmethod
+    def _close(raw, lease, successful):
+        abandoned = (not lease.closed and successful
+                     and (getattr(raw, 'length_remaining', 0) or 0) > 0)
         try:
-            self.raw.close()
+            raw.close()
         finally:
-            self.lease.close()
+            if abandoned:
+                # A split/cancel closes a body before EOF. Give the peer a short
+                # FIN processing interval before reusing that socket's credit.
+                # Complete bodies (including small HLS fragments) never wait.
+                time.sleep(.05)
+            lease.close()
 
     def release_conn(self):
         try:
@@ -97,6 +113,8 @@ class BudgetAdapter(HTTPAdapter):
         self.headers_ref = headers_ref
         self.secret_names = {'Cookie', 'Authorization'}
         self.header_lock = threading.Lock()
+        from connection_race import install_racing_pools
+        install_racing_pools(self.poolmanager, stopped)
 
     def send(self, request, **kwargs):
         original_send = super().send
