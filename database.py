@@ -4,6 +4,7 @@ database.py - SQLite persistence for download history and state in SDM.
 from __future__ import annotations
 
 from datetime import datetime
+from contextlib import closing
 import json
 from pathlib import Path
 import sqlite3
@@ -89,6 +90,7 @@ class DownloadDatabase:
         headers: Optional[Dict[str, str]] = None,
         download_type: str = "direct",
         status: str = "Bekliyor",
+        download_id: Optional[int] = None,
     ) -> int:
         """Insert a new download record and return its ID."""
         date_added = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -101,12 +103,13 @@ class DownloadDatabase:
                 cursor.execute(
                     """
                     INSERT INTO downloads (
-                        url, filename, filepath, filesize, downloaded_bytes,
+                        id, url, filename, filepath, filesize, downloaded_bytes,
                         status, date_added, category, num_connections,
                         headers, download_type
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
+                        download_id,
                         url,
                         filename,
                         str(filepath),
@@ -125,6 +128,16 @@ class DownloadDatabase:
             finally:
                 conn.close()
 
+    def last_download_id(self):
+        """Reserve adapter IDs in memory without reusing deleted SQLite IDs."""
+        with self._db_lock:
+            conn = self._get_connection()
+            try:
+                row = conn.execute("SELECT seq FROM sqlite_sequence WHERE name='downloads'").fetchone()
+                return row[0] if row else 0
+            finally:
+                conn.close()
+
     def get_download(self, download_id: int) -> Optional[Dict[str, Any]]:
         """Fetch a single download record by ID."""
         with self._db_lock:
@@ -139,14 +152,21 @@ class DownloadDatabase:
 
     def set_options(self, download_id, options):
         with self._db_lock:
-            with self._get_connection() as conn:
+            with closing(self._get_connection()) as conn, conn:
                 conn.execute('UPDATE downloads SET options_json = ? WHERE id = ?',
                              (json.dumps(options,ensure_ascii=False),download_id))
 
     def set_queue(self,download_id,name):
         if not isinstance(name,str) or not name or len(name)>60:raise ValueError('Geçersiz kuyruk.')
         with self._db_lock:
-            with self._get_connection() as conn:conn.execute('UPDATE downloads SET queue_name=? WHERE id=?',(name,download_id))
+            with closing(self._get_connection()) as conn, conn:conn.execute('UPDATE downloads SET queue_name=? WHERE id=?',(name,download_id))
+
+    def update_adapter_source(self, download_id, url, connections):
+        """Persist a public address and the checkpoint's fixed partition count."""
+        with self._db_lock:
+            with closing(self._get_connection()) as conn, conn:
+                conn.execute('UPDATE downloads SET url=?,headers=?,num_connections=? WHERE id=?',
+                             (url, '{}', connections, download_id))
 
     def set_priority(self,download_id,value):
         if value not in (-1,0,1):raise ValueError('Geçersiz öncelik.')

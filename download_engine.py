@@ -151,11 +151,19 @@ class DownloadTask:
     def _retry_wait(self, failures):
         delay = min(30.0, .5 * 2 ** min(failures - 1, 6) * random.uniform(.75, 1.25))
         deadline = time.monotonic() + delay
+        self._retry_started(deadline)
         while not self._stopped():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
             self._pause_event.wait(min(.1, remaining))
+
+    def _retry_started(self, deadline):
+        """Observation seam; transport/retry policy stays in this engine."""
+        pass
+
+    def _failure_code(self, error, fallback='transient_network'):
+        return getattr(error, 'code', None) or fallback
 
     @staticmethod
     def _check_status(response, expected):
@@ -237,7 +245,7 @@ class DownloadTask:
         except Exception as e:
             logger.error(f"Error inspecting remote file: {e}")
             self.error_message = str(e)
-            self.error_code = getattr(e, 'code', 'transient_network')
+            self.error_code = self._failure_code(e)
             return False
         finally:
             session.close()
@@ -275,7 +283,7 @@ class DownloadTask:
         if not self._worker or not self._worker.is_alive():
             self._cleanup_parts()
 
-    def _cleanup_parts(self) -> None:
+    def _cleanup_parts(self, strict=False) -> None:
         """Remove temporary part files."""
         # Remove the checkpoint first: a crash during cleanup cannot leave a
         # resume record claiming data from parts already deleted.
@@ -288,6 +296,8 @@ class DownloadTask:
                 try:
                     pf.unlink()
                 except OSError:
+                    if strict:
+                        raise
                     logger.warning("Geçici indirme parçası silinemedi: %s", pf)
 
     def _notify_status(self, status: str, error: str = "") -> None:
@@ -409,7 +419,8 @@ class DownloadTask:
                     if positions is not None and self.supports_ranges:
                         received = positions[s.index]
                         if existing_bytes < received:
-                            raise OSError('İndirme parçası devam kaydından kısa; dosyalar korunuyor.')
+                            raise TransferFailure('İndirme parçası devam kaydından kısa; dosyalar korunuyor.',
+                                                  'resume_state_invalid', False)
                         with open(pf, 'r+b') as handle:
                             handle.truncate(received)
                         s.downloaded_bytes = received
@@ -422,7 +433,8 @@ class DownloadTask:
                         pf.unlink(missing_ok=True)
                         s.downloaded_bytes = 0
                 elif positions is not None and self.supports_ranges and positions[s.index]:
-                    raise OSError('Kayıtlı indirme parçası bulunamadı; dosyalar korunuyor.')
+                    raise TransferFailure('Kayıtlı indirme parçası bulunamadı; dosyalar korunuyor.',
+                                          'resume_state_invalid', False)
 
             # Establish even the zero-byte checkpoint before any worker writes;
             # a crash before the first periodic checkpoint is not a legacy task.
@@ -506,7 +518,7 @@ class DownloadTask:
             self.status = "İptal Edildi" if self._cancel_event.is_set() else "Hata"
             self.error_message = str(e)
             fallback = 'disk_error' if isinstance(e, OSError) else 'transient_network'
-            self.error_code = getattr(e, 'code', None) or self.error_code or fallback
+            self.error_code = self._failure_code(e, self.error_code or fallback)
             self._notify_status(self.status, str(e))
         finally:
             if self._cancel_event.is_set():
@@ -608,7 +620,7 @@ class DownloadTask:
                     break
                 if isinstance(e, TransferFailure) and not e.retryable or not isinstance(e, (TransferFailure, requests.RequestException)):
                     self.error_message = str(e)
-                    self.error_code = getattr(e, 'code', 'transient_network')
+                    self.error_code = self._failure_code(e)
                     self._fatal_error.set()
                     segment.status = 'Hata'
                     break

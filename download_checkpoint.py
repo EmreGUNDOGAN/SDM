@@ -8,6 +8,10 @@ import os
 from pathlib import Path
 
 
+class ResumeStateError(ValueError):
+    code = 'resume_state_invalid'
+
+
 def checkpoint_path(target, download_id):
     target = Path(target)
     return target.with_name(f'{target.name}.sdm-{int(download_id)}.checkpoint')
@@ -52,5 +56,5 @@ def read_checkpoint(path, filesize, segments):
             positions.append(received)
         return positions
     except (ValueError, KeyError, TypeError, UnicodeError) as error:
-        raise ValueError('İndirme devam kaydı geçersiz veya parça düzeni değişmiş; '
+        raise ResumeStateError('İndirme devam kaydı geçersiz veya parça düzeni değişmiş; '
                          'dosyalar korunuyor.') from error
