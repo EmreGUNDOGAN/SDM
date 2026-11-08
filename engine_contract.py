@@ -13,11 +13,13 @@ Commands
   An accepted Start returns the new run_id in its Reply; a duplicate Start for the same pending run returns the
   same run_id and creates no new run.
 - After SOURCE_CHANGED only ConfirmRestart (bound to that run_id) starts over from 0; Start is refused.
+- Cancel applies only to an active run; on a PAUSED or FAILED download it is UNSUPPORTED (no second terminal
+  event). To drop its parts use Remove(delete_files=True).
 - ChangeUrl is accepted only while no run is active (QUEUED, PAUSED, FAILED, CANCELLED with parts); during a run
   -> UNSUPPORTED (pause first). Its Reply carries an operation_id; the network check answers with UrlChecked of that id.
 
 Events and order
-- Every run event carries Envelope(download_id, run_id, seq); UrlChecked and Removed are not run events (no Envelope).
+- Every run event carries Envelope(download_id, run_id, seq); UrlChecked, Removed, RemoveFailed are not run events.
   seq rises by 1 per *published* event of a run.
   The adapter delivers a Start/ConfirmRestart Reply to the UI before any event of that run.
 - The UI keeps (run_id, last seq) per download and drops events of other runs and any seq <= last seq.
@@ -249,7 +251,16 @@ class Removed:
     files_deleted: bool
 
 
-Event = Union[Probed, Progress, StateChanged, UrlChecked, Finished, Failed, Removed]
+@dataclass(frozen=True)
+class RemoveFailed:
+    """Remove(delete_files=True) could not delete the files: nothing is half-removed, the record and every file stay.
+    Not a run event (no Envelope); the download keeps its last state."""
+    download_id: int
+    code: ErrorCode                   # DISK_ERROR (in use / permission) or INTERNAL_ERROR
+    message: str                      # short Turkish text from the code table, no paths beyond the file name
+
+
+Event = Union[Probed, Progress, StateChanged, UrlChecked, Finished, Failed, Removed, RemoveFailed]
 
 
 # ---- Initial load (app start) ----
