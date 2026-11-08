@@ -48,6 +48,9 @@ const assert = require('assert/strict');
     await button.click();
     await page.getByRole('button', {name:/^1080p · Video \+ ses · önerilen/}).waitFor().catch(async error=>{console.error(await page.locator('#sdm-video-overlay #status').textContent());throw error});
     assert.equal(await page.getByRole('button', {name:'720p · Video + ses', exact:true}).count(), 1);
+    // The hover chevrons animate opacity indefinitely; capture the open menu
+    // with the pointer outside so its exact approved palette is observable.
+    await page.mouse.move(5, 5);
     await page.waitForTimeout(800);  // corner button and menu finish their entry animations
     await page.screenshot({path:path.join(root,'build/phase3-extension-video.png')});
     await page.getByRole('button', {name:/^1080p · Video \+ ses · önerilen/}).click();
