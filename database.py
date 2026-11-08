@@ -161,12 +161,16 @@ class DownloadDatabase:
         with self._db_lock:
             with closing(self._get_connection()) as conn, conn:conn.execute('UPDATE downloads SET queue_name=? WHERE id=?',(name,download_id))
 
-    def update_adapter_source(self, download_id, url, connections):
-        """Persist a public address and the checkpoint's fixed partition count."""
+    def update_adapter_source(self, download_id, url, connections, options=None):
+        """Persist public source fields, optionally with settings in one transaction."""
         with self._db_lock:
             with closing(self._get_connection()) as conn, conn:
-                conn.execute('UPDATE downloads SET url=?,headers=?,num_connections=? WHERE id=?',
-                             (url, '{}', connections, download_id))
+                if options is None:
+                    conn.execute('UPDATE downloads SET url=?,headers=?,num_connections=? WHERE id=?',
+                                 (url, '{}', connections, download_id))
+                else:
+                    conn.execute('UPDATE downloads SET url=?,headers=?,num_connections=?,options_json=? WHERE id=?',
+                                 (url, '{}', connections, json.dumps(options, ensure_ascii=False), download_id))
 
     def set_priority(self,download_id,value):
         if value not in (-1,0,1):raise ValueError('Geçersiz öncelik.')

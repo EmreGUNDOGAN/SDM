@@ -1,5 +1,5 @@
 """Contract acceptance: real HTTP/SHA plus deterministic lifecycle races; no UI."""
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 import hashlib
 import errno
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -241,6 +241,48 @@ class AdapterTests(unittest.TestCase):
         self.until(lambda: sum(isinstance(v, c.UrlChecked) for v in self.events) == 2)
         self.assertEqual(self.adapter.records[did].url, self.url + '/slow-probe')
 
+    def test_change_url_failure_keeps_typed_http_error(self):
+        did = self.add()
+        self.adapter.submit(c.ChangeUrl(did, self.url + '/missing'))
+        self.until(lambda: any(isinstance(v, c.UrlChecked) for v in self.events))
+        event = next(v for v in self.events if isinstance(v, c.UrlChecked))
+        self.assertFalse(event.ok)
+        self.assertEqual(event.code, c.ErrorCode.NOT_FOUND)
+
+    def test_change_url_database_failure_keeps_old_source_and_settings(self):
+        did = self.add()
+        self.until(lambda: 'adapter' in json.loads(self.db.get_download(did)['options_json'])
+                   if self.db.get_download(did) else False)
+        old = self.db.get_download(did)
+        with closing(self.db._get_connection()) as connection, connection:
+            connection.execute('''CREATE TRIGGER reject_options BEFORE UPDATE OF options_json ON downloads
+                                  BEGIN SELECT RAISE(ABORT, 'controlled settings write failure'); END''')
+        try:
+            self.adapter.submit(c.ChangeUrl(did, self.url + '/replacement'))
+            self.until(lambda: any(isinstance(v, c.UrlChecked) for v in self.events))
+        finally:
+            with closing(self.db._get_connection()) as connection, connection:
+                connection.execute('DROP TRIGGER reject_options')
+        event = next(v for v in self.events if isinstance(v, c.UrlChecked))
+        self.assertFalse(event.ok)
+        self.assertEqual(self.adapter.records[did].url, old['url'])
+        row = self.db.get_download(did)
+        self.assertEqual((row['url'], row['options_json']), (old['url'], old['options_json']))
+
+    def test_change_url_success_updates_snapshot_without_new_run_or_sequence(self):
+        did = self.add('/unauthorized')
+        self.adapter.submit(c.Start(did))
+        self.until(lambda: bool(self.terminal(did)) and not self.adapter.records[did].worker)
+        before = next(v for v in self.adapter.snapshot() if v.download_id == did)
+        self.assertEqual(before.next_action, c.NextAction.CHANGE_URL)
+        self.adapter.submit(c.ChangeUrl(did, self.url + '/replacement'))
+        self.until(lambda: any(isinstance(v, c.UrlChecked) for v in self.events))
+        event = next(v for v in self.events if isinstance(v, c.UrlChecked))
+        self.assertTrue(event.ok)
+        after = next(v for v in self.adapter.snapshot() if v.download_id == did)
+        self.assertEqual(after.next_action, c.NextAction.RETRY)
+        self.assertEqual((after.run_id, after.seq), (before.run_id, before.seq))
+
     def test_secrets_memory_only_and_failed_validation_does_not_consume_handle(self):
         secret = 'adapter-secret-sentinel'
         handle = self.adapter.register_headers({'Cookie': secret, 'Authorization': secret})
@@ -283,6 +325,55 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(output[0].env.seq, 3)
         self.adapter._event(record, c.StateChanged(self.adapter._env(record), c.State.PAUSED), True)
         self.assertEqual(self.adapter.drain(), ())
+
+    def test_coordinator_failure_waits_for_owned_worker_before_terminal(self):
+        entered, release = threading.Event(), threading.Event()
+        def controlled(task):
+            entered.set()
+            release.wait(5)
+            task.status = 'Duraklatıldı'
+        with patch.object(a._Task, '_run', controlled):
+            did = self.add()
+            self.adapter.submit(c.Start(did))
+            self.assertTrue(entered.wait(2))
+            task = self.adapter.records[did].task
+            try:
+                with patch.object(task, 'snapshot', side_effect=RuntimeError('controlled observer failure')):
+                    self.until(lambda: task._pause_event.is_set() or bool(self.terminal(did)))
+                    self.assertFalse(self.terminal(did), 'Terminal was published while its worker was alive')
+                    self.assertIsNotNone(self.adapter.records[did].worker)
+                    self.assertEqual(self.adapter.submit(c.Start(did)).error_code, c.ErrorCode.BUSY)
+                    release.set()
+                    self.until(lambda: bool(self.terminal(did)))
+            finally:
+                release.set()
+        self.assertEqual(self.terminal(did)[0].code, c.ErrorCode.INTERNAL_ERROR)
+        self.assertEqual(len(self.terminal(did)), 1)
+
+    def test_preference_persistence_error_does_not_end_active_run(self):
+        entered, release = threading.Event(), threading.Event()
+        def controlled(task):
+            entered.set()
+            release.wait(5)
+            task.status = 'Duraklatıldı'
+        with patch.object(a._Task, '_run', controlled):
+            did = self.add()
+            self.adapter.submit(c.Start(did))
+            self.assertTrue(entered.wait(2))
+            attempted = threading.Event()
+            def refuse(*args, **kwargs):
+                attempted.set()
+                raise sqlite3.OperationalError('preference write failed')
+            try:
+                with patch.object(self.db, 'set_options', side_effect=refuse):
+                    self.assertTrue(self.adapter.submit(c.SetSpeedLimit(did, 12345)).ok)
+                    self.assertTrue(attempted.wait(2))
+                    time.sleep(.08)
+                    self.events.extend(self.adapter.drain())
+                    self.assertFalse(self.terminal(did))
+                    self.assertEqual(self.adapter.records[did].task.limiter.rate, 12345)
+            finally:
+                release.set()
 
     def test_old_run_callback_is_dropped_and_split_snapshot_uses_unique_bytes(self):
         did = self.add()
@@ -552,7 +643,9 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(self.adapter.submit(c.Start(True)).error_code, c.ErrorCode.INVALID_ARGUMENT)
 
     def test_set_connections_after_pause_keeps_checkpoint_layout_and_limits_workers(self):
-        did = self.add(connections=4)
+        # Keep the resumed stream observable beyond the 250 ms publication
+        # interval; a completed run correctly drops pending Progress.
+        did = self.add('/shared', connections=4)
         self.adapter.submit(c.Start(did))
         self.until(lambda: any(isinstance(v, c.Progress) and v.done_bytes for v in self.events))
         self.adapter.submit(c.Pause(did))

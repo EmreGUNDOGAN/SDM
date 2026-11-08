@@ -12,6 +12,7 @@ from collections import deque
 from dataclasses import dataclass, replace
 import errno
 import json
+import logging
 import math
 import sqlite3
 from pathlib import Path
@@ -33,6 +34,8 @@ import origin_budget
 from transfer_control import GLOBAL_LIMITER, TransferLimiter
 from queue_rules import default_queue, scheduled_active, validate_queues
 from utils import clean_filename, extract_filename_from_url, get_category_by_extension
+
+logger = logging.getLogger('SDM.EngineAdapter')
 
 MESSAGES = {
     c.ErrorCode.SOURCE_CHANGED: 'Kaynak dosya değişmiş; baştan indirme onayı gerekli.',
@@ -416,14 +419,14 @@ class EngineAdapter:
             if type(command.connections) is not int or not 1 <= command.connections <= 32:
                 raise ValueError()
             record.connections = command.connections
-            self.actions.append((record, lambda: self._save_settings(record)))
+            self.actions.append((record, lambda: self._save_preferences(record)))
             # Legacy checkpoint layout stays fixed until the next safe run.
             return c.Reply(True, did)
         if isinstance(command, c.SetSpeedLimit):
             if type(command.bytes_per_sec) is not int or command.bytes_per_sec < 0:
                 raise ValueError()
             record.speed_limit = command.bytes_per_sec
-            self.actions.append((record, lambda: self._save_settings(record)))
+            self.actions.append((record, lambda: self._save_preferences(record)))
             if record.task:
                 record.task.limiter.configure_bps(command.bytes_per_sec)
             return c.Reply(True, did)
@@ -511,6 +514,12 @@ class EngineAdapter:
                     self.views.pop(value.download_id, None)
                     self.sequences.pop(value.download_id, None)
                     self.last_progress.pop(value.download_id, None)
+                elif isinstance(value, c.UrlChecked) and value.ok:
+                    view = self.views.get(value.download_id)
+                    record = self.records.get(value.download_id)
+                    if view and record:
+                        self.views[value.download_id] = replace(view, url_host=_url(record.url).hostname,
+                                                               error=record.error, next_action=record.next_action)
                 output.append(value)
             self.condition.notify_all()
             return tuple(output)
@@ -529,14 +538,25 @@ class EngineAdapter:
             self._save_settings(record)
 
     def _save_settings(self, record):
+        options = self._settings(record)
+        if options is not None:
+            self.database.set_options(record.did, options)
+
+    def _save_preferences(self, record):
+        try:
+            self._save_settings(record)
+        except (OSError, sqlite3.Error):
+            logger.error('Tercihler kaydedilemedi; geçerli oturumda uygulanmaya devam ediyor.')
+
+    def _settings(self, record):
         row = self.database.get_download(record.did)
         if row is None:
-            return
+            return None
         options = json.loads(row.get('options_json') or '{}')
         options['adapter'] = dict(connections=record.connections,
                                   speed_limit=record.speed_limit, keep_parts=record.keep_parts,
                                   refresh_required=record.refresh_required)
-        self.database.set_options(record.did, options)
+        return options
 
     def _probed(self, record, task):
         with self.condition:
@@ -569,6 +589,9 @@ class EngineAdapter:
             return c.ErrorCode.INTERNAL_ERROR
 
     def _failed(self, record, code):
+        with self.condition:
+            if record.terminal and not (record.run_id == 0 and record.state == c.State.QUEUED):
+                return
         action = (c.NextAction.CONFIRM_RESTART if code == c.ErrorCode.SOURCE_CHANGED else
                   c.NextAction.CHANGE_URL if code in (c.ErrorCode.AUTH_REQUIRED, c.ErrorCode.LINK_EXPIRED) else
                   c.NextAction.RETRY if code in (c.ErrorCode.TRANSIENT_NETWORK, c.ErrorCode.DISK_FULL) else c.NextAction.NONE)
@@ -581,6 +604,16 @@ class EngineAdapter:
                 record.terminal = False
             record.state, record.error, record.next_action = c.State.FAILED, code, action
             self._event(record, c.Failed(self._env(record), code, MESSAGES.get(code, MESSAGES[c.ErrorCode.INTERNAL_ERROR]), action), True)
+
+    def _fail_after_stop(self, record, code):
+        with self.condition:
+            if record.worker and record.worker.is_alive():
+                record.error = record.error or code
+                record.stopping, record.wanted = 'fail', False
+                record.task._pause_event.set()
+                return True
+        self._failed(record, code)
+        return False
 
     def _start_url_check(self, record, url, headers):
         def check():
@@ -607,7 +640,6 @@ class EngineAdapter:
                 candidate._pause_event.set()
         # Probing is on an operation worker, never submit()/UI. The probe
         # has no callbacks that mutate the original record until validation.
-        candidate.adapter = _ProbeOnly()
         ok = candidate.inspect_remote_file()
         code = self._code(candidate) if not ok else None
         previous = record.task
@@ -622,13 +654,16 @@ class EngineAdapter:
                     break
         if ok:
             # URL values with signed query parameters never go to SQLite.
-            self.database.update_adapter_source(record.did, _public_url(url), record.layout_connections or record.connections)
+            replacement = replace(record, url=url, headers=headers, refresh_required=bool(headers or urlsplit(url).query),
+                                  next_action=c.NextAction.RETRY if record.next_action == c.NextAction.CHANGE_URL else record.next_action)
+            options = self._settings(replacement)
+            if options is None:
+                raise sqlite3.IntegrityError('Görev kaydı bulunamadı')
+            self.database.update_adapter_source(record.did, _public_url(url), record.layout_connections or record.connections, options)
             with self.condition:
                 record.url, record.headers = url, headers
-                record.refresh_required = bool(headers or urlsplit(url).query)
-                if record.next_action == c.NextAction.CHANGE_URL:
-                    record.next_action = c.NextAction.RETRY
-            self._save_settings(record)
+                record.refresh_required = replacement.refresh_required
+                record.next_action = replacement.next_action
         with self.condition:
             record.operation_id = None
             self._queue(c.UrlChecked(record.did, operation, ok, code))
@@ -649,6 +684,9 @@ class EngineAdapter:
         if stopping == 'pause' and task and task.status == 'Tamamlandı':
             stopping = None
         record.wanted = False
+        if stopping == 'fail':
+            self._failed(record, record.error or c.ErrorCode.INTERNAL_ERROR)
+            return
         if task:
             snap = task.snapshot()
             record.done, record.total = snap['done_bytes'], snap['total_bytes']
@@ -730,7 +768,7 @@ class EngineAdapter:
                 try:
                     action()
                 except Exception as error:
-                    self._failed(record, self._code(None, error))
+                    self._fail_after_stop(record, self._code(None, error))
             active = sum(bool(r.worker and r.worker.is_alive()) for r in records)
             for record in records:
                 try:
@@ -741,6 +779,8 @@ class EngineAdapter:
                             record.stopping = None
                         continue
                     if record.worker and record.worker.is_alive():
+                        if record.stopping:
+                            continue
                         task = record.task
                         snap = task.snapshot()
                         with self.condition:
@@ -774,7 +814,8 @@ class EngineAdapter:
                             thread.start()
                         active += 1
                 except Exception as error:
-                    self._failed(record, self._code(None, error))
+                    if self._fail_after_stop(record, self._code(None, error)):
+                        continue
                     with self.condition:
                         record.worker = None
                         record.stopping = None
@@ -824,8 +865,3 @@ class EngineAdapter:
             if record.task:
                 record.task.headers.clear()
         self.headers.clear()
-
-
-class _ProbeOnly:
-    def _probed(self, *args):
-        pass
