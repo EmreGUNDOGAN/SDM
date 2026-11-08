@@ -165,10 +165,22 @@ class _Task(DownloadTask):
         return self.record.connections
 
     def inspect_remote_file(self):
+        row = self.adapter.database.get_download(self.record.did)
+        if row is not None:
+            from download_integrity import stored_source
+            try:
+                self.saved_source = stored_source(json.loads(row.get('source_json') or '{}'))
+            except (ValueError, TypeError):
+                self.error_code = c.ErrorCode.RESUME_STATE_INVALID.value
+                self.error_message = MESSAGES[c.ErrorCode.RESUME_STATE_INVALID]
+                return False
         result = super().inspect_remote_file()
         if result:
             self.adapter._probed(self.record, self)
         return result
+
+    def _verification_started(self):
+        self.adapter._phase(self.record, self, c.State.VERIFYING)
 
     def _download_segment(self, segment):
         self.local.segment = segment.index
@@ -303,13 +315,20 @@ class EngineAdapter:
             record.connections = options.get('connections', record.connections)
             record.speed_limit = options.get('speed_limit', 0)
             record.keep_parts = options.get('keep_parts', False)
+            record.restart = bool(options.get('restart_pending', False))
             record.refresh_required = bool(options.get('refresh_required') or row.get('headers') not in ('{}', '', None)
                                            or urlsplit(row['url']).query)
             record.done, record.total = row['downloaded_bytes'], row['filesize'] or None
             record.state = reverse.get(row['status'], c.State.PAUSED)
             if record.state not in (c.State.FINISHED, c.State.CANCELLED):
                 record.state = c.State.PAUSED
-            if record.refresh_required and (record.state == c.State.PAUSED or record.state == c.State.CANCELLED and record.keep_parts):
+                if options.get('integrity_failure') in (c.ErrorCode.SOURCE_CHANGED.value, c.ErrorCode.CHECKSUM_MISMATCH.value):
+                    record.error = c.ErrorCode(options['integrity_failure'])
+                    record.state = c.State.FAILED
+                    record.run_id = max(1, int(options.get('failed_run_id', 1)))
+                    record.next_action = (c.NextAction.CONFIRM_RESTART if record.error == c.ErrorCode.SOURCE_CHANGED
+                                          else c.NextAction.RETRY)
+            if record.refresh_required and record.error is None and (record.state == c.State.PAUSED or record.state == c.State.CANCELLED and record.keep_parts):
                 record.state, record.error, record.next_action = c.State.FAILED, c.ErrorCode.LINK_EXPIRED, c.NextAction.CHANGE_URL
             self.records[record.did] = record
             self.views[record.did] = self._view(record)
@@ -403,7 +422,7 @@ class EngineAdapter:
             record.seq = 0
             record.terminal = False
             record.wanted = True
-            record.restart = restart
+            record.restart = restart or record.error == c.ErrorCode.CHECKSUM_MISMATCH or record.restart
             record.error = None
             record.next_action = c.NextAction.NONE
             record.state = c.State.QUEUED
@@ -580,7 +599,10 @@ class EngineAdapter:
         options = json.loads(row.get('options_json') or '{}')
         options['adapter'] = dict(connections=record.connections,
                                   speed_limit=record.speed_limit, keep_parts=record.keep_parts,
-                                  refresh_required=record.refresh_required)
+                                  refresh_required=record.refresh_required,
+                                  integrity_failure=record.error.value if record.error in (
+                                      c.ErrorCode.SOURCE_CHANGED, c.ErrorCode.CHECKSUM_MISMATCH) else None,
+                                  failed_run_id=record.run_id, restart_pending=record.restart)
         return options
 
     def _probed(self, record, task):
@@ -589,6 +611,7 @@ class EngineAdapter:
                 return
         self.database.update_download_metadata(record.did, task.dest_path.name, str(task.dest_path),
                                                task.filesize, get_category_by_extension(task.dest_path.name))
+        self.database.set_source_metadata(record.did, task.source)
         with self.condition:
             if task is not record.task or task.run_id != record.run_id:
                 return
@@ -621,8 +644,12 @@ class EngineAdapter:
             self._drop_headers(record)
         action = (c.NextAction.CONFIRM_RESTART if code == c.ErrorCode.SOURCE_CHANGED else
                   c.NextAction.CHANGE_URL if code in (c.ErrorCode.AUTH_REQUIRED, c.ErrorCode.LINK_EXPIRED) else
-                  c.NextAction.RETRY if code in (c.ErrorCode.TRANSIENT_NETWORK, c.ErrorCode.DISK_FULL) else c.NextAction.NONE)
+                  c.NextAction.RETRY if code in (c.ErrorCode.TRANSIENT_NETWORK, c.ErrorCode.DISK_FULL,
+                                                 c.ErrorCode.CHECKSUM_MISMATCH) else c.NextAction.NONE)
         try:
+            options = self._settings(replace(record, error=code))
+            if options is not None:
+                self.database.set_options(record.did, options)
             self.database.update_download_status(record.did, 'Hata', MESSAGES.get(code, MESSAGES[c.ErrorCode.INTERNAL_ERROR]))
         except (OSError, sqlite3.Error):
             code, action = c.ErrorCode.DISK_ERROR, c.NextAction.NONE
@@ -706,7 +733,12 @@ class EngineAdapter:
         try:
             if record.restart:
                 task._cleanup_parts(strict=True)
+                self.database.set_source_metadata(record.did, {})
+                task.source = {}
+                task.saved_source = {}
                 record.done = 0
+                record.restart = False
+                self._save_settings(record)
             task._run()
         except Exception as error:
             task.status = 'Hata'
@@ -754,7 +786,7 @@ class EngineAdapter:
                 record.headers.clear()
                 task.headers.clear()
                 self._event(record, c.Finished(self._env(record), str(record.path), size,
-                                               self.clock() - record.started_at, False), True)
+                                               self.clock() - record.started_at, task.verified), True)
         else:
             self._failed(record, self._code(task))
 
@@ -836,6 +868,7 @@ class EngineAdapter:
                         if record.layout_connections is None:
                             record.layout_connections = record.connections
                         self.database.update_adapter_source(record.did, _public_url(record.url), record.layout_connections)
+                        self._save_settings(record)
                         task = _Task(self, record)
                         if record.path.exists() and not recoverable_final(record.path, record.did):
                             raise FileExistsError('Çıktı dosyası zaten var')

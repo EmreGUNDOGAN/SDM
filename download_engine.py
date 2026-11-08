@@ -4,6 +4,8 @@ download_engine.py - Core multi-threaded download engine with Range support for 
 from __future__ import annotations
 
 import collections
+import hashlib
+import hmac
 import logging
 import os
 import random
@@ -19,8 +21,10 @@ from budget_http import budget_session
 from origin_budget import BudgetCancelled
 from progress_meter import ProgressMeter
 from transfer_control import GLOBAL_LIMITER
-from download_checkpoint import checkpoint_path, read_checkpoint, write_checkpoint, read_sparse_checkpoint, ResumeStateError
+from download_checkpoint import checkpoint_path, read_checkpoint, write_checkpoint, read_sparse_checkpoint, ResumeStateError, resume_source
 from download_storage import SparseData, data_path, recoverable_final
+from download_integrity import (IntegrityError, check_source, check_web_page,
+                                decoded_digest, if_range, source_metadata, server_hashes, verify_file)
 
 from utils import (
     clean_filename,
@@ -151,6 +155,10 @@ class DownloadTask:
         self.storage = None
         self.slow_replacements = 0
         self.split_count = 0
+        self.source = {}
+        self.saved_source = {}
+        self.verified = False
+        self._verified_ranges = []
 
     def _create_session(self) -> requests.Session:
         return budget_session(self.num_connections, self._stopped,
@@ -218,11 +226,25 @@ class DownloadTask:
     def inspect_remote_file(self) -> bool:
         """Fetch headers to determine Content-Length, filename, and Accept-Ranges."""
         session = self._create_session()
+        resp = None
         try:
+            source_error = None
+            try:
+                previous = resume_source(checkpoint_path(self.dest_path, self.download_id))
+                if previous:
+                    previous = dict(self.saved_source, **previous)
+            except ResumeStateError as error:
+                # Legacy non-Range downloads already restart at zero. Do not
+                # trust corrupt metadata, but discover the transport first.
+                previous, source_error = {}, error
             req_headers = self._get_request_headers({"Range": "bytes=0-0"})
+            if if_range(previous):
+                req_headers['If-Range'] = if_range(previous)
             for attempt in range(1, 4):
                 try:
                     resp = session.get(self.url, headers=req_headers, stream=True, timeout=15, allow_redirects=True)
+                    if previous and resp.status_code == 200:
+                        raise IntegrityError('source_changed')
                     self._check_status(resp, 206 if resp.status_code == 206 else 200)
                     break
                 except (requests.RequestException, TransferFailure) as error:
@@ -234,6 +256,8 @@ class DownloadTask:
 
             # Check range support
             if resp.status_code == 206:
+                if source_error is not None:
+                    raise source_error
                 self.supports_ranges = True
                 content_range = resp.headers.get("Content-Range", "")
                 if "/" in content_range:
@@ -244,6 +268,14 @@ class DownloadTask:
             else:
                 self.supports_ranges = resp.headers.get("Accept-Ranges", "").lower() == "bytes"
                 self.filesize = int(resp.headers.get("Content-Length", 0))
+
+            current = source_metadata(resp.headers, self.filesize,
+                                      resp.status_code == 200 or self.filesize == 1)
+            check_source(previous, current)
+            # Keep an earlier announced object digest when a resumed server
+            # omits it; a successful resume must still verify those bytes.
+            self.source = dict(current, hashes=dict(previous.get('hashes', {}), **current['hashes']))
+            check_web_page(self.dest_path, resp.headers.get('Content-Type', ''))
 
             # Detect Content-Disposition filename
             cd = resp.headers.get("Content-Disposition")
@@ -274,6 +306,8 @@ class DownloadTask:
             self.error_code = self._failure_code(e)
             return False
         finally:
+            if resp is not None:
+                resp.close()
             session.close()
 
     def start(self, only_if_queued=False) -> None:
@@ -346,7 +380,7 @@ class DownloadTask:
             rows = [s.to_dict() for s in self.segments]
             if self.storage is not None:
                 self.storage.sync()
-                write_checkpoint(checkpoint_path(self.dest_path, self.download_id), self.filesize, rows, version=2)
+                write_checkpoint(checkpoint_path(self.dest_path, self.download_id), self.filesize, rows, version=2, source=self.source)
             else:
                 for segment in self.segments:
                     handle = self._part_files.get(segment.index)
@@ -439,12 +473,17 @@ class DownloadTask:
 
             self._prepare_storage()
             if self._recovered_final:
+                self._verification_started()
+                self.verified = verify_file(self.dest_path, self.source.get('hashes', {}), self._stopped)
+                if self._stopped():
+                    return
                 self.status = 'Tamamlandı'
                 self._durable_bytes = self.filesize
                 self._cleanup_parts()
                 self._notify_progress()
                 self._notify_status(self.status)
                 return
+            self._check_resume_overlap()
             self._checkpoint(force=True)
             self.meter.reset(sum(s.downloaded_bytes for s in self.segments))
             self._threads = [threading.Thread(target=self._segment_worker,
@@ -501,8 +540,9 @@ class DownloadTask:
                 return
 
             self._finalize_storage()
-            if self._cancel_event.is_set():
-                self.status = 'İptal Edildi'
+            if self._stopped():
+                self.status = 'İptal Edildi' if self._cancel_event.is_set() else 'Duraklatıldı'
+                self._notify_status(self.status)
                 return
             self._cleanup_parts()
             self.status = "Tamamlandı"
@@ -589,14 +629,68 @@ class DownloadTask:
             source.unlink(missing_ok=True)
 
     def _finalize_storage(self):
+        self._verification_started()
         with self._lock:
             self.storage.sync()
             expected = self.filesize or sum(s.downloaded_bytes for s in self.segments)
             if self.storage.path.stat().st_size != expected:
                 raise OSError('Dosya boyutu doğrulanamadı; çıktı yayımlanmadı.')
+            self.storage.handle.seek(0)
+            check_web_page(self.dest_path, prefix=self.storage.handle.read(512))
+        # Writers have all joined. Keep snapshots/commands responsive while
+        # reading a large file; deletion still waits for this worker to stop.
+        self.verified = verify_file(self.storage.path, self.source.get('hashes', {}), self._stopped)
+        if not self.verified:
+            position = 0
+            for start, end in sorted(self._verified_ranges):
+                if start > position:
+                    break
+                position = max(position, end)
+            self.verified = expected > 0 and position >= expected
+        with self._lock:
+            if self._stopped():
+                return
             self.storage.close()
             if not self._cancel_event.is_set():
                 os.replace(self.storage.path, self.dest_path)
+
+    def _verification_started(self):
+        """Adapter observation hook; no UI dependency."""
+        pass
+
+    def _check_resume_overlap(self):
+        if not self.supports_ranges:
+            return
+        with self._create_session() as session:
+            for segment in self.segments:
+                if self._stopped():
+                    raise BudgetCancelled()
+                if not segment.downloaded_bytes:
+                    continue
+                end = segment.current_byte-1
+                start = max(segment.start_byte, end+1-64*1024)
+                headers = self._get_request_headers({'Range': f'bytes={start}-{end}'})
+                if if_range(self.source):
+                    headers['If-Range'] = if_range(self.source)
+                with session.get(self.url, headers=headers, stream=True, timeout=20) as response:
+                    self._check_status(response, 206)
+                    if response.headers.get('Content-Range') != f'bytes {start}-{end}/{self.filesize}':
+                        raise IntegrityError('source_changed')
+                    check_source(self.source, source_metadata(response.headers, self.filesize))
+                    remote = bytearray()
+                    for block in response.iter_content(64*1024):
+                        remote.extend(block)
+                        if len(remote) > end-start+1:
+                            raise IntegrityError('source_changed')
+                    if response.headers.get('Content-MD5'):
+                        expected = decoded_digest(response.headers['Content-MD5'].strip(), 16)
+                        if not hmac.compare_digest(hashlib.md5(remote).hexdigest(), expected):
+                            raise IntegrityError('checksum_mismatch')
+                    with self._lock:
+                        self.storage.handle.seek(start)
+                        local = self.storage.handle.read(end-start+1)
+                    if remote != local:
+                        raise IntegrityError('source_changed')
 
     def _split_segment(self):
         candidates = [s for s in self.segments if s.assigned and s.connection_active and
@@ -693,8 +787,26 @@ class DownloadTask:
                         if self.request_chunk_size:
                             request_end = min(request_end, start+self.request_chunk_size-1)
                         headers['Range'] = f'bytes={start}-{request_end}'
+                        if if_range(self.source):
+                            headers['If-Range'] = if_range(self.source)
                     with session.get(self.url, headers=headers, stream=True, timeout=20) as response:
                         self._check_status(response, 206 if self.supports_ranges else 200)
+                        check_source(self.source, source_metadata(response.headers, self.filesize))
+                        check_web_page(self.dest_path, response.headers.get('Content-Type', ''))
+                        full_body = not self.supports_ranges or start == 0 and request_end == self.filesize-1
+                        announced = server_hashes(response.headers, full_body)
+                        body_hash = hashlib.md5() if response.headers.get('Content-MD5') else None
+                        if body_hash is not None:
+                            body_expected = decoded_digest(response.headers['Content-MD5'].strip(), 16)
+                        received = 0
+                        body_complete = False
+                        first_chunk = start == 0
+                        with self._lock:
+                            for name, digest in announced.items():
+                                old = self.source.setdefault('hashes', {}).get(name)
+                                if old is not None and old != digest:
+                                    raise IntegrityError('checksum_mismatch')
+                                self.source['hashes'][name] = digest
                         if self.supports_ranges and response.headers.get('Content-Range') != f'bytes {start}-{request_end}/{self.filesize}':
                             raise TransferFailure('Geçersiz Content-Range yanıtı', 'source_changed', False)
                         length = response.headers.get('Content-Length')
@@ -712,6 +824,12 @@ class DownloadTask:
                                 break
                             if not chunk:
                                 continue
+                            if first_chunk:
+                                check_web_page(self.dest_path, prefix=chunk)
+                                first_chunk = False
+                            received += len(chunk)
+                            if body_hash is not None:
+                                body_hash.update(chunk)
                             with self._lock:
                                 now = time.monotonic()
                                 allowed = segment.end_byte+1-segment.current_byte if self.filesize else len(chunk)
@@ -730,6 +848,13 @@ class DownloadTask:
                             GLOBAL_LIMITER.consume(len(data), self._stopped)
                             if finished:
                                 break
+                        else:
+                            body_complete = True
+                        if body_hash is not None and (body_complete or self.supports_ranges and received == request_end-start+1):
+                            if not hmac.compare_digest(body_hash.hexdigest(), body_expected):
+                                raise IntegrityError('checksum_mismatch')
+                            with self._lock:
+                                self._verified_ranges.append((start, min(start+received, segment.end_byte+1)))
                     if self._stopped() or segment.replaced.is_set():
                         segment.status = 'Hazırlanıyor' if segment.replaced.is_set() else 'Duraklatıldı'
                         return
