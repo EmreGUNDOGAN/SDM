@@ -3,7 +3,8 @@
 Reservations let the existing yt-dlp call choose a fragment worker count without
 double charging its HTTP/Range workers. All network connections still take a slot.
 """
-from contextlib import AbstractContextManager
+from collections import Counter
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 import sqlite3
 import threading
@@ -85,6 +86,36 @@ class OriginBudget:
                         self._save(origin, state)
                     return Reservation(self, origin, count, probe)
                 self.condition.wait(.1)
+
+    @contextmanager
+    def reserve_streams(self, urls, initial=8, stopped=lambda: False):
+        """Reserve every external input at once, without partial grants or probes.
+
+        FFmpeg cannot lower its input count after launch. Charging all origins
+        atomically also prevents opposite multi-origin jobs holding each other's
+        remaining credits. These are reserved inputs, not observed HTTP sockets.
+        """
+        counts = Counter(origin_key(url) for url in urls)
+        reservations = []
+        with self.condition:
+            states = {origin: self._state(origin, max(initial, count))
+                      for origin, count in counts.items()}
+            while True:
+                if stopped():
+                    raise BudgetCancelled('Bağlantı izni bekleme iptal edildi')
+                now = time.monotonic()
+                if all(state['limit'] - state['charged'] >= counts[origin]
+                       and now >= state['ready_at'] for origin, state in states.items()):
+                    for origin, count in counts.items():
+                        states[origin]['charged'] += count
+                        reservations.append(Reservation(self, origin, count, False))
+                    break
+                self.condition.wait(.1)
+        try:
+            yield
+        finally:
+            for reservation in reservations:
+                reservation.close()
 
     def connection(self, url, initial=8, stopped=lambda: False, reservation=None):
         origin = origin_key(url)

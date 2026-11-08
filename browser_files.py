@@ -21,10 +21,14 @@ def validate_file_url(url):
     return url
 
 
-def prepare_transfer(url):
+def prepare_transfer(url,cookie=None):
     url=validate_file_url(url)
+    host=urlparse(url).hostname
     for attempt in range(6):
-        with requests.get(url,headers={'Range':'bytes=0-0','Accept-Encoding':'identity'},
+        headers={'Range':'bytes=0-0','Accept-Encoding':'identity'}
+        # A13: the browser's Cookie goes only to the host it was sent to, never across a redirect.
+        if cookie and urlparse(url).hostname==host:headers['Cookie']=cookie
+        with requests.get(url,headers=headers,
                           stream=True,timeout=12,allow_redirects=False) as response:
             if response.is_redirect:
                 url=validate_file_url(urljoin(url,response.headers['Location']))

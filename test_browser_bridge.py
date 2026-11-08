@@ -193,6 +193,34 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.request('/decision',body={'ticket':ticket}).json()['action'],'queue')
         self.assertEqual(self.bridge.client_snapshot()['Edge']['version'],'1.1.0')
 
+    # A13: the extension's Cookie becomes an opaque in-memory ref; the queued request never holds it.
+    def file_request(self, cookie):
+        body = {'url': 'https://files.example/report.pdf', 'source_url': 'https://files.example/', 'cookie': cookie}
+        with patch('browser_bridge.should_capture', return_value=True), \
+                patch('browser_files.prepare_transfer', return_value={'kind': 'file', 'url': body['url']}) as prepared:
+            return self.request('/file', body=body), prepared
+
+    def test_cookie_is_kept_behind_ref_for_its_host_only(self):
+        from secret_headers import STORE
+        response, prepared = self.file_request('session=secret')
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(prepared.call_args.args, ('https://files.example/report.pdf', 'session=secret'))
+        queued = self.bridge.pending.get_nowait()
+        self.assertNotIn('secret', json.dumps(queued) + repr(STORE))
+        ref = queued['headers_ref']
+        self.assertEqual(STORE.get(ref, 'files.example'), {'Cookie': 'session=secret'})
+        self.assertEqual(STORE.get(ref, 'cdn.other.example'), {})
+        self.bridge.decide(queued['ticket'], 'browser')
+        self.assertEqual(STORE.get(ref, 'files.example'), {})
+
+    def test_no_cookie_means_no_ref_and_bad_cookie_is_refused(self):
+        response, _ = self.file_request(None)
+        self.assertEqual(response.status_code, 202)
+        self.assertNotIn('headers_ref', self.bridge.pending.get_nowait())
+        for bad in ('a=1\r\nAuthorization: x', 'x' * 8193, 42, ''):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.file_request(bad)[0].status_code, 400)
+
 
 class StreamTransportTests(unittest.TestCase):
     def test_stream_audio_does_not_fetch_untrusted_cover_outside_guard(self):

@@ -193,8 +193,24 @@ chrome.runtime.onStartup.addListener(async()=> {
 });
 
 // Pause first, transfer only after the app preflights and accepts the URL.
-// If transfer fails, resume the original browser download. No cookies are read.
+// If transfer fails, resume the original browser download. The cookie store is never read.
 const capturing = new Set();
+// A13: the Cookie header the browser really sent for a request, kept in this worker's memory
+// for a minute so the download that request started can carry it. Never written to storage.
+const sentCookies = new Map(), COOKIE_MS = 60000;
+if (chrome.webRequest?.onSendHeaders) chrome.webRequest.onSendHeaders.addListener(details => {
+  const cookie = details.requestHeaders?.find(item => item.name.toLowerCase() === 'cookie')?.value;
+  if (!cookie || details.url.startsWith('http://127.0.0.1:49282/')) return;
+  const now = Date.now();
+  for (const [url, item] of sentCookies) if (now - item.time > COOKIE_MS) sentCookies.delete(url);
+  if (sentCookies.size >= 200) sentCookies.delete(sentCookies.keys().next().value);
+  sentCookies.set(details.url, {cookie, time: now});
+}, {urls: ['<all_urls>'], types: ['main_frame', 'sub_frame', 'other']}, ['requestHeaders', 'extraHeaders']);
+function takeCookie(url) {
+  const item = sentCookies.get(url);
+  sentCookies.delete(url);
+  return item && Date.now() - item.time <= COOKIE_MS ? item.cookie : undefined;
+}
 function excluded(url, domains) {
   try { const host = new URL(url).hostname.toLowerCase(); return domains.some(d=>host===d || host.endsWith('.'+d)); }
   catch { return false; }
@@ -231,7 +247,8 @@ if (chrome.downloads?.onDeterminingFilename) chrome.downloads.onDeterminingFilen
       if (!settings.capture || excluded(source,settings.excluded_sites || []) || excluded(tab?.url,settings.excluded_sites || [])) return;
       const ext = (item.filename || new URL(item.url).pathname).split('.').pop().toLowerCase();
       if (settings.capture_extensions?.length && !settings.capture_extensions.includes(ext)) return;
-      const result = await request('/file', {url:item.finalUrl || item.url, source_url:source,filename:item.filename});
+      const result = await request('/file', {url:item.finalUrl || item.url, source_url:source,filename:item.filename,
+        cookie:takeCookie(item.finalUrl || item.url)});
       keep = await waitDecision(result.ticket) === 'browser';
     } catch { keep = true; /* SDM unreachable or refused: the browser keeps the download */ }
     finally {
@@ -264,7 +281,8 @@ else if (chrome.downloads?.onCreated) chrome.downloads.onCreated.addListener(ite
       if (settings.capture_extensions?.length && !settings.capture_extensions.includes(ext)) {
         await chrome.downloads.resume(item.id);return;
       }
-      const result = await request('/file', {url:item.finalUrl || item.url, source_url:source,filename:item.filename});
+      const result = await request('/file', {url:item.finalUrl || item.url, source_url:source,filename:item.filename,
+        cookie:takeCookie(item.finalUrl || item.url)});
       const action = await waitDecision(result.ticket);
       if (action === 'browser') { await chrome.downloads.resume(item.id); return; }
       await chrome.downloads.cancel(item.id);
