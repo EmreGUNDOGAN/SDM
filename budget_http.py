@@ -2,6 +2,7 @@
 import requests
 import threading
 from requests.adapters import HTTPAdapter
+from urllib.parse import urlsplit
 import origin_budget
 
 
@@ -46,9 +47,10 @@ class BudgetRaw:
             self.lease.close()
 
 
-def attach_response(response, lease, capacity):
+def attach_response(response, lease, capacity, authenticated=False):
     lease.budget.response(lease, response.status_code)
     response._sdm_capacity_limited = (capacity and response.status_code in (403, 429, 503)
+                                      and not (authenticated and response.status_code == 403)
                                       and lease.budget.reject(lease))
     response.raw = BudgetRaw(response.raw, lease, 200 <= response.status_code < 300)
     if response.status_code >= 300 or response.status_code == 204:
@@ -58,7 +60,7 @@ def attach_response(response, lease, capacity):
     return response
 
 
-def budget_send(send, request, initial, stopped, reservation, capacity, observer=None, **kwargs):
+def budget_send(send, request, initial, stopped, reservation, capacity, observer=None, authenticated=False, **kwargs):
     if observer:
         observer('waiting', origin_budget.origin_key(request.url))
     lease = origin_budget.GLOBAL_BUDGET.connection(request.url, initial, stopped, reservation())
@@ -75,7 +77,7 @@ def budget_send(send, request, initial, stopped, reservation, capacity, observer
                         finally:
                             observer('closed', lease.origin)
             lease.close = close
-        return attach_response(send(request, **kwargs), lease, capacity())
+        return attach_response(send(request, **kwargs), lease, capacity(), authenticated)
     except (requests.ConnectionError, requests.Timeout):
         if capacity():
             lease.budget.reject(lease)
@@ -87,20 +89,42 @@ def budget_send(send, request, initial, stopped, reservation, capacity, observer
 
 
 class BudgetAdapter(HTTPAdapter):
-    def __init__(self, initial, stopped, reservation, capacity, observer=None):
+    def __init__(self, initial, stopped, reservation, capacity, observer=None, headers_ref=None):
         super().__init__(max_retries=0, pool_connections=32, pool_maxsize=32)
         self.initial, self.stopped = initial, stopped
         self.reservation, self.capacity = reservation, capacity
         self.observer = observer
+        self.headers_ref = headers_ref
+        self.secret_names = {'Cookie', 'Authorization'}
+        self.header_lock = threading.Lock()
 
     def send(self, request, **kwargs):
-        return budget_send(super().send, request, self.initial, self.stopped,
-                            self.reservation, self.capacity, self.observer, **kwargs)
+        original_send = super().send
+        def send(request, **options):
+            if self.headers_ref is not None:
+                import secret_headers
+                reference = self.headers_ref() if callable(self.headers_ref) else self.headers_ref
+                # Resolve only after admission: a ref may expire/be revoked
+                # while waiting for the origin budget, before any socket opens.
+                headers = secret_headers.STORE.get(reference, urlsplit(request.url).hostname)
+                # PreparedRequest copies cookies/custom headers on redirects.
+                # Strip prior secret names and ignore Session cookie values.
+                with self.header_lock:
+                    self.secret_names.update(headers)
+                    for name in self.secret_names:
+                        request.headers.pop(name, None)
+                    for item in headers.items():
+                        requests.utils.check_header_validity(item)
+                    request.headers.update(headers)
+            return original_send(request, **options)
+        reference = self.headers_ref() if callable(self.headers_ref) else self.headers_ref
+        return budget_send(send, request, self.initial, self.stopped,
+                            self.reservation, self.capacity, self.observer, bool(reference), **kwargs)
 
 
-def budget_session(initial, stopped, reservation=lambda: None, capacity=lambda: False, observer=None):
+def budget_session(initial, stopped, reservation=lambda: None, capacity=lambda: False, observer=None, headers_ref=None):
     session = requests.Session()
-    adapter = BudgetAdapter(initial, stopped, reservation, capacity, observer)
+    adapter = BudgetAdapter(initial, stopped, reservation, capacity, observer, headers_ref)
     session.mount('http://', adapter)
     session.mount('https://', adapter)
     return session

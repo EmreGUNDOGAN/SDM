@@ -31,6 +31,7 @@ from download_engine import DownloadTask
 from download_checkpoint import checkpoint_path
 from file_removal import pending_delete
 import origin_budget
+import secret_headers
 from transfer_control import GLOBAL_LIMITER, TransferLimiter
 from queue_rules import default_queue, scheduled_active, validate_queues
 from utils import clean_filename, extract_filename_from_url, get_category_by_extension
@@ -123,7 +124,8 @@ class _Task(DownloadTask):
         self.limiter = TransferLimiter()
         self.limiter.configure_bps(record.speed_limit)
         super().__init__(record.did, record.url, record.path, record.layout_connections or record.connections,
-                         headers=dict(record.headers), progress_callback=self._durable_progress)
+                         headers=dict(record.headers), progress_callback=self._durable_progress,
+                         headers_ref=record.headers_ref)
 
     def _transport(self, event, origin):
         with self.observe_lock:
@@ -140,7 +142,8 @@ class _Task(DownloadTask):
     def _create_session(self):
         session = budget_session(self.num_connections, self._stopped,
                                  lambda: self.origin_reservation,
-                                 lambda: self._received_remote_byte, self._transport)
+                                 lambda: self._received_remote_byte, self._transport,
+                                 headers_ref=lambda: self.headers_ref)
         for adapter in set(session.adapters.values()):
             send = adapter.send
             def safe_send(request, _send=send, **kwargs):
@@ -237,6 +240,7 @@ class _Record:
     speed_limit: int
     queue: str
     headers: dict
+    headers_ref: str | None = None
     state: c.State = c.State.QUEUED
     run_id: int = 0
     seq: int = 0
@@ -343,7 +347,8 @@ class EngineAdapter:
                 raise ValueError()
             if command.file_name is not None and (not isinstance(command.file_name, str) or not command.file_name):
                 raise ValueError()
-            headers = self._headers(command.headers_ref)
+            reference = self._reference(command.headers_ref)
+            headers = {}
             if command.referer is not None:
                 _url(command.referer)
                 headers['Referer'] = command.referer
@@ -353,11 +358,10 @@ class EngineAdapter:
             path = Path(command.folder).absolute() / name
             if any(r.path == path for r in self.records.values()):
                 raise ValueError()
+            reference = self._claim_headers(reference, _url(command.url).hostname)
             record = _Record(self.next_id, command.url, path, command.connections,
-                             command.speed_limit_bps, command.queue, headers)
-            record.refresh_required = bool(headers or urlsplit(command.url).query)
-            if command.headers_ref is not None:
-                del self.headers[command.headers_ref]
+                             command.speed_limit_bps, command.queue, headers, headers_ref=reference)
+            record.refresh_required = bool(headers or reference or urlsplit(command.url).query)
             self.next_id += 1
             self.records[record.did] = record
             self.views[record.did] = self._view(record)
@@ -436,21 +440,38 @@ class EngineAdapter:
             _url(command.url)
             if type(command.clear_headers) is not bool or command.clear_headers and command.headers_ref is not None:
                 raise ValueError()
-            headers = ({} if command.clear_headers else dict(record.headers)) if command.headers_ref is None else self._headers(command.headers_ref)
-            if command.headers_ref is not None:
-                del self.headers[command.headers_ref]
+            reference = self._reference(command.headers_ref)
+            headers = {} if command.clear_headers else dict(record.headers)
+            reference = (None if command.clear_headers else record.headers_ref) if reference is None else self._claim_headers(
+                reference, _url(command.url).hostname)
             self.operation += 1
             record.operation_id = self.operation
-            self.actions.append((record, lambda: self._start_url_check(record, command.url, headers)))
+            self.actions.append((record, lambda: self._start_url_check(record, command.url, headers, reference)))
             return c.Reply(True, did, operation_id=self.operation)
         return c.Reply(False, did, error_code=c.ErrorCode.UNSUPPORTED)
 
-    def _headers(self, reference):
+    def _reference(self, reference):
         if reference is None:
-            return {}
-        if not isinstance(reference, str) or reference not in self.headers:
+            return None
+        if not isinstance(reference, str) or not 0 < len(reference) <= 128:
             raise ValueError()
-        return dict(self.headers[reference])
+        return reference
+
+    def _claim_headers(self, reference, host):
+        # Compatibility for register_headers(): bind the old one-use handle to
+        # the accepted Add/ChangeUrl host only after all command validation.
+        if reference in self.headers:
+            bound = secret_headers.STORE.put(host, self.headers[reference])
+            del self.headers[reference]
+            return bound
+        return reference
+
+    def _drop_headers(self, record):
+        if record.headers_ref is not None:
+            secret_headers.STORE.drop(record.headers_ref)
+            record.headers_ref = None
+        if record.task:
+            record.task._drop_headers()
 
     def _env(self, record):
         return c.Envelope(record.did, record.run_id, 0)
@@ -592,6 +613,8 @@ class EngineAdapter:
         with self.condition:
             if record.terminal and not (record.run_id == 0 and record.state == c.State.QUEUED):
                 return
+        if code in (c.ErrorCode.AUTH_REQUIRED, c.ErrorCode.LINK_EXPIRED):
+            self._drop_headers(record)
         action = (c.NextAction.CONFIRM_RESTART if code == c.ErrorCode.SOURCE_CHANGED else
                   c.NextAction.CHANGE_URL if code in (c.ErrorCode.AUTH_REQUIRED, c.ErrorCode.LINK_EXPIRED) else
                   c.NextAction.RETRY if code in (c.ErrorCode.TRANSIENT_NETWORK, c.ErrorCode.DISK_FULL) else c.NextAction.NONE)
@@ -615,10 +638,10 @@ class EngineAdapter:
         self._failed(record, code)
         return False
 
-    def _start_url_check(self, record, url, headers):
+    def _start_url_check(self, record, url, headers, reference):
         def check():
             try:
-                self._change_url(record, url, headers)
+                self._change_url(record, url, headers, reference)
             except Exception as error:
                 with self.condition:
                     operation = record.operation_id
@@ -627,13 +650,15 @@ class EngineAdapter:
             finally:
                 with self.condition:
                     record.probe = None
+                if reference is not None and reference != record.headers_ref:
+                    secret_headers.STORE.drop(reference)
         worker = threading.Thread(target=check, name='SDM-ChangeUrl', daemon=True)
         self.operations.append(worker)
         worker.start()
 
-    def _change_url(self, record, url, headers):
+    def _change_url(self, record, url, headers, reference):
         operation = record.operation_id
-        candidate = _Task(self, replace(record, url=url, headers=headers))
+        candidate = _Task(self, replace(record, url=url, headers=headers, headers_ref=reference))
         with self.condition:
             record.probe = candidate
             if self.closed:
@@ -654,16 +679,21 @@ class EngineAdapter:
                     break
         if ok:
             # URL values with signed query parameters never go to SQLite.
-            replacement = replace(record, url=url, headers=headers, refresh_required=bool(headers or urlsplit(url).query),
+            replacement = replace(record, url=url, headers=headers, headers_ref=reference,
+                                  refresh_required=bool(headers or reference or urlsplit(url).query),
                                   next_action=c.NextAction.RETRY if record.next_action == c.NextAction.CHANGE_URL else record.next_action)
             options = self._settings(replacement)
             if options is None:
                 raise sqlite3.IntegrityError('Görev kaydı bulunamadı')
             self.database.update_adapter_source(record.did, _public_url(url), record.layout_connections or record.connections, options)
             with self.condition:
+                previous_ref = record.headers_ref
                 record.url, record.headers = url, headers
+                record.headers_ref = reference
                 record.refresh_required = replacement.refresh_required
                 record.next_action = replacement.next_action
+            if previous_ref is not None and previous_ref != reference:
+                secret_headers.STORE.drop(previous_ref)
         with self.condition:
             record.operation_id = None
             self._queue(c.UrlChecked(record.did, operation, ok, code))
@@ -701,6 +731,8 @@ class EngineAdapter:
             record.keep_parts = stopping == 'cancel_keep'
             self._save_settings(record)
             state = c.State.PAUSED if stopping == 'pause' else c.State.CANCELLED
+            if state == c.State.CANCELLED:
+                self._drop_headers(record)
             if stopping == 'cancel':
                 with pending_delete(self._files(record, False)):
                     self.database.update_download_status(record.did, LEGACY[state])
@@ -710,6 +742,7 @@ class EngineAdapter:
                 record.state = state
                 self._event(record, c.StateChanged(self._env(record), state, record.done, record.total), True)
         elif task.status == 'Tamamlandı':
+            self._drop_headers(record)
             size = record.path.stat().st_size
             self.database.update_download_status(record.did, 'Tamamlandı', completed=True)
             with self.condition:
@@ -737,6 +770,7 @@ class EngineAdapter:
             record.stopping = 'pause'
             self._finish(record)
             record.stopping = previous
+        self._drop_headers(record)
         try:
             if delete_files:
                 with pending_delete(self._files(record, True)):
@@ -861,6 +895,7 @@ class EngineAdapter:
                 self._finish(record)
                 record.worker = record.stopping = None
             self._save_settings(record)
+            self._drop_headers(record)
             record.headers.clear()
             if record.task:
                 record.task.headers.clear()
