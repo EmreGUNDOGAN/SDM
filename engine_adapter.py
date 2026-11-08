@@ -22,6 +22,7 @@ from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 import requests
+import google_drive
 from urllib3.exceptions import ProtocolError
 
 import engine_contract as c
@@ -75,6 +76,9 @@ def _url(value):
 
 def _public_url(value):
     parsed = _url(value)
+    drive = google_drive.share_url(value)
+    if drive is not None:
+        return drive
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, '', ''))
 
 

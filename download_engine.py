@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, List, Optional
 import urllib.parse
 
 import requests
+import google_drive
 from budget_http import budget_session
 from origin_budget import BudgetCancelled
 from progress_meter import ProgressMeter
@@ -109,11 +110,12 @@ class DownloadTask:
         self.download_id = download_id
         self.resume_legacy_parts = resume_legacy_parts
         self.url = url
+        self._drive_url = google_drive.download_url(url)
         self.dest_path = Path(dest_path)
         self.num_connections = max(1, min(32, num_connections))
         self.headers = headers or {}
         self.headers_ref = headers_ref
-        self._private_request = headers_ref is not None
+        self._private_request = headers_ref is not None or self._drive_url is not None
         self.speed_limit_kbs = speed_limit_kbs
 
         self.progress_callback = progress_callback
@@ -223,6 +225,13 @@ class DownloadTask:
     def get_part_file(self, segment_idx: int) -> Path:
         return self.dest_path.parent / f"{self.dest_path.name}.sdm-{self.download_id}.part.{segment_idx}"
 
+    def _get_response(self, session, headers, timeout=20, probe=False):
+        if self._drive_url is not None:
+            if probe:
+                return google_drive.probe(session, self._drive_url, headers, self._stopped)
+            return google_drive.request(session, self.url, headers, self._stopped, timeout)
+        return session.get(self.url, headers=headers, stream=True, timeout=timeout, allow_redirects=True)
+
     def inspect_remote_file(self) -> bool:
         """Fetch headers to determine Content-Length, filename, and Accept-Ranges."""
         session = self._create_session()
@@ -242,7 +251,7 @@ class DownloadTask:
                 req_headers['If-Range'] = if_range(previous)
             for attempt in range(1, 4):
                 try:
-                    resp = session.get(self.url, headers=req_headers, stream=True, timeout=15, allow_redirects=True)
+                    resp = self._get_response(session, req_headers, timeout=15, probe=True)
                     if previous and resp.status_code == 200:
                         raise IntegrityError('source_changed')
                     self._check_status(resp, 206 if resp.status_code == 206 else 200)
@@ -275,11 +284,11 @@ class DownloadTask:
             # Keep an earlier announced object digest when a resumed server
             # omits it; a successful resume must still verify those bytes.
             self.source = dict(current, hashes=dict(previous.get('hashes', {}), **current['hashes']))
-            check_web_page(self.dest_path, resp.headers.get('Content-Type', ''))
-
             # Detect Content-Disposition filename
             cd = resp.headers.get("Content-Disposition")
             inferred_filename = extract_filename_from_url(resp.url or self.url, cd)
+            if self._drive_url and not cd:
+                inferred_filename = google_drive.export_filename(self._drive_url) or inferred_filename
 
             # If current dest_path is generic or doesn't match inferred, update it
             if inferred_filename and (self.dest_path.name == "download" or not self.dest_path.suffix):
@@ -288,6 +297,8 @@ class DownloadTask:
                 if self.metadata_callback:
                     category = get_category_by_extension(new_dest.name)
                     self.metadata_callback(self.download_id, new_dest.name, str(new_dest), self.filesize, category)
+
+            check_web_page(self.dest_path, resp.headers.get('Content-Type', ''))
 
             # The probe's first byte establishes a successful connection before
             # additional workers can classify a refusal as a capacity signal.
@@ -672,7 +683,7 @@ class DownloadTask:
                 headers = self._get_request_headers({'Range': f'bytes={start}-{end}'})
                 if if_range(self.source):
                     headers['If-Range'] = if_range(self.source)
-                with session.get(self.url, headers=headers, stream=True, timeout=20) as response:
+                with self._get_response(session, headers) as response:
                     self._check_status(response, 206)
                     if response.headers.get('Content-Range') != f'bytes {start}-{end}/{self.filesize}':
                         raise IntegrityError('source_changed')
@@ -789,7 +800,7 @@ class DownloadTask:
                         headers['Range'] = f'bytes={start}-{request_end}'
                         if if_range(self.source):
                             headers['If-Range'] = if_range(self.source)
-                    with session.get(self.url, headers=headers, stream=True, timeout=20) as response:
+                    with self._get_response(session, headers) as response:
                         self._check_status(response, 206 if self.supports_ranges else 200)
                         check_source(self.source, source_metadata(response.headers, self.filesize))
                         check_web_page(self.dest_path, response.headers.get('Content-Type', ''))
