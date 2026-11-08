@@ -92,13 +92,16 @@ def public_addresses(url):
 
 class StreamSession(requests.Session):
     """Requests interface used by DownloadTask, without ambient auth/cookies."""
-    def __init__(self, headers):
+    def __init__(self, headers, initial=8, stopped=lambda: False,
+                 reservation=lambda: None, capacity=lambda: False):
         super().__init__()
         self.trust_env = False
         # Reconstruct rather than trusting stored or extractor-supplied headers.
         self.media_headers = page_headers(headers.get('Referer'))
         if headers != self.media_headers:
             raise StreamValidationError('Geçersiz medya başlıkları')
+        self.initial, self.stopped = initial, stopped
+        self.reservation, self.capacity = reservation, capacity
 
     def send(self, request, **kwargs):
         if request.method not in ('GET', 'HEAD') or request.body:
@@ -108,6 +111,10 @@ class StreamSession(requests.Session):
         url = request.url
         for redirect in range(11):
             parsed, addresses = public_addresses(url)
+            import origin_budget
+            from budget_http import attach_response
+            lease = origin_budget.GLOBAL_BUDGET.connection(url, self.initial, self.stopped,
+                                                           self.reservation())
             connection = http.client.HTTPConnection(parsed.hostname,
                 parsed.port or (443 if parsed.scheme == 'https' else 80), timeout=timeout)
             sock = None
@@ -140,10 +147,18 @@ class StreamSession(requests.Session):
                 response.headers = requests.structures.CaseInsensitiveDict(response_headers)
                 response.raw = HTTPResponse(body=raw, headers=response_headers, status=raw.status,
                     preload_content=False, decode_content=False, original_response=raw)
+                attach_response(response, lease, self.capacity())
             except (OSError, http.client.HTTPException) as error:
+                if self.capacity():lease.budget.reject(lease)
+                lease.close()
                 if sock:sock.close()
                 connection.close()
                 raise requests.ConnectionError('Medya bağlantısı tamamlanamadı') from error
+            except Exception:
+                lease.close()
+                if sock:sock.close()
+                connection.close()
+                raise
             if response.status_code in (301, 302, 303, 307, 308) and kwargs.get('allow_redirects', True):
                 location = response.headers.get('Location')
                 response.close();connection.close()
@@ -158,7 +173,12 @@ class StreamSession(requests.Session):
 class StreamYoutubeDL(YoutubeDL):
     """All extractor and native downloader requests use the guarded transport."""
     def __init__(self, options, headers):
-        self.stream_session = StreamSession(headers)
+        owner = options.get('sdm_task')
+        self.stream_session = StreamSession(headers,
+            initial=owner.connections if owner else 8,
+            stopped=owner._cancel_flag.is_set if owner else lambda: False,
+            reservation=lambda: getattr(owner, '_origin_reservation', None),
+            capacity=lambda: bool(getattr(owner, 'downloaded_bytes', 0)))
         self.blocked_error = None
         super().__init__(dict(options, http_headers=headers, proxy='', cachedir=False,
             hls_prefer_native=None, external_downloader={}, enable_file_urls=False,
