@@ -1,4 +1,4 @@
-"""SDM 2.0.0 engine <-> UI contract, draft 2 (Claude; GPT review docs/gpt/2.0.0-sozlesme-inceleme.md applied).
+"""SDM 2.0.0 engine <-> UI contract, draft 3 (Claude; GPT reviews 2.0.0-sozlesme-inceleme.md + taslak-2-notu applied).
 
 The UI sees the engine only through these types: it sends Commands, receives Events. No UI toolkit import may
 appear on the engine side; `engine_adapter.py` (GPT) owns command acceptance, task life cycle and event order,
@@ -13,9 +13,12 @@ Commands
   An accepted Start returns the new run_id in its Reply; a duplicate Start for the same pending run returns the
   same run_id and creates no new run.
 - After SOURCE_CHANGED only ConfirmRestart (bound to that run_id) starts over from 0; Start is refused.
+- ChangeUrl is accepted only while no run is active (QUEUED, PAUSED, FAILED, CANCELLED with parts); during a run
+  -> UNSUPPORTED (pause first). Its Reply carries an operation_id; the network check answers with UrlChecked of that id.
 
 Events and order
-- Every event carries Envelope(download_id, run_id, seq). seq rises by 1 per *published* event of a run.
+- Every run event carries Envelope(download_id, run_id, seq); UrlChecked and Removed are not run events (no Envelope).
+  seq rises by 1 per *published* event of a run.
   The adapter delivers a Start/ConfirmRestart Reply to the UI before any event of that run.
 - The UI keeps (run_id, last seq) per download and drops events of other runs and any seq <= last seq.
 - A run ends with exactly one terminal event and publishes nothing after it:
@@ -153,6 +156,7 @@ class Reply:
     ok: bool
     download_id: Optional[int] = None
     run_id: Optional[int] = None      # set for an accepted Start / ConfirmRestart
+    operation_id: Optional[int] = None  # set for an accepted ChangeUrl
     error_code: Optional[ErrorCode] = None
 
 
@@ -195,7 +199,7 @@ class OriginUse:
 class Progress:
     """A consistent snapshot taken under the task's lock; list order is not an identity."""
     env: Envelope
-    done_bytes: int                   # sum of finished ranges; never the allocated file size (A3)
+    done_bytes: int                   # unique bytes written, active parts included; never the allocated size (A3)
     total_bytes: Optional[int]
     speed_bps: float
     eta_s: Optional[float]            # None = unknown or waiting
@@ -209,11 +213,14 @@ class Progress:
 class StateChanged:
     env: Envelope
     state: State
+    done_bytes: Optional[int] = None   # terminal PAUSED / CANCELLED: final numbers (pending Progress is dropped)
+    total_bytes: Optional[int] = None
 
 
 @dataclass(frozen=True)
 class UrlChecked:
-    env: Envelope
+    download_id: int
+    operation_id: int                 # from the ChangeUrl Reply; not tied to a run (runs may be terminal)
     ok: bool                          # False: the old address stays; nothing unverified is stored
     code: Optional[ErrorCode] = None
 
