@@ -32,13 +32,16 @@ class AntivirusScanTests(unittest.TestCase):
 
     def test_defender_command_and_failures_never_report_clean(self):
         with tempfile.TemporaryDirectory() as folder:
-            target=Path(folder)/'file with spaces.bin';target.write_bytes(b'fixture')
+            child=Path(folder)/'child';child.mkdir()
+            target=child/'..'/'file with spaces.bin';target.write_bytes(b'fixture')
             with patch.object(av,'find_kaspersky',side_effect=ValueError()),\
                     patch.object(av,'find_defender',return_value=Path(folder)/'MpCmdRun.exe'),\
                     patch.object(av.subprocess,'run') as run:
                 run.return_value=SimpleNamespace(stdout=f'Scanning {target} found 0 threats.\nScan finished.\n'.encode(),stderr=b'',returncode=0)
                 self.assertEqual(av.scan(target)[0],'clean')
-                self.assertEqual(run.call_args.args[0][1:],['-Scan','-ScanType','3','-File',str(target),'-DisableRemediation'])
+                # scan() canonicalizes aliases/8.3 paths before invoking the AV.
+                self.assertEqual(run.call_args.args[0][1:],['-Scan','-ScanType','3','-File',str(target.resolve()),'-DisableRemediation'])
+                self.assertTrue(Path(run.call_args.args[0][5]).samefile(target))
                 self.assertNotIn('shell',run.call_args.kwargs)
                 run.return_value=SimpleNamespace(stdout=b'',stderr=b'',returncode=0)
                 self.assertEqual(av.scan(target)[0],'unsure')
