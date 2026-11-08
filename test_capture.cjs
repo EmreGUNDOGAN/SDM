@@ -40,6 +40,9 @@ const assert=require('assert/strict');
       channel:'chromium',headless:true,acceptDownloads:true,downloadsPath:path.join(temporary,'downloads'),
       args:[`--disable-extensions-except=${extension}`,`--load-extension=${extension}`]});
     let worker=context.serviceWorkers()[0]||await context.waitForEvent('serviceworker');
+    // Playwright handles downloads itself, so chrome.downloads.onDeterminingFilename never fires; give them back to Chrome.
+    const cdp=await context.newCDPSession(await context.newPage());
+    await cdp.send('Browser.setDownloadBehavior',{behavior:'default',downloadPath:path.join(temporary,'downloads'),eventsEnabled:false});
     await worker.evaluate(c=>{chrome.runtime.sendNativeMessage=async()=>c},config);
     const page=await context.newPage();
     await page.setContent('<a id="file" href="http://127.0.0.1:49383/file.bin">Download</a><a id="fallback" href="http://127.0.0.1:49383/fallback.bin">Fallback</a>');

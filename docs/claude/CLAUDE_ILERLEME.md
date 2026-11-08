@@ -41,6 +41,29 @@ Sözleşme + GPT görevi: `docs/gpt/1.1.0-genel-site.md`.
   Kalan ana pencere: satır eylemleri, sekme süzme, siteler/türler kartları, Ayarlar ikonu; sonra 16 ekran.
   Durum (7 Kas): ana pencere, E1 Ayarlar, E2 Ayrıntı, E3 İstatistik, E4 Ekle, E5 Müzik, E6 Tarayıcı, E7 Tamamlandı kodlandı
   + E8 HUD, E9 Güncelleme, E10 Tepsi (son `5c7a2d2`); karşılaştırma çiftleri artifact "Karşılaştırma" sayfasında. Kullanıcı 3'er ekran ister, her seferde durmadan.
+  - [x] Son 5 ekran (7 Kas, commit YOK — `SDM-2.0.0-ui` çalışma ağacında): E11 Logo (`ui/brand.py`, `tools/make_brand.py`,
+    `assets/brand/`), E13 Hatalar (`ui/states.py`), E14 İlk açılış (`ui/welcome.py`), E15 Geçmiş (`ui/history_page.py`,
+    sol menüye bağlandı), `motion.retarget` (kesilebilir animasyon). Test: `test_ui_qt_batch5.py` + 7 eski Qt testi geçti.
+    E12 Eklenti köşe düğmesi + kalite menüsü: `SDM-2.0.0-ext` dalında `extension/content.js` (taban görünüm = Kargo;
+    YouTube Music düğmesi aynı); test_extension/stream/music/scan/refresh geçti. Taslakta olup eklenmeyenler (yeni işlev,
+    onay gerekir): "Diğer seçenekler… / Sayfayı tara", "gönderildi" balonu, araç çubuğu sayı rozeti.
+    Karşılaştırma sayfası artifact'ta yeniden kuruldu (sürüm 22, E1–E15). **Kullanıcı tüm tasarımları onayladı (7 Kas).**
+  - [x] E12 ekleri (kullanıcı onayı 7 Kas; iş tanımı `SONRAKI_SURUM_IS_TANIMLARI.md` C3): kalite menüsünde "Diğer
+    seçenekler…" + "Sayfayı tara", gönderilince "gönderildi" balonu, araç çubuğu simgesinde bulunan medya sayısı rozeti.
+    Kalite satırında boyut (≈ MB) görünür kalır (kullanıcı beğendi). Dal `claude/2.0.0-extension`, commit yok.
+    7 Kas bitti: `content.js` + `background.js` (`importScripts('scan.js')`, `scan-page` mesajı → `/batch`, rozet).
+    "Diğer seçenekler…" önerilen kaliteyle `/download` gönderir (köprü kalitesiz istek kabul etmiyor; SDM penceresi
+    bütün kaliteleri listeler). Akış sayfasında gizli. Testler: test_extension (balon, iki düğme), stream (rozet 2 → boş),
+    music, scan, refresh geçti. Karşılaştırma artifact sürüm 23.
+    **PR'dan önce:** `tools/report_dialog_previews.py:L85` tarayıcı önizlemesinde eski düğme mavisi (33,86,217)
+    arıyor; E12 Kargo düğmesiyle düşer → kontrol yeni renklere (#6AA8FF / #0B0E0D cam) güncellenmeli.
+  - [ ] CI B (kullanıcı kararı 8 Kas): Verify ikiye bölündü — PR #42 (`claude/2.0.0-ci`). 1. deneme: GitHub işi 2,5 dk
+    geçti; SDM runner işi tarayıcı önizlemesi yok diye düştü → 3. iş (`dialog-and-browser-previews`, iki işin PNG'leri)
+    eklendi (`fb7d6ae`), 2. deneme çalışıyor. Geri dönüş: depo değişkeni `SDM_CI_HOSTED=false`.
+  - [ ] PR #39 incelemesi (Claude, 7 Kas): engelleyici hata yok, birleştirme önerildi. GPT'nin sıradaki motor adımına
+    3 not: (1) `Connection.close` her kapanışta kökene 0,5 sn `ready_at` → HLS/küçük parçada hız kaybı, yalnız red
+    sonrası kısa pencereye indir + ölç; (2) sonuna kadar okunmayan/kapatılmayan yanıt izni bırakmıyor → sızıntı testi;
+    (3) sqlite yazımı kilit tutulurken yapılıyor.
   - [x] E7 yeniden tasarım (A kodlandı, `ui/done_window.py`; tarama motoru bağlantısı giriş PR'ında): kullanıcı "aşırı sade, virüs tarama yok" dedi. Artifact `Tamam2.dc.html`: kullanıcı **A · Teslim fişi**ni onayladı (7 Kas);
     B kullanılmayacak. İçermesi gereken: Kaspersky "Virüs tara" (bugünkü `completion_dialog.py` +
     `antivirus.scan_file`; yalnız kullanıcı başlatır; sonuçlar temiz/tehdit/doğrulanamadı), "Bir daha gösterme"
@@ -64,13 +87,21 @@ Sözleşme + GPT görevi: `docs/gpt/1.1.0-genel-site.md`.
 - [ ] Verify sonucu → geçerse birleştirme dalı (PR #35 + bu dal), aşağıdaki adımlar. Başarısızsa hata incelenir.
 - Git kimliği bu klasörde yok: commit `-c user.name/-c user.email` ile, `../SDM` son commit yazarından.
 - Hız ölçüm betikleri yalnız eski oturum scratchpad'indeydi (`bench/`); kaybolmuş olabilir → `SONRAKI_SURUM_IS_TANIMLARI.md` "Ölçüm düzeneği"ne göre yeniden yazılır.
-- Bekleyen kullanıcı onayları: adil ölçüm (Prism portable + 6–8 GB), canlı yayın/bölüm kesme sınırı, `.claude/settings.local.json` elle düzeltme.
+- ~~Bekleyen kullanıcı onayları~~ (8 Kas kapandı): adil ölçüm iptal; `.claude/settings.local.json` için bir şey
+  yapılmayacak (kullanıcı); **canlı yayın/bölüm kesme sınırı: Claude kararı (kullanıcı "sen karar ver") — sınır kalır.**
+  Genel sitelerden yakalanan akışlarda canlı kayıt ve bölüm indirme 2.0.0'da eklenmez (az kullanım, sonsuz akış/disk
+  ve güvenli yolda ffmpeg kesme riski). Bilinen sitelerde ikisi çalışmaya devam eder. Arayüz: akış indirmelerinde
+  E4'teki bölüm seçeneği gizlenir; canlı akışta kısa açıklama gösterilir (F1b'de bağlanırken).
 
 ### Sıradaki adım
 GPT teslimi → birleştirme dalı: sürüm 1.1.0 (`app_version.py`, `extension/manifest.json`, `package.json`),
 SOURCE-MANIFEST, uçtan uca deneme (eklenti → gerçek `/stream-*` → yerel HLS), PR. Commit/push kullanıcı isteyince.
 
 ## 2.0.0 — planlama (7 Kasım 2026; sürüm no kullanıcı onaylı)
+
+**Canlı iş takibi (kullanıcı görür):** https://claude.ai/artifact/XuqSo1tv4bbtYu6kkMyZNf (eski R1dPDxvk… erişilemedi, 8 Kas yenisi) — `db` koleksiyonu `tasks`,
+belge kimliği iş kodu (A1…K2), alan `status` = done/review/doing/todo, `note`, `updated`. Her iş (Claude ya da GPT)
+bitince/durumu değişince `ArtifactData update` ile güncellenir (`if_version` ile). Toplam 35 iş: Claude 9, GPT 26.
 
 - [x] Yeni tema "Kargo Terminali": 17 ekran onaylı. Tuval: https://claude.ai/artifact/TzKcRozycVq6KoKStJTMCY
 - [x] Rakip incelemesi: Prism (MIT, Rust), Mister DM (GPL-3.0 → yalnız fikir, kod/dosya alınmaz),
@@ -84,11 +115,11 @@ SOURCE-MANIFEST, uçtan uca deneme (eklenti → gerçek `/stream-*` → yerel HL
 - [ ] Sürdürmede örtüşen baytları karşılaştırma (değişen dosyayı yakalar)
 - [ ] Doğrudan son dosyaya yazma (sparse), `.part.N` + birleştirme kalkar
 - [ ] Dinamik bölme (boşalan bağlantı en büyük kalan parçanın yarısını alır; en küçük parça ~512 KiB)
-- [ ] Site başına bağlantı sınırını öğrenme (429/503/ret → azalt, hatırla)
+- [x] Site başına bağlantı sınırını öğrenme (429/503/ret → azalt, hatırla) — PR #39 main'de `4f9b8b7` (7 Kas). A5 GPT PR #39'da (Verify run 42405250725 geçti, 7 Kas); Claude incelemesi + kullanıcı birleştirmesi bekliyor
 - [ ] Yavaş bağlantıyı atıp yeniden açma
 - [ ] Adres yarışı (RFC 8305, çok IP'li sunucu)
-- [ ] Yeniden deneme sayacı ilerleme oldukça sıfırlanır (bugünkü "3 deneme" hatası)
-- [ ] Çökmeye dayanıklı kayıt (önce fsync, sonra ilerleme) — önce bugünkü durum kontrol edilecek
+- [x] Yeniden deneme sayacı ilerleme oldukça sıfırlanır (bugünkü "3 deneme" hatası) — A8 GPT PR #39, main'de `4f9b8b7`
+- [x] Çökmeye dayanıklı kayıt (önce fsync, sonra ilerleme) — A9 GPT: PR #37 (inceleme) + PR #38 (düzeltme) main'e birleşti (7 Kas)
 - [ ] Sunucunun bildirdiği hash ile doğrulama (`Digest`, `Content-MD5`, `x-goog-hash`)
 - [ ] "Web sayfası indi" tespiti (dosya yerine HTML → hata)
 - [ ] Google Drive bağlantıları (virüs uyarısı sayfası, Docs/Sheets/Slides dışa aktarım)
@@ -101,7 +132,15 @@ SOURCE-MANIFEST, uçtan uca deneme (eklenti → gerçek `/stream-*` → yerel HL
 
 **Eklenti**
 - [ ] Yakalamayı `onDeterminingFilename`'e taşıma + Alt ile atlama
-- [ ] Sürüklenebilir video düğmesi (yeri hatırlanır)
+- [ ] B1 yt-dlp/deno güncelleme — GPT PR #41 (`e79bbbb`). Claude incelemesi 7 Kas: değişiklik istendi —
+  (1) `main.py` → `initialize(check=True)` açılışı ağ indirmesine bağlıyor (deno ~40 MB sık sürüm; 60 sn'ye kadar
+  pencere yok) → önce `activate()`, kontrol arka planda, yeni sürüm sonraki açılışta; (2) `deno_path()` her
+  `tool_options()` çağrısında deno.exe'nin tamamını SHA'lıyor → (yol, boyut, mtime) önbelleği; (3) eski sürüm klasörleri
+  hiç silinmiyor (`tools/media/<araç>/<etiket>/`) → yalnız etkin + bir önceki kalsın. Güvenlik (HTTPS allowlist,
+  aynı etiket SHA, zip yol/boyut sınırları, trust_env=False) iyi.
+- [x] Sürüklenebilir video düğmesi (yeri hatırlanır) — 8 Kas test_extension/stream/music geçti. C2 7 Kas kodlandı (`content.js`: sürükle, Shift+oklar 16 px,
+  Shift+Home sıfırla, site başına `sdmCorner:<host>` = yalnız kayma; tam ekran zaten vardı). Test `test_extension.cjs`'e
+  eklendi; Verify (runner) bitince çalıştırılacak. Commit yok.
 
 **Yeni özellikler**
 - [ ] Torrent (libtorrent): seed YOK; güvenlik duvarı kuralı kurulumda yalnız SDM.exe; port 49152–65535 rastgele,
@@ -120,7 +159,8 @@ SOURCE-MANIFEST, uçtan uca deneme (eklenti → gerçek `/stream-*` → yerel HL
 - [ ] Windows Defender ile tarama (Kaspersky'ye ek)
 
 **Arayüz ve ses**
-- [ ] Kargo Terminali temasının kodlanması (17 ekran) + Geçmiş sol menüye eklenir
+- [ ] Kargo Terminali temasının kodlanması (17 ekran) + Geçmiş sol menüye eklenir — 17/17 ekran kodlandı (7 Kas), commit yok;
+  kalan: giriş noktası PR'ı (eski temalar + Tkinter silinir, requirements). Ayrıntı yukarıda F1 maddesinde.
 - [ ] Prism tamamlanma sesleri (MIT notu `UPSTREAM-NOTICES.md`'ye)
 
 **Eklenmeyecekler (karar):** dil paketleri, FTP, Hugging Face, proxy/NTLM, ayna sunucular, HTTP/2, ZIP önizleme,
@@ -132,16 +172,25 @@ Android. (MCP sunucusu ve gallery-dl seçilmedi; kullanıcı isterse.)
   kopan bağlantı @8 BAŞARISIZ, @16 40,7.
 - [x] Gerçek hat (OVH 1 GiB): curl 252 Mbps; SDM 8 ve 16 bağlantı BAŞARISIZ (bağlantı zaman aşımı, sunucu
   engeli olası) → motor işinin gerekçesi.
-- [ ] Adil ölçüm: SDM vs Prism portable, aynı sunucular (OVH, çok bağlantılı, TR ayna, yerel 4 senaryo).
-  Hedef: her senaryoda Prism'in en fazla %5 gerisi. Kullanıcı onayı bekliyor (portable + 6–8 GB).
-- [ ] Motor yeniden yazımı sonrası aynı ölçüm; geride kalırsa yalnız motor Rust (ayrı exe) düşünülür.
+- ~~Adil ölçüm: SDM vs Prism~~ **İptal (kullanıcı, 8 Kas):** Prism ile hız karşılaştırması yapılmayacak. Bu yüzden
+  "geride kalırsa motor Rust" ölçütü de düştü; motor Python kalır. Yerel ölçüm düzeneği (`tools/bench/`) motor
+  adımlarının kabul testi olarak kalır (SDM'nin kendi önce/sonra ölçümü).
 - [x] Arayüz teknolojisi: **PySide6** (kullanıcı, 7 Kas).
 - [x] Sürüm 2.0.0. İş bölümü onaylı (7 Kas): GPT = A1–A12, B1, B3, D, E, F2; Claude = F1 (PySide6), C, A13, B2,
   ölçüm, inceleme. Önce biten karşı tarafın başlanmamış işini alabilir. GPT görevi: `docs/gpt/2.0.0-gorev.md`.
-- [ ] Claude ilk iş: `engine_contract.py` taslağı (1.1.0 birleşince).
+- [ ] Claude ilk iş: `engine_contract.py` taslağı (1.1.0 birleşince). 7 Kas tespit: taslak yazılmış (`claude/2.0.0-contract`,
+  `06d9a8f`, push edilmiş) ama PR yok, GPT incelemedi. F1b giriş noktası buna bağlı (iş tanımı F1b).
+  7 Kas: main'e güncellendi (`7175756`, kullanıcı push etti), taslak **PR #40** açıldı, Verify geçti.
+  GPT incelemesi: `docs/gpt/2.0.0-sozlesme-inceleme.md` (GPT klasöründe). Claude kararları → **taslak 2**
+  (`SDM-2.0.0-contract`, staged, commit/push kullanıcı onayı bekliyor): Reply.run_id + önce yanıt sonra olay; tek
+  terminal olay; PAUSED/CANCELLED işçiler durunca; Cancel(keep_parts); Remove + Removed; Segment segment_id/[start,end)/
+  end=None/SegmentState; Progress total_bytes, connections_open/target, origins(OriginUse); Probed yeniden yayımlanır,
+  host_limit kalktı; ChangeUrl headers_ref + UrlChecked; ConfirmRestart(run_id); Failed.next_action (NextAction);
+  hata kodları +RESUME_STATE_INVALID/PROTOCOL_ERROR/BLOCKED_ADDRESS/DRM_PROTECTED/INVALID_ARGUMENT/BUSY/INTERNAL_ERROR;
+  DownloadView + `engine_adapter.snapshot()`. Karar: `engine_adapter.py` GPT'nin (motor yaşam döngüsü), tipler Claude'un.
 - [x] Model Opus / yüksek: kullanıcı "başla" (7 Kas).
 - [ ] Ölçüm düzeneği: klasör `SDM-2.0.0-claude`, dal `claude/2.0.0-bench` (origin/main'den), `tools/bench/server.py` +
   `run_sdm.py` yazıldı ve çalıştı. 1.0.2 temel (@8, ısınma + 3 tekrar ortancası, SHA): throttle 31,6 MiB/s · free 783 ·
   limit4 8,1 · drop **1/3 başarısız** (41,7) · bellek ~40 MiB. Sıradaki: Prism çalıştırıcısı (kullanıcı onayı), commit, PR.
 - [x] GPT ikinci soru notu cevaplandı: `docs/gpt/2.0.0-claude-cevaplari-2.md` — B1 ayrı exe yerine süreç içi
-  zipimport güncelleme (vekil tasarımı geri çekildi), A5 bütçe köken başına ortak. Commit/push bekliyor.
+  zipimport güncelleme (vekil tasarımı geri çekildi), A5 bütçe köken başına ortak. main'de (`97d8887`, `fb44117`).

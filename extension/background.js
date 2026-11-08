@@ -1,4 +1,6 @@
 const HOST = 'com.sdm.bridge';
+importScripts('scan.js');  // collectPageLinks/groupLinks for the corner menu's "Sayfayı tara"
+chrome.action.setBadgeBackgroundColor({color: '#1F63D6'});
 let connection;
 let connecting;
 
@@ -75,6 +77,7 @@ async function tabMedia(tabId) {
 }
 function forgetTab(tabId) {
   mediaWrites = mediaWrites.then(() => chrome.storage.session.remove('tab' + tabId)).catch(() => {});
+  chrome.action.setBadgeText({tabId, text: ''}).catch(() => {});  // the tab may already be closed
 }
 if (chrome.webRequest?.onHeadersReceived) chrome.webRequest.onHeadersReceived.addListener(details => {
   if (details.tabId < 0 || details.statusCode >= 400 || details.url.startsWith('http://127.0.0.1:49282/')) return;
@@ -87,6 +90,8 @@ if (chrome.webRequest?.onHeadersReceived) chrome.webRequest.onHeadersReceived.ad
     if (stored.media.length >= MEDIA_LIMIT || stored.media.some(item => item.url === details.url)) return null;
     stored.media.push({url: details.url, kind, size, frameId: details.frameId});
     chrome.tabs.sendMessage(details.tabId, {type: 'sdm-media'}).catch(() => {});
+    // Board E12: the toolbar icon shows how many media this tab has (only a count, never an address).
+    chrome.action.setBadgeText({tabId: details.tabId, text: String(stored.media.length)}).catch(() => {});
     return stored;
   });
 }, {urls: ['<all_urls>'], types: ['media', 'xmlhttprequest', 'other']}, ['responseHeaders']);
@@ -119,6 +124,17 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     const tabId = sender.tab.id;
     updateTab(tabId, stored => { stored.frames[sender.frameId] = sender.url; return stored; })
       .then(() => tabMedia(tabId)).then(stored => respond({result: {media: stored.media.length}}));
+    return true;
+  }
+  if (sender.tab && sender.id === chrome.runtime.id && message.type === 'scan-page') {
+    // Corner menu "Sayfayı tara": the popup's scan, every type but images, opened in SDM's batch window.
+    chrome.scripting.executeScript({target: {tabId: sender.tab.id}, func: collectPageLinks})
+      .then(([found]) => {
+        const groups = groupLinks(found?.result || [], sender.tab.url);
+        const urls = selectedLinks(groups, SCAN_TYPES.map(([type]) => type).filter(type => type !== 'Resim'));
+        if (!urls.length) throw new Error('Bu sayfada indirilebilir dosya bulunamadı.');
+        return request('/batch', {urls, source_url: sender.tab.url});
+      }).then(result => respond({result})).catch(error => respond({error: error.message}));
     return true;
   }
   if (sender.tab && sender.id === chrome.runtime.id && ['stream-formats', 'stream-download'].includes(message.type)) {
