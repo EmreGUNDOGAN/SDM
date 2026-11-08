@@ -82,7 +82,9 @@ def validate(directory):
         with Image.open(path) as image:
             image.load();image=image.convert('RGB');w,h=image.size
             colors=image.getcolors(w*h)
-            if w<800 or h<500 or not any(color==(33,86,217) for _,color in colors):raise ValueError('Wrong browser preview: '+path.name)
+            # 2.0.0 Kargo corner button: mint vizör corners (#5FC395) and accent chevrons (#6AA8FF).
+            found={color for _,color in colors}
+            if w<800 or h<500 or not {(95,195,149),(106,168,255)}<=found:raise ValueError('Wrong browser preview: '+path.name)
         results.append((path.name,w,h,hashlib.sha256(data).hexdigest()))
     return results
 
