@@ -35,6 +35,7 @@ class TorrentJob:
     handle: object = field(default=None, repr=False)
     wanted: bool = False
     configured: bool = False
+    disk_ready: bool = False
     done: int = 0
     total: int = 0
     download_rate: int = 0
@@ -45,7 +46,7 @@ class TorrentJob:
 
     def start(self, selected=None):
         with self.engine.lock:
-            if self.engine.stopped.is_set() or self.state in ('finished', 'cancelled', 'failed'):
+            if self.engine.stopped.is_set() or self.state in ('finished', 'cancelled', 'failed', 'finishing'):
                 raise ValueError('Bu torrent görevi yeniden başlatılamaz.')
             if self.state == 'pausing':
                 raise ValueError('Torrent henüz duruyor.')
@@ -63,7 +64,7 @@ class TorrentJob:
 
     def pause(self):
         with self.engine.lock:
-            if self.state in ('finished', 'failed', 'cancelled'):
+            if self.state in ('finished', 'failed', 'cancelled', 'finishing'):
                 return
             self.wanted = False
             if self.handle is not None:
@@ -189,7 +190,8 @@ class TorrentEngine:
         if job.handle is not None:
             job.handle.pause()  # Force pause: disconnect peers, no graceful upload drain.
             self.session.remove_torrent(job.handle)
-            # A synchronous session read follows the queued native removal.
+            # This serializes removal, not disk writes. Completion first waits for
+            # torrent_paused_alert, which acknowledges all disk IO and closed files.
             self.session.get_torrents()
             job.handle = None
         job.download_rate = job.upload_rate = 0
@@ -202,11 +204,15 @@ class TorrentEngine:
                 for alert in self.session.pop_alerts():
                     if isinstance(alert, lt.torrent_paused_alert):
                         for job in self.jobs.values():
-                            if job.state == 'pausing' and job.handle == alert.handle:
+                            if job.handle != alert.handle:
+                                continue
+                            if job.state == 'finishing':
+                                job.disk_ready = True
+                            elif job.state == 'pausing':
                                 job.done = job.handle.status().total_wanted_done
                                 job.state = 'paused'
                                 job.download_rate = job.upload_rate = 0
-                active = [j for j in self.jobs.values() if j.state in ('probing', 'downloading', 'pausing')]
+                active = [j for j in self.jobs.values() if j.state in ('probing', 'downloading', 'pausing', 'finishing')]
                 for job in sorted(self.jobs.values(), key=lambda j: (-j.priority, j.download_id)):
                     try:
                         queue = self.queues[job.queue]
@@ -217,11 +223,17 @@ class TorrentEngine:
                                 continue
                             self._begin(job)
                             active.append(job)
-                        if job.handle is None or job.state not in ('probing', 'downloading'):
+                        if job.handle is None or job.state not in ('probing', 'downloading', 'finishing'):
                             continue
                         status = job.handle.status()
                         if status.errc.value():
                             raise OSError('Torrent aktarımı tamamlanamadı.')
+                        if job.state == 'finishing':
+                            if job.disk_ready:
+                                self._remove(job)
+                                job.state, job.wanted, job.done = 'finished', False, job.total
+                                active.remove(job)
+                            continue
                         if status.has_metadata and not job.configured:
                             self._configure_files(job)
                             status = job.handle.status()
@@ -229,9 +241,9 @@ class TorrentEngine:
                         job.download_rate = status.download_payload_rate
                         job.upload_rate = status.upload_payload_rate
                         if job.configured and (job.total == 0 or status.total_wanted > 0) and status.is_finished:
-                            self._remove(job)
-                            job.state, job.wanted, job.done = 'finished', False, job.total
-                            active.remove(job)
+                            job.state, job.wanted = 'finishing', False
+                            job.handle.pause()  # Disconnect immediately; wait for disk acknowledgement.
+                            job.download_rate = job.upload_rate = 0
                             continue
                         limits = [job.speed_limit]
                         if queue['speed_limit_kbs']:

@@ -3,8 +3,10 @@ from contextlib import ExitStack
 import hashlib
 from pathlib import Path
 import tempfile
+import threading
 import time
 import unittest
+from unittest.mock import patch
 
 import libtorrent as lt
 
@@ -87,6 +89,47 @@ class TorrentTests(unittest.TestCase):
         self.assertEqual(job.state, 'finished', job.snapshot())
         self.assertEqual((job.folder / 'fixture.bin').read_bytes(), BODY)
         self.assertEqual(job.files, ((0, 'fixture.bin', len(BODY)),))
+
+    def test_completion_waits_for_real_native_disk_ack(self):
+        # Only delivery of a genuine native acknowledgement is delayed.
+        # Network transfer, piece verification, writes and SHA remain real.
+        delivered = threading.Event()
+        release = threading.Event()
+        pending = []
+        native_pop = self.engine.session.pop_alerts
+
+        def pop_alerts():
+            outgoing = []
+            for alert in native_pop():
+                if isinstance(alert, lt.torrent_paused_alert):
+                    pending.append(alert)
+                    delivered.set()
+                else:
+                    outgoing.append(alert)
+            if release.is_set():
+                outgoing.extend(pending)
+                pending.clear()
+            return outgoing
+
+        job = self.engine.add(14, lt.make_magnet_uri(self.info), self.root / 'ack')
+        with patch.object(self.engine.session, 'pop_alerts', side_effect=pop_alerts):
+            try:
+                job.start()
+                self.connect(job)
+                self.until(lambda: delivered.is_set() or job.state in ('finished', 'failed'))
+                self.assertNotIn(job.state, ('finished', 'failed'))
+                self.assertTrue(delivered.is_set())
+                self.assertIsNotNone(job.handle)
+                self.assertTrue(job.handle.flags() & lt.torrent_flags.paused)
+                self.assertEqual(job.upload_rate, 0)
+            finally:
+                release.set()
+                self.engine.changed.set()
+            self.until(lambda: job.state in ('finished', 'failed'))
+        self.assertEqual(job.state, 'finished', job.snapshot())
+        self.assertIsNone(job.handle)
+        self.assertEqual(hashlib.sha256((job.folder / 'fixture.bin').read_bytes()).digest(),
+                         hashlib.sha256(BODY).digest())
 
     def test_settings_port_is_persisted_once_and_discovery_nat_are_off_in_fixture(self):
         self.assertEqual(len(self.saved), 1)
