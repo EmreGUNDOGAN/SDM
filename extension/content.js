@@ -1,5 +1,11 @@
 (() => {
-  if (window.top !== window || document.getElementById('sdm-video-overlay')) return;
+  // Runs in every frame: film sites embed their player from another address.
+  if (document.getElementById('sdm-video-overlay')) return;
+  // Alt+click on a link: the browser keeps that download (reported before navigation starts).
+  addEventListener('mousedown', event => {
+    const link = event.altKey && event.target.closest?.('a[href]');
+    if (link) chrome.runtime.sendMessage({type: 'bypass', url: link.href}).catch(() => {});
+  }, true);
   const host = document.createElement('div');
   host.id = 'sdm-video-overlay';
   host.lang = 'tr';  // Yörünge's uppercase needs Turkish casing: 'İLE', not 'ILE'
@@ -7,17 +13,38 @@
   const root = host.attachShadow({mode: 'open'});
   root.innerHTML = `<style>
     @font-face{font-family:Inter;src:url('${chrome.runtime.getURL('fonts/Inter-Regular.ttf')}')}@font-face{font-family:Inter;font-weight:600;src:url('${chrome.runtime.getURL('fonts/Inter-SemiBold.ttf')}')}@font-face{font-family:'JetBrains Mono';src:url('${chrome.runtime.getURL('fonts/JetBrainsMono-Regular.ttf')}')}@font-face{font-family:'JetBrains Mono';font-weight:700;src:url('${chrome.runtime.getURL('fonts/JetBrainsMono-Bold.ttf')}')}
-    *{box-sizing:border-box}button{font:600 13px Inter,Segoe UI,sans-serif;cursor:pointer;border:0;border-radius:10px;padding:10px 14px}
-    button:focus-visible{outline:2px solid #2156d9;outline-offset:2px}
-    #toggle{color:#fff;background:#2156d9;box-shadow:0 6px 20px #0f172a29;display:flex;align-items:center;gap:8px}
-    #panel{margin-top:8px;width:380px;padding:16px;border-radius:14px;background:#fff;color:#111827;box-shadow:0 12px 32px #0f172a29;border:1px solid #e5e8ec;max-height:70vh;overflow:auto}
-    #title{font-size:14px;font-weight:600;margin:0 0 10px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-    #status{font-size:12px;white-space:pre-wrap;color:#5b6472;margin:8px 0}
-    #tabs{display:flex;padding:3px;border-radius:10px;background:#f1f3f6;gap:3px}#tabs button{flex:1;background:transparent;color:#5b6472}#tabs button[aria-selected=true]{background:#fff;color:#111827;box-shadow:0 1px 3px #0001}
-    #choices{margin-top:10px}#choices button{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;text-align:left;background:#fff;color:#1f2937;margin-top:4px;font-weight:400;min-height:48px}
-    #choices button:hover{background:#eef3fe}#choices button.recommended{background:#eef3fe;color:#1a44ad}
-    #foot{margin-top:12px;padding:10px;border-radius:8px;background:#f6f7f9;color:#5b6472;font-size:11px;line-height:1.5}
+    /* 2.0.0 Kargo Terminali, approved board E12: dark glass pill (vizör mark, label opens on hover), dark quality menu. */
+    *{box-sizing:border-box}button{font:600 13px 'Segoe UI Variable Text','Segoe UI',Inter,sans-serif;cursor:pointer;border:0;border-radius:10px;padding:10px 14px}
+    button:focus-visible{outline:2px solid #6AA8FF;outline-offset:2px}
+    #toggle{display:flex;width:max-content;margin-left:auto;align-items:center;gap:0;height:40px;padding:0 10px;border-radius:999px;border:1px solid #ffffff24;background:#0b0e0dd1;color:#EEF2EF;backdrop-filter:blur(10px);font-weight:700;box-shadow:0 8px 24px #00000059;transition:gap .22s cubic-bezier(.22,1,.36,1),padding .22s cubic-bezier(.22,1,.36,1),background .16s,transform .16s;animation:cbin .4s cubic-bezier(.22,1,.36,1) .3s backwards}
+    @keyframes cbin{from{opacity:0;transform:translateY(-8px) scale(.9)}to{opacity:1;transform:none}}
+    #toggle .lab{max-width:0;overflow:hidden;white-space:nowrap;opacity:0;transition:max-width .26s cubic-bezier(.22,1,.36,1),opacity .2s}
+    #toggle:hover,#toggle.open{gap:8px;padding:0 14px 0 10px;background:#0b0e0df0}
+    #toggle:hover .lab,#toggle.open .lab,#toggle:focus-visible .lab{max-width:140px;opacity:1}
+    #toggle:active{transform:scale(.96)}
+    #toggle.dragging{cursor:grabbing;transform:scale(1.04);box-shadow:0 14px 34px #00000080;transition:none}
+    .ico{position:relative;width:22px;height:22px;display:grid;place-items:center;color:#6AA8FF}
+    .ico .arrow{display:none}.ico i{position:absolute;width:6px;height:6px;border:0 solid #5FC395}
+    .ico .c1{left:0;top:0;border-width:2px 0 0 2px;border-top-left-radius:2px}.ico .c2{right:0;top:0;border-width:2px 2px 0 0;border-top-right-radius:2px}
+    .ico .c3{left:0;bottom:0;border-width:0 0 2px 2px;border-bottom-left-radius:2px}.ico .c4{right:0;bottom:0;border-width:0 2px 2px 0;border-bottom-right-radius:2px}
+    #toggle:hover .ico path{animation:drop .8s cubic-bezier(.22,1,.36,1) infinite}#toggle:hover .ico path+path{animation-delay:.15s}
+    @keyframes drop{0%{transform:translateY(-2px);opacity:.4}60%{transform:none;opacity:1}100%{transform:translateY(1px);opacity:.4}}
+    #panel{margin-top:8px;width:320px;padding:8px;border-radius:14px;background:#0f1312f5;color:#EEF2EF;border:1px solid #ffffff1a;box-shadow:0 24px 60px #00000080;max-height:70vh;overflow:auto;transform-origin:100% 0;animation:menu .22s cubic-bezier(.22,1,.36,1)}
+    @keyframes menu{from{opacity:0;transform:translateY(-6px) scale(.97)}to{opacity:1;transform:none}}
+    #title{font-size:12px;font-weight:600;color:#C2CBC6;margin:0;padding:6px 8px 8px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+    #status{font-size:11.5px;white-space:pre-wrap;color:#8C9892;margin:6px 8px}
+    #tabs{display:inline-flex;margin:0 8px 6px;padding:3px;border-radius:99px;background:#ffffff0f;gap:2px}#tabs button{border-radius:99px;min-height:26px;padding:0 10px;font-size:11.5px;font-weight:700;background:transparent;color:#8C9892;transition:background .14s,color .14s}#tabs button[aria-selected=true]{background:#ffffff1f;color:#EEF2EF}
+    #choices{border-top:1px solid #ffffff14;padding-top:6px}#choices button{display:grid;grid-template-columns:minmax(62px,auto) minmax(0,1fr) auto;gap:8px;align-items:center;width:100%;min-height:36px;padding:0 10px;border-radius:8px;text-align:left;background:transparent;color:#EEF2EF;font-size:12.5px;font-weight:400;transition:background .12s}
+    #choices button:hover{background:#ffffff14}#choices button.recommended{background:#6aa8ff1f}
+    #choices b{font:700 13px 'JetBrains Mono',Consolas,monospace}#choices small{color:#8C9892;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    #choices .sz{font:12px 'JetBrains Mono',Consolas,monospace;color:#C2CBC6;display:flex;align-items:center}#choices .go{opacity:0;transform:translateY(-3px);color:#6AA8FF;margin-left:6px;transition:opacity .14s,transform .14s}
+    #choices button:hover .go,#choices button:focus-visible .go{opacity:1;transform:none}
+    #foot{margin-top:6px;padding:8px 8px 2px;border-top:1px solid #ffffff14;color:#8C9892;font-size:11px;line-height:1.5}
+    #qf{display:flex;gap:6px;padding:8px 6px 2px;margin-top:6px;border-top:1px solid #ffffff14}#qf button{flex:1;min-height:30px;padding:0 10px;border-radius:99px;border:1px solid #ffffff1f;background:transparent;color:#EEF2EF;font-size:11.5px;font-weight:600;transition:background .14s}#qf button:hover{background:#ffffff14}
+    #sent{display:flex;gap:8px;align-items:center;width:max-content;max-width:320px;margin:8px 0 0 auto;padding:8px 12px;border-radius:12px;background:#0b0e0deb;color:#EEF2EF;font-size:12.5px;box-shadow:0 10px 30px #00000066;animation:menu .24s cubic-bezier(.22,1,.36,1)}
+    #sent::before{content:'✓';flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:#5fc39533;color:#7DD9AE;font-weight:700;font-size:12px}
     button:disabled{opacity:.55;cursor:wait}[hidden]{display:none!important}
+    @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
     /* P07 Pano and F07 Yörünge; Atlas and Odak keep the base look above. */
     :host([data-design=pano]) #toggle{background:#c2410c;border-radius:999px;font-weight:700;padding:0 16px;height:40px;box-shadow:0 6px 18px #00000059}
     :host([data-design=pano]) #panel{background:#ffffff;border-radius:22px;border:0;box-shadow:0 18px 44px #00000080;color:#0f172a}
@@ -59,7 +86,12 @@
     :host([data-music]) #choices button:hover,:host([data-music]) #choices button.recommended{background:#ffffff1a;color:#fff}
     :host([data-music]) #choices button small{margin-left:auto;font-size:12px;color:#aaa}
     :host([data-music]) #foot{margin:6px 0 0;padding:10px 16px 2px;border-top:1px solid #ffffff1a;border-radius:0;background:transparent;color:#aaa;font-size:12px}
-  </style><button id="toggle"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/></svg>SDM ile indir</button><div id="panel" hidden><p id="title">Video kalitesi</p><div id="tabs" role="tablist"><button id="video-tab" role="tab" aria-selected="true">Video</button><button id="audio-tab" role="tab" aria-selected="false">Yalnız ses (MP3)</button></div><div id="status" aria-live="polite"></div><div id="choices"></div><div id="foot">Boyutlar tahminidir. Ses ve görüntü MKV olarak birleştirilir.</div></div>`;
+    /* keep the approved YouTube Music button as it was: plain arrow, no vizör mark, no glass, no opening label */
+    :host([data-music]) #toggle,:host([data-music]) #toggle:hover{gap:0;padding:0;border:0;backdrop-filter:none;animation:none;transition:none}
+    :host([data-music]) .ico{width:22px;height:22px;color:#fff}:host([data-music]) .ico i,:host([data-music]) .ico .chev{display:none}:host([data-music]) .ico .arrow{display:block}
+    :host([data-music]) #qf{display:none}
+    :host([data-music]) #tabs{display:flex;margin:0}:host([data-music]) #choices{border:0;padding:0}:host([data-music]) #choices button{display:flex}
+  </style><button id="toggle" aria-label="SDM ile indir"><span class="ico" aria-hidden="true"><i class="c1"></i><i class="c2"></i><i class="c3"></i><i class="c4"></i><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5l6 5 6-5"/><path d="M6 13l6 5 6-5"/></svg><svg class="arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/></svg></span><span class="lab">SDM ile indir</span></button><div id="panel" hidden><p id="title">Video kalitesi</p><div id="tabs" role="tablist"><button id="video-tab" role="tab" aria-selected="true">Video</button><button id="audio-tab" role="tab" aria-selected="false">Yalnız ses (MP3)</button></div><div id="status" aria-live="polite"></div><div id="choices"></div><div id="foot">Boyutlar tahminidir. Ses ve görüntü MKV olarak birleştirilir.</div><div id="qf"><button id="more">Diğer seçenekler…</button><button id="scan-page">Sayfayı tara</button></div></div><div id="sent" role="status" hidden></div>`;
   document.documentElement.append(host);
   // SDM's design as last stored by the extension; nothing here contacts SDM.
   function applyDesign(design) {
@@ -69,8 +101,12 @@
   chrome.storage.local.get('sdmDesign').then(value => applyDesign(value.sdmDesign)).catch(() => {});
   chrome.storage.onChanged.addListener((changes, area) => { if (area === 'local' && changes.sdmDesign) applyDesign(changes.sdmDesign.newValue); });
   const toggle = root.getElementById('toggle'), panel = root.getElementById('panel');
+  // board .cbtn.open: the pill stays open while its menu is shown
+  new MutationObserver(() => toggle.classList.toggle('open', !panel.hidden)).observe(panel, {attributes: true, attributeFilter: ['hidden']});
   const status = root.getElementById('status'), choices = root.getElementById('choices');
-  let previousUrl = '', busy = false, mediaMode = 'video';
+  let previousUrl = '', busy = false, mediaMode = 'video', preferredHeight = null;
+  const CORNER_KEY = 'sdmCorner:' + location.hostname, corner = {dx: 0, dy: 0};
+  let anchorBox = {width: 0, height: 0}, drag = null, suppressClick = false;
   function setMode(mode){mediaMode=mode;for(const button of choices.children)button.hidden=button.dataset.media!==mode;root.getElementById('video-tab').setAttribute('aria-selected',String(mode==='video'));root.getElementById('audio-tab').setAttribute('aria-selected',String(mode==='audio'));root.getElementById('foot').textContent=mode==='audio'?'Boyutlar tahminidir. Ses MP3 olarak kaydedilir.':'Boyutlar tahminidir. Ses ve görüntü MKV olarak birleştirilir.';}
   root.getElementById('video-tab').onclick=()=>setMode('video');root.getElementById('audio-tab').onclick=()=>setMode('audio');
   document.addEventListener('pointerdown', event => {
@@ -100,6 +136,13 @@
     const artist = text('.byline').split('•')[0].trim();
     return {title: text('.title') || document.title.replace(/ - YouTube Music$/, ''), artist, cover: bar?.querySelector('img.image')?.src || ''};
   }
+  // Known sites send their page address; any other site downloads the stream its tab loaded (background.js).
+  const STREAM = !/(^|\.)(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|tiktok\.com|instagram\.com|x\.com|twitter\.com|facebook\.com|twitch\.tv|soundcloud\.com)$/i.test(location.hostname);
+  let tabMedia = false;
+  // Also registers this frame's address, the Referer for streams it loads.
+  function refreshMedia() {
+    chrome.runtime.sendMessage({type: 'stream-state'}).then(reply => { tabMedia = reply?.result?.media > 0; position(); }).catch(() => {});
+  }
   const NOTE = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
   const BITRATE_NOTES = {320: 'en yüksek', 192: 'önerilen', 128: 'küçük dosya'};
   async function send(message) {
@@ -109,7 +152,14 @@
   }
   function choice(label, height, audio, filesize=0, recommended=false) {
     const button = document.createElement('button');
-    button.textContent = label;
+    // board .qi: quality in mono, what it is, size + arrow; the full label stays the accessible name
+    const [head, ...rest] = label.split(' · '), size = rest.find(part => part.startsWith('~'));
+    const b = document.createElement('b'), small = document.createElement('small'), sz = document.createElement('span');
+    b.textContent = head; small.textContent = rest.filter(part => part !== size).join(' · ');
+    sz.className = 'sz'; sz.textContent = size ? '≈ ' + size.slice(1) : '';
+    sz.insertAdjacentHTML('beforeend', '<svg class="go" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v13m-5-5 5 5 5-5"/></svg>');
+    button.append(b, small, sz);
+    button.setAttribute('aria-label', label);
     button.dataset.media=audio?'audio':'video';button.hidden=button.dataset.media!==mediaMode;
     if(recommended)button.className='recommended';
     button.onclick = async (event) => {
@@ -117,9 +167,11 @@
       if (busy) return;
       busy = true; button.disabled = true; status.textContent = 'SDM’ye gönderiliyor…';
       try {
-        await send({type: 'download', url: pageUrl(), height, audio,filesize,title:root.getElementById('title').textContent});
+        await send(STREAM ? {type: 'stream-download', height: height || 0, audio, filesize}
+          : {type: 'download', url: pageUrl(), height, audio,filesize,title:root.getElementById('title').textContent});
         status.textContent = 'SDM’de indirme seçim penceresi açıldı.';
         panel.hidden = true;
+        sent('SDM’ye gönderildi · ' + head);
       } catch(error) { status.textContent = error.message; }
       finally { busy = false; button.disabled = false; }
     };
@@ -172,10 +224,11 @@
     panel.hidden = false; choices.replaceChildren();setMode('video');
     status.textContent = 'Videodaki kullanılabilir kaliteler alınıyor…'; toggle.disabled = true;
     try {
-      const info = await send({type: 'formats', url: pageUrl()});
+      const info = await send(STREAM ? {type: 'stream-formats'} : {type: 'formats', url: pageUrl()});
       if (info.design) applyDesign(info.design);
       root.getElementById('title').textContent = info.title;
       const preferred=info.qualities.find(q=>q.height===1080)||info.qualities.find(q=>q.height<=1080)||info.qualities[0];
+      preferredHeight = preferred?.height ?? null;
       for (const quality of info.qualities) {
         const size = quality.filesize ? ' · ~'+(quality.filesize/1024/1024).toFixed(0)+' MB' : '';
         choice(quality.label + ' · Video + ses'+(quality===preferred?' · önerilen':'')+size, quality.height, false,quality.filesize,quality===preferred);
@@ -187,12 +240,48 @@
     finally { toggle.disabled = false; }
   }
   toggle.onclick = event=>{if(event.isTrusted)openPicker();};
+  // Board E12 menu footer and the .sent balloon under the corner button (2.4 s).
+  const sentBox = root.getElementById('sent');
+  let sentTimer;
+  function sent(text) {
+    clearTimeout(sentTimer);
+    sentBox.textContent = text; sentBox.hidden = false;
+    sentTimer = setTimeout(() => { sentBox.hidden = true; }, 2400);
+  }
+  const more = root.getElementById('more'), scanPage = root.getElementById('scan-page');
+  more.hidden = STREAM;  // a captured stream has no SDM-side picker; its qualities are the menu itself
+  more.onclick = async event => {
+    if (!event.isTrusted || busy) return;
+    busy = true; status.textContent = 'SDM’ye gönderiliyor…';
+    try {
+      // SDM's own selection window lists every quality; the bridge needs one preset, the recommended one.
+      await send({type: 'download', url: pageUrl(), height: preferredHeight, audio: preferredHeight === null,
+                  title: root.getElementById('title').textContent});
+      panel.hidden = true;
+      sent('SDM’de bütün seçenekler açıldı');
+    } catch(error) { status.textContent = error.message; }
+    finally { busy = false; }
+  };
+  scanPage.onclick = async event => {
+    if (!event.isTrusted || busy) return;
+    busy = true; status.textContent = 'Sayfa taranıyor…';
+    try {
+      const result = await send({type: 'scan-page'});
+      panel.hidden = true;
+      sent(`${result.count} bağlantı SDM’de seçime açıldı`);
+    } catch(error) { status.textContent = error.message; }
+    finally { busy = false; }
+  };
   chrome.runtime.onMessage.addListener(message=>{
     if(message.type==='sdm-open-picker') {panel.hidden=true;openPicker();}
     if(message.type==='sdm-error') {panel.hidden=false;status.textContent=message.message;}
+    if(message.type==='sdm-media' && !tabMedia) {tabMedia=true;position();}
   });
   function position() {
-    if (previousUrl !== pageUrl()) { panel.hidden = true; previousUrl = pageUrl(); }
+    if (previousUrl !== pageUrl()) {
+      panel.hidden = true; previousUrl = pageUrl();
+      if (STREAM) { tabMedia = false; refreshMedia(); }  // background forgets a tab's media on navigation
+    }
     if (MUSIC) {
       // Songs often play behind cover art with no visible <video>; anchor above the player bar.
       const page = musicPage();
@@ -214,13 +303,73 @@
       return r.width > 180 && r.height > 100 && r.bottom > 0 && r.top < innerHeight;
     });
     videos.sort((a,b) => b.clientWidth*b.clientHeight - a.clientWidth*a.clientHeight);
-    if (!videos.length) { host.style.display = 'none'; return; }
-    const r = videos[0].getBoundingClientRect();
+    // Players drawn without a page <video> (canvas, closed shadow roots): once the
+    // tab loaded a stream, the top page anchors to its largest embed or its own corner.
+    let anchor = videos[0];
+    if (!anchor && STREAM && tabMedia && window.top === window) {
+      const frames = [...document.querySelectorAll('iframe')].filter(frame => {
+        const r = frame.getBoundingClientRect();
+        return r.width > 180 && r.height > 100 && r.bottom > 0 && r.top < innerHeight;
+      }).sort((a,b) => b.clientWidth*b.clientHeight - a.clientWidth*a.clientHeight);
+      anchor = frames[0] || document.documentElement;
+    }
+    if (!anchor) { host.style.display = 'none'; return; }
+    const r = anchor === document.documentElement ? {top: 0, right: innerWidth, width: innerWidth, height: innerHeight}
+      : anchor.getBoundingClientRect();
     host.style.display = 'block';
-    host.style.top = Math.max(8, r.top + 12) + 'px';
-    host.style.right = Math.max(8, innerWidth - r.right + 12) + 'px';
+    // C2: the user's offset from the player's top-right corner, kept inside the player.
+    anchorBox = r;
+    const [dx, dy] = clampOffset(corner.dx, corner.dy);
+    host.style.top = Math.max(8, r.top + 12 + dy) + 'px';
+    host.style.right = Math.max(8, innerWidth - r.right + 12 + dx) + 'px';
     // Keep the menu within the player viewport on smaller screens.
     panel.style.maxWidth = Math.min(380, innerWidth - 24) + 'px';
+  }
+  // C2: drag the corner button anywhere over the player; Shift+arrows move it 16 px, Shift+Home puts it back.
+  // The place is remembered per site (only an offset, never the page address).
+  function clampOffset(dx, dy) {
+    const w = toggle.offsetWidth || 44, h = toggle.offsetHeight || 40;
+    return [Math.round(Math.min(Math.max(0, dx), Math.max(0, anchorBox.width - w - 24))),
+            Math.round(Math.min(Math.max(0, dy), Math.max(0, anchorBox.height - h - 24)))];
+  }
+  function saveCorner() {
+    [corner.dx, corner.dy] = clampOffset(corner.dx, corner.dy);
+    chrome.storage.local.set({[CORNER_KEY]: corner}).catch(() => {});
+  }
+  if (!MUSIC) {
+    toggle.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return;
+      drag = {x: event.clientX, y: event.clientY, dx: corner.dx, dy: corner.dy, moved: false};
+      toggle.setPointerCapture(event.pointerId);
+    });
+    toggle.addEventListener('pointermove', event => {
+      if (!drag) return;
+      const mx = event.clientX - drag.x, my = event.clientY - drag.y;
+      if (!drag.moved && Math.hypot(mx, my) < 5) return;  // a click, not a drag
+      if (!drag.moved) { drag.moved = true; panel.hidden = true; toggle.classList.add('dragging'); }
+      corner.dx = drag.dx - mx; corner.dy = drag.dy + my;
+      position();
+    });
+    const endDrag = () => {
+      if (!drag) return;
+      if (drag.moved) { saveCorner(); suppressClick = true; setTimeout(() => { suppressClick = false; }, 0); }
+      drag = null; toggle.classList.remove('dragging');
+    };
+    toggle.addEventListener('pointerup', endDrag);
+    toggle.addEventListener('pointercancel', endDrag);
+    toggle.addEventListener('click', event => { if (suppressClick) event.stopImmediatePropagation(); }, true);
+    toggle.addEventListener('keydown', event => {
+      if (!event.shiftKey) return;
+      const step = {ArrowLeft: [16, 0], ArrowRight: [-16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16]}[event.key];
+      if (event.key === 'Home') { corner.dx = corner.dy = 0; }
+      else if (step) { corner.dx += step[0]; corner.dy += step[1]; }
+      else return;
+      event.preventDefault();
+      saveCorner(); position();
+    });
+    chrome.storage.local.get(CORNER_KEY).then(value => {
+      if (value[CORNER_KEY]) { Object.assign(corner, value[CORNER_KEY]); position(); }
+    }).catch(() => {});
   }
   setInterval(position, 700);
   addEventListener('scroll', position, {passive:true});

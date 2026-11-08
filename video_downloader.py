@@ -33,8 +33,11 @@ def tool_options():
     root = Path(getattr(sys, '_MEIPASS', Path(__file__).parent))
     tools = root / 'tools'
     options = {'ffmpeg_location': str(tools)} if (tools / 'ffmpeg.exe').exists() else {}
-    if (tools / 'deno.exe').exists():
-        options['js_runtimes'] = {'deno': {'path': str(tools / 'deno.exe')}}
+    from media_runtime import deno_path
+    deno = deno_path()
+    options['js_runtimes'] = {'deno': {'path': str(deno)}} if deno else {}
+    # EJS ships in the verified archive/bundle; Deno must not fetch npm code.
+    options['remote_components'] = []
     return options
 
 
@@ -72,6 +75,8 @@ def fetch_video_formats(url):
     opts = {'quiet': True, 'no_warnings': True, 'noplaylist': True,
             'skip_download': True, 'socket_timeout': 20, **tool_options()}
     with yt_dlp.YoutubeDL(opts) as ydl:
+        from budget_http import budget_yt_dlp
+        budget_yt_dlp(ydl)
         info = ydl.extract_info(url, download=False)
         if not info or info.get('has_drm'):
             raise ValueError('Video unavailable')
@@ -101,9 +106,12 @@ def fetch_video_info(url: str) -> Optional[Dict[str, Any]]:
         "no_warnings": True,
         "extract_flat": "in_playlist",
         "skip_download": True,
+        **tool_options(),
     }
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            from budget_http import budget_yt_dlp
+            budget_yt_dlp(ydl)
             info = ydl.extract_info(url, download=False)
             if not info:
                 return None
@@ -138,6 +146,8 @@ class VideoDownloadTask:
         output_name: Optional[str] = None,
         section=None,
         audio=None,
+        http_headers=None,
+        stream=None,
     ):
         self.download_id = download_id
         self.url = url
@@ -151,6 +161,14 @@ class VideoDownloadTask:
         self.is_audio_only = is_audio_only or ("Ses" in quality)
         from music import validate_audio
         self.audio=validate_audio(audio)
+        self.stream = stream
+        self.http_headers = http_headers
+        if stream is not None:
+            from stream_media import stream_spec
+            self.stream, expected = stream_spec(url, stream.get('page_url'), stream.get('kind'))
+            if http_headers != expected:raise ValueError('Geçersiz medya başlıkları')
+            self.http_headers = expected
+            if section:raise ValueError('Genel akışta bölüm indirme desteklenmiyor.')
 
         self.progress_callback = progress_callback
         self.status_callback = status_callback
@@ -216,9 +234,10 @@ class VideoDownloadTask:
     def _tag_audio(self, path: Path, info: Dict[str, Any]) -> None:
         """ID3 tags and cover; the MP3 is complete, so a failure here is only logged."""
         from music import fetch_cover, write_tags
-        try:cover=fetch_cover(info)
-        except Exception as error:
-            logger.warning("Kapak resmi alınamadı: %s", error);cover=None
+        cover=None
+        if self.stream is None:
+            try:cover=fetch_cover(info)
+            except Exception as error:logger.warning("Kapak resmi alınamadı: %s", error)
         try:write_tags(path,info,self.audio['track'],cover)
         except Exception as error:logger.warning("Ses etiketleri yazılamadı: %s", error)
 
@@ -348,8 +367,18 @@ class VideoDownloadTask:
         try:
             from video_http import install_video_http_downloader
             install_video_http_downloader()
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(self.url, download=False)
+            if self.stream is not None:
+                from stream_media import StreamYoutubeDL
+                factory = lambda options: StreamYoutubeDL(options, self.http_headers)
+            else:factory = yt_dlp.YoutubeDL
+            with factory(ydl_opts) as ydl:
+                if self.stream is None:
+                    from budget_http import budget_yt_dlp
+                    budget_yt_dlp(ydl, self)
+                if self.stream is not None:
+                    from stream_media import extract_stream
+                    info = extract_stream(ydl, self.url, self.stream['kind'])
+                else:info = ydl.extract_info(self.url, download=False)
                 formats = info.get('requested_formats') or info.get('requested_downloads') or [info]
                 self._expected_total = sum(f.get('filesize') or f.get('filesize_approx') or 0 for f in formats)
                 if self.section:
@@ -374,7 +403,17 @@ class VideoDownloadTask:
                 if self.section:
                     from video_section import download_section
                     info=download_section(self,info,staging)
-                else:info = ydl.process_ie_result(info, download=True)
+                else:
+                    import origin_budget
+                    media_url = formats[0].get('url') or self.url
+                    with origin_budget.GLOBAL_BUDGET.reserve(media_url, self.connections,
+                            self.connections, self._cancel_flag.is_set) as reservation:
+                        self._origin_reservation = reservation
+                        ydl.params['concurrent_fragment_downloads'] = reservation.count
+                        try:
+                            info = ydl.process_ie_result(info, download=True)
+                        finally:
+                            self._origin_reservation = None
                 if info:
                     final_path = Path(ydl.prepare_filename(info))
                     for processed in info.get('requested_downloads', []):

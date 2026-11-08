@@ -1,0 +1,184 @@
+"""E8 · Küçük HUD (approved board Hud.dc.html): 250 px always-on-top glass card, dark on every desktop.
+Two chevrons drop at a speed-bound rate (amber and still when paused), speed + summary + percent, a 3 px bar.
+Hover or "Açık tut" widens it to 300 px and slides the action row open. No file list; never takes focus."""
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+
+from ui import motion, theme
+
+BG, LINE, TX, TX2, TX3 = QColor(11, 14, 13, 219), QColor(255, 255, 255, 20), '#EEF2EF', '#C2CBC6', '#8C9892'
+ACC, AMBER = '#6AA8FF', '#F2B84B'
+NARROW, WIDE = 250, 300
+
+
+class Chevrons(QWidget):
+    """Board .chev: two stacked chevrons, each dropping and fading in turn; period follows speed (8 / MB/sn,
+    0.35–1.6 s). Paused = amber and still."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(26, 26)
+        self.paused = False
+        self.t = 0.0
+        self._anim = motion.loop(self, 800, self._step)
+
+    def set_speed(self, mibs, paused):
+        self.paused = paused
+        period = int(1000 * max(0.35, min(1.6, 8 / mibs))) if mibs > 0 else 1000
+        if self._anim.duration() != period:
+            self._anim.setDuration(period)
+        if paused or not theme.animations_enabled():
+            self._anim.stop()
+            self.t = 0.0
+        elif self._anim.state() != self._anim.State.Running:
+            self._anim.start()
+        self.update()
+
+    def _step(self, v):
+        self.t = v
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor(AMBER if self.paused else ACC)
+        u = 20 / 24
+        ox, oy = 3, 3
+        for i, y0 in enumerate((6, 13)):
+            phase = (self.t - 0.2 * i) % 1.0 if self._anim.state() == self._anim.State.Running else 0.0
+            dy = 3 * phase  # drop a little, then snap back
+            c = QColor(color)
+            c.setAlphaF(1.0 - 0.55 * phase)
+            p.setPen(QPen(c, 2.8 * u, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            path = QPainterPath(QPointF(ox + 6 * u, oy + (y0 + dy) * u))
+            path.lineTo(ox + 12 * u, oy + (y0 + 5 + dy) * u)
+            path.lineTo(ox + 18 * u, oy + (y0 + dy) * u)
+            p.drawPath(path)
+
+
+class Hud(QWidget):
+    toggle_pause = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
+                            | Qt.WindowType.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setFixedWidth(NARROW)
+        self.pinned = self.hovered = False
+        self.fraction, self.paused = 0.0, False
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        row = QHBoxLayout()
+        row.setContentsMargins(12, 10, 12, 10)
+        row.setSpacing(10)
+        self.chev = Chevrons()
+        row.addWidget(self.chev)
+        mid = QVBoxLayout()
+        mid.setSpacing(0)
+        self.speed = QLabel()
+        self.speed.setTextFormat(Qt.TextFormat.RichText)
+        self.sub = QLabel()
+        self.sub.setStyleSheet(f'color: {TX2}; font-size: 11px; background: transparent;')
+        mid.addWidget(self.speed)
+        mid.addWidget(self.sub)
+        row.addLayout(mid, 1)
+        self.pct = QLabel()
+        self.pct.setFont(theme.mono(13, True))
+        self.pct.setStyleSheet(f'color: {TX2}; background: transparent;')
+        row.addWidget(self.pct)
+        lay.addLayout(row)
+        self.more = QWidget()
+        acts = QHBoxLayout(self.more)
+        acts.setContentsMargins(12, 0, 12, 10)
+        acts.setSpacing(6)
+        self.pause_btn = self._hb('Duraklat', self.toggle_pause.emit)
+        self.pin_btn = self._hb('Açık tut', self.toggle_pin)
+        self.eta = QLabel()
+        self.eta.setFont(theme.mono(11))
+        self.eta.setStyleSheet(f'color: {TX2}; background: transparent;')
+        acts.addWidget(self.pause_btn)
+        acts.addWidget(self.pin_btn)
+        acts.addStretch(1)
+        acts.addWidget(self.eta)
+        self.more.setMaximumHeight(0)
+        lay.addWidget(self.more)
+        lay.addSpacing(3)  # the bar is painted into these 3 px
+
+    @staticmethod
+    def _hb(text, slot):
+        b = QPushButton(text)
+        b.setObjectName('hudBtn')
+        b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        b.setStyleSheet(
+            'QPushButton#hudBtn { border: 1px solid rgba(255,255,255,0.10); background: rgba(255,255,255,0.04);'
+            f' color: {TX}; border-radius: 14px; min-height: 28px; padding: 0 10px; font-size: 11.5px;'
+            ' font-weight: 600; }'
+            ' QPushButton#hudBtn:hover { background: rgba(255,255,255,0.10); border-color: rgba(255,255,255,0.22); }'
+            f' QPushButton#hudBtn:focus {{ outline: none; border: 2px solid {ACC}; }}')
+        b.clicked.connect(slot)
+        return b
+
+    # ---- data ----
+    def show_state(self, mibs, active, waiting, fraction, eta_s, paused):
+        self.paused, self.fraction = paused, fraction
+        self.chev.set_speed(mibs, paused)
+        shown = 0.0 if paused else mibs
+        self.speed.setText(f"<span style='font-family:\"{theme.MONO}\"; font-size:18px; font-weight:700; color:{TX}'>"
+                           f"{shown:.1f}</span><span style='font-size:10.5px; font-weight:600; color:{TX3}'>"
+                           f"&nbsp;MB/sn</span>")
+        self.sub.setText(f'Duraklatıldı · {active + waiting} dosya' if paused
+                         else f'{active} indiriliyor · {waiting} sırada')
+        self.pct.setText(f'{int(fraction * 100)}%')
+        self.eta.setText('—' if paused or eta_s is None else f'{int(eta_s) // 60}:{int(eta_s) % 60:02d} kaldı')
+        self.pause_btn.setText('Devam et' if paused else 'Duraklat')
+        self.update()
+
+    # ---- expand / collapse ----
+    def _expand(self, on):
+        start_w, start_h = self.width(), self.more.maximumHeight()
+        end_w, end_h = (WIDE, self.more.sizeHint().height()) if on else (NARROW, 0)
+        right = self.geometry().right()
+
+        def step(v):
+            self.setFixedWidth(round(start_w + (end_w - start_w) * v))
+            self.more.setMaximumHeight(round(start_h + (end_h - start_h) * v))
+            self.move(right - self.width() + 1, self.y())  # grow leftwards, stay pinned to the screen edge
+            self.adjustSize()
+        motion.animate(self, 0.0, 1.0, 260, step)
+
+    def toggle_pin(self):
+        self.pinned = not self.pinned
+        self.pin_btn.setText('Sabitlemeyi kaldır' if self.pinned else 'Açık tut')
+        if not self.hovered:
+            self._expand(self.pinned)
+
+    def enterEvent(self, e):
+        self.hovered = True
+        if not self.pinned:
+            self._expand(True)
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self.hovered = False
+        if not self.pinned:
+            self._expand(False)
+        super().leaveEvent(e)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        clip = QPainterPath()
+        clip.addRoundedRect(r, 14, 14)
+        p.fillPath(clip, BG)
+        p.setClipPath(clip)
+        bar = QRectF(0, self.height() - 3, self.width(), 3)
+        p.fillRect(bar, QColor(255, 255, 255, 26))
+        p.fillRect(QRectF(0, bar.y(), self.width() * self.fraction, 3), QColor(AMBER if self.paused else ACC))
+        p.setClipping(False)
+        p.setPen(QPen(LINE, 1))
+        p.drawPath(clip)

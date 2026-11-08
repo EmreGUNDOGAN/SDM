@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SDM Browser Integration",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Video üzerinde kalite seçimi ve SDM ile indirme.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAizFyPXdzwyOpPaXh4WKcJ+E+sf6/EHrXkipJvvYu5kfWyWMjR3b4S7ZrfQhz3D2oZ83DQYSd3M1uPT3oA1U3CX5uYZIeCMuHpc7lV0qwj3pPWX1X9Bed/HMKQ5eExVS/6xQDVygaDJDvJG8282RnU9RUnOjhs+b4tSnAAJtYDtOxt4S30nWpWnpGYTq/AmKmVOjXmL75zRjH2p0yApfZ5s8wqKg9SG7ErM+ya6VlFFNqx3r5MRYvxK5l1OeruJM6f1Wxr8aEYBKsjFnsvwiVjE4ACp7mWlt/ks3Wboxl/blRjlHqWDr96kxaW48+LX2QfhQbtXKR6r4uM9amfsom4QIDAQAB",
   "permissions": [
@@ -11,10 +11,12 @@
     "storage",
     "tabs",
     "activeTab",
-    "scripting"
+    "scripting",
+    "webRequest"
   ],
   "host_permissions": [
-    "http://127.0.0.1/*"
+    "http://127.0.0.1/*",
+    "<all_urls>"
   ],
   "background": {
     "service_worker": "background.js"
@@ -30,17 +32,9 @@
   "content_scripts": [
     {
       "matches": [
-        "*://*.youtube.com/*",
-        "*://*.vimeo.com/*",
-        "*://*.dailymotion.com/*",
-        "*://*.tiktok.com/*",
-        "*://*.instagram.com/*",
-        "*://*.x.com/*",
-        "*://*.twitter.com/*",
-        "*://*.facebook.com/*",
-        "*://*.twitch.tv/*",
-        "*://*.soundcloud.com/*"
+        "<all_urls>"
       ],
+      "all_frames": true,
       "js": [
         "content.js"
       ],
@@ -53,16 +47,7 @@
         "fonts/*.ttf"
       ],
       "matches": [
-        "*://*.youtube.com/*",
-        "*://*.vimeo.com/*",
-        "*://*.dailymotion.com/*",
-        "*://*.tiktok.com/*",
-        "*://*.instagram.com/*",
-        "*://*.x.com/*",
-        "*://*.twitter.com/*",
-        "*://*.facebook.com/*",
-        "*://*.twitch.tv/*",
-        "*://*.soundcloud.com/*"
+        "<all_urls>"
       ]
     }
   ]

@@ -1,4 +1,6 @@
 const HOST = 'com.sdm.bridge';
+importScripts('scan.js');  // collectPageLinks/groupLinks for the corner menu's "Sayfayı tara"
+chrome.action.setBadgeBackgroundColor({color: '#1F63D6'});
 let connection;
 let connecting;
 
@@ -37,7 +39,108 @@ async function request(path, body) {
   return result;
 }
 
+// Known sites use the page address flow; any other page downloads the media its tab loaded.
+const KNOWN_SITES = /^https?:\/\/(?:[^/]+\.)?(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|tiktok\.com|instagram\.com|x\.com|twitter\.com|facebook\.com|twitch\.tv|soundcloud\.com)(?:\/|$)/i;
+
+// IDM-style capture: stream and video responses each tab loaded. Kept in
+// storage.session so a sleeping service worker still knows them. Only
+// addresses are kept; no cookies or response bodies are read.
+const MEDIA_LIMIT = 20, MIN_FILE_BYTES = 1024 * 1024;
+function mediaKind(url, type) {
+  let path;
+  try { path = new URL(url).pathname.toLowerCase(); } catch { return null; }
+  type = (type || '').split(';')[0].trim().toLowerCase();
+  // Stream segments often arrive as video/* without a size; the playlist is what SDM needs.
+  if (/\.(ts|m4s|m4f|m4v_seg)$/.test(path) || ['video/mp2t', 'video/iso.segment'].includes(type)) return null;
+  if (type.includes('mpegurl') || path.endsWith('.m3u8')) return 'hls';
+  if (type === 'application/dash+xml' || path.endsWith('.mpd')) return 'dash';
+  if (type.startsWith('video/') || /\.(mp4|webm|mkv|mov|m4v)$/.test(path)) return 'file';
+  return null;  // segments (.ts/.m4s), audio and everything else
+}
+function header(details, name) {
+  return details.responseHeaders?.find(item => item.name.toLowerCase() === name)?.value || '';
+}
+let mediaWrites = Promise.resolve();
+function updateTab(tabId, change) {
+  const key = 'tab' + tabId;
+  mediaWrites = mediaWrites.then(async () => {
+    const stored = (await chrome.storage.session.get(key))[key] || {media: [], frames: {}};
+    const next = change(stored);
+    if (next) await chrome.storage.session.set({[key]: next});
+  }).catch(() => {});
+  return mediaWrites;
+}
+async function tabMedia(tabId) {
+  await mediaWrites;
+  const key = 'tab' + tabId;
+  return (await chrome.storage.session.get(key))[key] || {media: [], frames: {}};
+}
+function forgetTab(tabId) {
+  mediaWrites = mediaWrites.then(() => chrome.storage.session.remove('tab' + tabId)).catch(() => {});
+  chrome.action.setBadgeText({tabId, text: ''}).catch(() => {});  // the tab may already be closed
+}
+if (chrome.webRequest?.onHeadersReceived) chrome.webRequest.onHeadersReceived.addListener(details => {
+  if (details.tabId < 0 || details.statusCode >= 400 || details.url.startsWith('http://127.0.0.1:49282/')) return;
+  const kind = mediaKind(details.url, header(details, 'content-type'));
+  if (!kind) return;
+  // Range replies carry the full size after '/'; small files are previews or ads.
+  const size = Number(header(details, 'content-range').split('/')[1] || header(details, 'content-length')) || 0;
+  if (kind === 'file' && size && size < MIN_FILE_BYTES) return;
+  updateTab(details.tabId, stored => {
+    if (stored.media.length >= MEDIA_LIMIT || stored.media.some(item => item.url === details.url)) return null;
+    stored.media.push({url: details.url, kind, size, frameId: details.frameId});
+    chrome.tabs.sendMessage(details.tabId, {type: 'sdm-media'}).catch(() => {});
+    // Board E12: the toolbar icon shows how many media this tab has (only a count, never an address).
+    chrome.action.setBadgeText({tabId: details.tabId, text: String(stored.media.length)}).catch(() => {});
+    return stored;
+  });
+}, {urls: ['<all_urls>'], types: ['media', 'xmlhttprequest', 'other']}, ['responseHeaders']);
+chrome.tabs.onRemoved.addListener(forgetTab);
+chrome.tabs.onUpdated.addListener((tabId, change) => { if (change.url) forgetTab(tabId); });
+
+// The first stream is the master playlist; the frame that asks is preferred.
+async function streamRequest(message, sender) {
+  const stored = await tabMedia(sender.tab.id);
+  const rank = {hls: 0, dash: 1, file: 2};
+  const item = [...stored.media].sort((a, b) => (b.frameId === sender.frameId) - (a.frameId === sender.frameId)
+    || rank[a.kind] - rank[b.kind] || b.size - a.size)[0];
+  if (!item) throw new Error('Bu sayfada indirilebilir video bulunamadı. Videoyu oynatıp tekrar dene.');
+  // Referer is the document that loaded the stream: embedded players check their own address.
+  const web = url => /^https?:\/\//i.test(url || '') ? url : '';
+  const page = web(item.frameId === sender.frameId ? sender.url : stored.frames[item.frameId]) || web(sender.tab.url);
+  if (!page) throw new Error('Geçersiz sayfa');
+  const body = {media_url: item.url, page_url: page, kind: item.kind, title: (sender.tab.title || 'Video').slice(0, 240)};
+  if (message.type === 'stream-download') Object.assign(body, {height: Number.isInteger(message.height) ? message.height : 0,
+    audio: message.audio === true, filesize: message.filesize || 0});
+  return request('/' + message.type, body);
+}
+
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (sender.tab && sender.id === chrome.runtime.id && message.type === 'bypass') {
+    try { if (/^https?:\/\//i.test(message.url)) bypassed.set(new URL(message.url).href, Date.now()); } catch { /* not a URL */ }
+    return;
+  }
+  if (sender.tab && sender.id === chrome.runtime.id && message.type === 'stream-state') {
+    const tabId = sender.tab.id;
+    updateTab(tabId, stored => { stored.frames[sender.frameId] = sender.url; return stored; })
+      .then(() => tabMedia(tabId)).then(stored => respond({result: {media: stored.media.length}}));
+    return true;
+  }
+  if (sender.tab && sender.id === chrome.runtime.id && message.type === 'scan-page') {
+    // Corner menu "Sayfayı tara": the popup's scan, every type but images, opened in SDM's batch window.
+    chrome.scripting.executeScript({target: {tabId: sender.tab.id}, func: collectPageLinks})
+      .then(([found]) => {
+        const groups = groupLinks(found?.result || [], sender.tab.url);
+        const urls = selectedLinks(groups, SCAN_TYPES.map(([type]) => type).filter(type => type !== 'Resim'));
+        if (!urls.length) throw new Error('Bu sayfada indirilebilir dosya bulunamadı.');
+        return request('/batch', {urls, source_url: sender.tab.url});
+      }).then(result => respond({result})).catch(error => respond({error: error.message}));
+    return true;
+  }
+  if (sender.tab && sender.id === chrome.runtime.id && ['stream-formats', 'stream-download'].includes(message.type)) {
+    streamRequest(message, sender).then(result => respond({result})).catch(error => respond({error: error.message}));
+    return true;
+  }
   if (sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('')) && message.type === 'extension-refresh') {
     verifyExtensionFiles().then(result => {
       respond({result});
@@ -105,8 +208,43 @@ async function waitDecision(ticket) {
   }
   throw new Error('Seçim zaman aşımına uğradı');
 }
-if (chrome.downloads?.onCreated) chrome.downloads.onCreated.addListener(item => {
-  if (item.state !== 'in_progress' || !/^https?:\/\//i.test(item.finalUrl || item.url)) return;
+// Alt+click on a link leaves that download to the browser (content script reports it on mousedown).
+const bypassed = new Map();
+function isBypassed(item) {
+  const now = Date.now();
+  for (const [url, time] of bypassed) if (now - time > 10000) bypassed.delete(url);
+  return bypassed.has(item.url) || bypassed.has(item.finalUrl);
+}
+
+// Chromium: decide before a file name (or Save As) is chosen, so a captured download never shows up.
+// suggest() must be called on every path, or the browser download waits forever.
+if (chrome.downloads?.onDeterminingFilename) chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+  if (!/^https?:\/\//i.test(item.finalUrl || item.url) || isBypassed(item)) { suggest(); return; }
+  (async () => {
+    let keep = true;
+    try {
+      const tab = (await chrome.tabs.query({active:true,lastFocusedWindow:true}))[0];
+      const source = item.referrer || tab?.url || '';
+      if (excluded(source,['canva.com']) || excluded(item.finalUrl || item.url,['canva.com'])) return;
+      capturing.add(item.id);
+      const settings = await request('/settings', {});
+      if (!settings.capture || excluded(source,settings.excluded_sites || []) || excluded(tab?.url,settings.excluded_sites || [])) return;
+      const ext = (item.filename || new URL(item.url).pathname).split('.').pop().toLowerCase();
+      if (settings.capture_extensions?.length && !settings.capture_extensions.includes(ext)) return;
+      const result = await request('/file', {url:item.finalUrl || item.url, source_url:source,filename:item.filename});
+      keep = await waitDecision(result.ticket) === 'browser';
+    } catch { keep = true; /* SDM unreachable or refused: the browser keeps the download */ }
+    finally {
+      capturing.delete(item.id);
+      if (keep) suggest();
+      else { try { await chrome.downloads.cancel(item.id); await chrome.downloads.erase({id:item.id}); } catch { /* already gone */ } }
+    }
+  })();
+  return true;
+});
+
+else if (chrome.downloads?.onCreated) chrome.downloads.onCreated.addListener(item => {
+  if (item.state !== 'in_progress' || !/^https?:\/\//i.test(item.finalUrl || item.url) || isBypassed(item)) return;
   (async () => {
     let paused = false;
     try {
@@ -152,13 +290,17 @@ chrome.contextMenus.onClicked.addListener(async (info,tab)=>{
     }
     if(info.menuItemId!=='sdm-download') return;
     const page=info.pageUrl || tab.url;
-    const supported=/^https?:\/\/(?:[^/]+\.)?(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|tiktok\.com|instagram\.com|x\.com|twitter\.com|facebook\.com|twitch\.tv|soundcloud\.com)(?:\/|$)/i.test(page);
-    if(supported && info.mediaType) {
-      await chrome.tabs.sendMessage(tab.id,{type:'sdm-open-picker'});
+    // An embedded player counts by its own frame address (a YouTube embed on any page).
+    const supported=KNOWN_SITES.test(info.frameUrl || page);
+    // Other sites: a player's src is usually blob:, so open the picker on the captured stream.
+    const streamed=!supported && info.mediaType==='video' && (await tabMedia(tab.id)).media.length>0;
+    if(info.mediaType && (supported || streamed)) {
+      // Every frame runs content.js; only the clicked one opens its picker.
+      await chrome.tabs.sendMessage(tab.id,{type:'sdm-open-picker'},{frameId:info.frameId||0});
     } else {
       await request('/file',{url:info.linkUrl || info.srcUrl,source_url:page});
     }
   } catch(error) {
-    try {await chrome.tabs.sendMessage(tab.id,{type:'sdm-error',message:error.message});} catch {}
+    try {await chrome.tabs.sendMessage(tab.id,{type:'sdm-error',message:error.message},{frameId:info.frameId||0});} catch {}
   }
 });
