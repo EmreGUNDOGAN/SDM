@@ -1,11 +1,11 @@
 """Fetch only a supported media time range with cancellable FFmpeg."""
+from contextlib import contextmanager
 import json
 import math
 import subprocess
 import threading
 import time
 from pathlib import Path
-import requests
 from utils import clean_filename
 
 def parse_time(text):
@@ -22,6 +22,27 @@ def validate_section(section,duration=None):
     if type(exact) is not bool:raise ValueError('Kesim seçimi geçersiz.')
     if duration is not None and (not math.isfinite(duration) or duration<=0 or start>=duration or end>duration):raise ValueError('Seçilen aralık video süresini aşıyor veya süre bilinmiyor.')
     return dict(start=start,end=end,exact=exact)
+
+
+@contextmanager
+def _input_budget(task,streams):
+    """Budget probes and all FFmpeg inputs while preserving section cancellation."""
+    from budget_http import budget_session
+    import origin_budget
+    try:
+        # Probe before reserving all inputs, or the probe may wait on our own credits.
+        with budget_session(task.connections, task._cancel_flag.is_set) as session:
+            for stream in streams:
+                if stream.get('protocol') in ('http','https'):
+                    headers=dict(stream.get('http_headers') or {},Range='bytes=0-0')
+                    with session.get(stream['url'],headers=headers,stream=True,timeout=(10,15)) as response:
+                        if response.status_code!=206:raise ValueError('Kaynak aralıklı erişimi desteklemiyor; önce tam indirip Araçlar’dan kesebilirsiniz.')
+        with origin_budget.GLOBAL_BUDGET.reserve_streams(
+                [stream['url'] for stream in streams], task.connections, task._cancel_flag.is_set):
+            if task._cancel_flag.is_set():raise origin_budget.BudgetCancelled('Bağlantı izni bekleme iptal edildi')
+            yield
+    except origin_budget.BudgetCancelled as error:
+        raise RuntimeError('Bölüm indirme duraklatıldı' if task._paused else 'Bölüm indirme iptal edildi') from error
 
 def download_section(task,info,staging):
     """Download [start,end) in resumable, stream-copied parts.
@@ -52,9 +73,6 @@ def download_section(task,info,staging):
         protocol=stream.get('protocol','')
         if protocol not in ('http','https','m3u8_native','m3u8'):raise ValueError('Bu kaynak bölüm indirmeyi desteklemiyor.')
         headers=dict(stream.get('http_headers') or {})
-        if protocol in ('http','https'):
-            with requests.get(stream['url'],headers=dict(headers,Range='bytes=0-0'),stream=True,timeout=(10,15)) as response:
-                if response.status_code!=206:raise ValueError('Kaynak aralıklı erişimi desteklemiyor; önce tam indirip Araçlar’dan kesebilirsiniz.')
         inputs.append((stream['url'],''.join(f'{k}: {v}\r\n' for k,v in headers.items())))
     video=next((i for i,s in enumerate(streams) if s.get('vcodec')!='none'),None)
     audio=next((i for i,s in enumerate(streams) if s.get('acodec')!='none'),None)
@@ -75,7 +93,8 @@ def download_section(task,info,staging):
         if audio is not None:args+=['-map',f'{audio}:a:0']
         args+=['-copyts','-start_at_zero','-to',str(until),'-c','copy','-progress','pipe:1',str(part)]
         done=sum(p['duration'] for p in parts)
-        stopped=_run_part(task,args,staging,part,parts,done,until-start,approx,position)
+        with _input_budget(task,streams):
+            stopped=_run_part(task,args,staging,part,parts,done,until-start,approx,position)
         if stopped and not task._paused:
             _clear_parts(staging);raise RuntimeError('Bölüm indirme iptal edildi')
         piece=_finish_part(ffmpeg,ffprobe,part,position,until,stopped) if part.exists() and part.stat().st_size else None
