@@ -106,6 +106,7 @@ class DownloadTask:
         metadata_callback: Optional[Callable[[int, str, str, int, str], None]] = None,
         resume_legacy_parts: bool = False,
         headers_ref: Optional[str] = None,
+        preserve_server_date: bool = False,
     ):
         self.download_id = download_id
         self.resume_legacy_parts = resume_legacy_parts
@@ -115,6 +116,7 @@ class DownloadTask:
         self.num_connections = max(1, min(32, num_connections))
         self.headers = headers or {}
         self.headers_ref = headers_ref
+        self.preserve_server_date = preserve_server_date
         self._private_request = headers_ref is not None or self._drive_url is not None
         self.speed_limit_kbs = speed_limit_kbs
 
@@ -663,6 +665,9 @@ class DownloadTask:
                 return
             self.storage.close()
             if not self._cancel_event.is_set():
+                if self.preserve_server_date:
+                    from download_dates import apply_server_date
+                    apply_server_date(self.storage.path, self.source.get('last_modified'))
                 os.replace(self.storage.path, self.dest_path)
 
     def _verification_started(self):

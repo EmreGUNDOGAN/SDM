@@ -131,7 +131,8 @@ class _Task(DownloadTask):
         self.limiter.configure_bps(record.speed_limit)
         super().__init__(record.did, record.url, record.path, record.layout_connections or record.connections,
                          headers=dict(record.headers), progress_callback=self._durable_progress,
-                         headers_ref=record.headers_ref)
+                         headers_ref=record.headers_ref,
+                         preserve_server_date=adapter.settings['preserve_server_date'])
 
     def _consume_limits(self, size):
         self.limiter.consume(size, self._stopped)
@@ -792,6 +793,12 @@ class EngineAdapter:
                 record.restart = False
                 self._save_settings(record)
             task._run()
+            if task.status == 'Tamamlandı' and self.settings.get('auto_extract'):
+                from archive_tools import extract_completed
+                try:
+                    extract_completed(task.dest_path, self.settings, task._stopped)
+                except Exception:
+                    logger.warning('Arşiv çıkarma tamamlanamadı; indirilen dosya korundu.')
         except Exception as error:
             task.status = 'Hata'
             task.error_code = self._code(None, error).value

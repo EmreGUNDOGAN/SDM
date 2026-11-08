@@ -50,6 +50,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "hud_position": [],
     "hud_text_size": "normal",
     "duplicate_warning": True,
+    "preserve_server_date": False,
+    "torrent_port": 0,
     "disk_check": True,
     "shutdown_after_queue": False,
     "visible_columns": ['filename', 'size', 'progress', 'speed', 'eta', 'status'],
@@ -76,6 +78,15 @@ def normalize_download_settings(data):
     if not isinstance(data, dict):
         raise ValueError('Ayar dosyası geçersiz.')
     result = copy.deepcopy(data)
+    if 'auto_extract' in result and type(result['auto_extract']) is not bool:
+        raise ValueError('Geçersiz otomatik arşiv ayarı.')
+    if 'extract_dir' in result and (not isinstance(result['extract_dir'], str) or '\0' in result['extract_dir']):
+        raise ValueError('Geçersiz arşiv klasörü.')
+    if 'preserve_server_date' in result and type(result['preserve_server_date']) is not bool:
+        raise ValueError('Geçersiz sunucu tarihi ayarı.')
+    if 'torrent_port' in result and (type(result['torrent_port']) is not int
+            or result['torrent_port'] != 0 and not 49152 <= result['torrent_port'] <= 65535):
+        raise ValueError('Geçersiz torrent bağlantı noktası.')
     if 'queue_end_action' not in result and 'shutdown_after_queue' in result:
         if type(result['shutdown_after_queue']) is not bool:
             raise ValueError('Geçersiz kuyruk bitiş ayarı.')
