@@ -1,5 +1,17 @@
 # SDM Çalışma Kuralları (Kural Kitabı)
 
+## Son kullanıcı kararı — 2.0.0 PR ve Verify maliyeti
+
+- İlerleme bildirimleri %25 aralıklarla, kısa Biten / Düzeltme bekleyen / Yapman
+  gereken biçiminde verilir; aşağıdaki eski %10 bildirim aralığının yerini alır.
+- A3+A4+A6+A7 tek konu grubu, tek dal ve tek PR olarak tamamlanır; ara PR/push yok.
+- Dal yalnız iş tamamen bitip yerel doğrulama geçince gönderime hazırlanır.
+  Her push Verify başlatıp kullanıcının bilgisayarını meşgul eder; gereksiz tekrar yapılmaz.
+- Main'i dala birleştirmeden önce `git merge-tree --write-tree origin/main HEAD`
+  çalıştırılır. Yalnız gerçek çakışma varsa main merge edilir; rebase/force push yok.
+- Commit/push/PR işlemlerini kullanıcı çalıştırır; yardımcı doğrulanmış kaynak ve
+  hazır komut verir. Verify başlayınca bağlantı/commit verip durur, sonucu izlemez.
+
 Bu dosya SDM deposundaki bütün çalışmalar için geçerli kural kitabıdır.
 
 ## Başlamadan önce

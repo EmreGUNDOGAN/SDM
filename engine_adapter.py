@@ -22,6 +22,7 @@ from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 import requests
+import google_drive
 from urllib3.exceptions import ProtocolError
 
 import engine_contract as c
@@ -29,12 +30,14 @@ from budget_http import budget_session
 from database import DownloadDatabase
 from download_engine import DownloadTask
 from download_checkpoint import checkpoint_path
+from download_storage import data_path, recoverable_final
 from file_removal import pending_delete
 import origin_budget
 import secret_headers
 from transfer_control import GLOBAL_LIMITER, TransferLimiter
 from queue_rules import default_queue, scheduled_active, validate_queues
-from utils import clean_filename, extract_filename_from_url, get_category_by_extension
+from utils import (DEFAULT_SETTINGS, clean_filename, extract_filename_from_url, get_category_by_extension,
+                   normalize_download_settings, download_folder_for)
 
 logger = logging.getLogger('SDM.EngineAdapter')
 
@@ -73,6 +76,9 @@ def _url(value):
 
 def _public_url(value):
     parsed = _url(value)
+    drive = google_drive.share_url(value)
+    if drive is not None:
+        return drive
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, '', ''))
 
 
@@ -94,13 +100,13 @@ class _SafeBody:
         except Exception:
             self.raw.close()
             raise ProtocolError('Aktarım bağlantısı kesildi') from None
-        self.task.limiter.consume(len(data or b''), self.task._stopped)
+        self.task._consume_limits(len(data or b''))
         return data
 
     def stream(self, *args, **kwargs):
         try:
             for data in self.raw.stream(*args, **kwargs):
-                self.task.limiter.consume(len(data), self.task._stopped)
+                self.task._consume_limits(len(data))
                 yield data
         except Exception:
             raise ProtocolError('Aktarım bağlantısı kesildi') from None
@@ -121,11 +127,15 @@ class _Task(DownloadTask):
         self.validators = {}
         self.worker_slots = threading.Condition()
         self.workers_open = 0
-        self.limiter = TransferLimiter()
+        self.limiter = TransferLimiter(adapter._limits_enabled)
         self.limiter.configure_bps(record.speed_limit)
         super().__init__(record.did, record.url, record.path, record.layout_connections or record.connections,
                          headers=dict(record.headers), progress_callback=self._durable_progress,
                          headers_ref=record.headers_ref)
+
+    def _consume_limits(self, size):
+        self.limiter.consume(size, self._stopped)
+        self.adapter.queue_limiters[self.record.queue].consume(size, self._stopped)
 
     def _transport(self, event, origin):
         with self.observe_lock:
@@ -140,7 +150,7 @@ class _Task(DownloadTask):
                                               else c.SegmentState.ACTIVE, None)
 
     def _create_session(self):
-        session = budget_session(self.num_connections, self._stopped,
+        session = budget_session(self.record.connections, self._stopped,
                                  lambda: self.origin_reservation,
                                  lambda: self._received_remote_byte, self._transport,
                                  headers_ref=lambda: self.headers_ref)
@@ -160,11 +170,26 @@ class _Task(DownloadTask):
             adapter.send = safe_send
         return session
 
+    def _connection_target(self):
+        return self.record.connections
+
     def inspect_remote_file(self):
+        row = self.adapter.database.get_download(self.record.did)
+        if row is not None:
+            from download_integrity import stored_source
+            try:
+                self.saved_source = stored_source(json.loads(row.get('source_json') or '{}'))
+            except (ValueError, TypeError):
+                self.error_code = c.ErrorCode.RESUME_STATE_INVALID.value
+                self.error_message = MESSAGES[c.ErrorCode.RESUME_STATE_INVALID]
+                return False
         result = super().inspect_remote_file()
         if result:
             self.adapter._probed(self.record, self)
         return result
+
+    def _verification_started(self):
+        self.adapter._phase(self.record, self, c.State.VERIFYING)
 
     def _download_segment(self, segment):
         self.local.segment = segment.index
@@ -264,11 +289,22 @@ class _Record:
 
 
 class EngineAdapter:
-    def __init__(self, database=None, max_concurrent=3, clock=time.monotonic, queues=None):
+    def __init__(self, database=None, max_concurrent=3, clock=time.monotonic, queues=None,
+                 settings=None, idle_reader=None):
         self.database = database or DownloadDatabase()
         self.max_concurrent = max(1, int(max_concurrent))
         self.clock = clock
-        self.queues = {q['name']: q for q in validate_queues(queues or [default_queue()])}
+        self.settings = normalize_download_settings(dict(DEFAULT_SETTINGS, **(settings or {})))
+        self.queues = {q['name']: q for q in validate_queues(queues or self.settings['queues'])}
+        from user_activity import idle_seconds
+        self.idle_reader = idle_reader or idle_seconds
+        self.queue_limiters = {}
+        for queue in self.queues.values():
+            limiter = TransferLimiter(self._limits_enabled)
+            limiter.configure(queue['speed_limit_kbs'])
+            self.queue_limiters[queue['name']] = limiter
+        if settings is not None:
+            self._configure_global_limit()
         self.condition = threading.Condition(threading.RLock())
         self.records = {}
         self.views = {}
@@ -286,6 +322,35 @@ class EngineAdapter:
         self.thread = threading.Thread(target=self._loop, name='SDM-EngineAdapter', daemon=True)
         self.thread.start()
 
+    def _limits_enabled(self):
+        if not self.settings['limit_only_when_active']:
+            return True
+        try:
+            idle = self.idle_reader()
+            return idle is None or not math.isfinite(idle) or idle < self.settings['idle_threshold_seconds']
+        except Exception:
+            return True
+
+    def _configure_global_limit(self):
+        rate = self.settings['speed_limit_kbs']
+        if self.settings.get('relax_mode'):
+            rate = min(rate or self.settings['relax_limit_kbs'], self.settings['relax_limit_kbs'])
+        GLOBAL_LIMITER.enabled = self._limits_enabled
+        GLOBAL_LIMITER.configure(rate)
+
+    def apply_settings(self, settings):
+        normalized = normalize_download_settings(dict(DEFAULT_SETTINGS, **settings))
+        queues = {q['name']:q for q in normalized['queues']}
+        with self.condition:
+            if any(record.queue not in queues for record in self.records.values()):
+                raise ValueError('Görev içeren kuyruk kaldırılamaz.')
+            self.settings, self.queues = normalized, queues
+            for name, queue in queues.items():
+                limiter = self.queue_limiters.setdefault(name, TransferLimiter(self._limits_enabled))
+                limiter.configure(queue['speed_limit_kbs'])
+            self._configure_global_limit()
+            self.condition.notify_all()
+
     def _restore(self):
         reverse = {value: key for key, value in LEGACY.items()}
         for row in self.database.get_all_downloads():
@@ -299,13 +364,20 @@ class EngineAdapter:
             record.connections = options.get('connections', record.connections)
             record.speed_limit = options.get('speed_limit', 0)
             record.keep_parts = options.get('keep_parts', False)
+            record.restart = bool(options.get('restart_pending', False))
             record.refresh_required = bool(options.get('refresh_required') or row.get('headers') not in ('{}', '', None)
                                            or urlsplit(row['url']).query)
             record.done, record.total = row['downloaded_bytes'], row['filesize'] or None
             record.state = reverse.get(row['status'], c.State.PAUSED)
             if record.state not in (c.State.FINISHED, c.State.CANCELLED):
                 record.state = c.State.PAUSED
-            if record.refresh_required and (record.state == c.State.PAUSED or record.state == c.State.CANCELLED and record.keep_parts):
+                if options.get('integrity_failure') in (c.ErrorCode.SOURCE_CHANGED.value, c.ErrorCode.CHECKSUM_MISMATCH.value):
+                    record.error = c.ErrorCode(options['integrity_failure'])
+                    record.state = c.State.FAILED
+                    record.run_id = max(1, int(options.get('failed_run_id', 1)))
+                    record.next_action = (c.NextAction.CONFIRM_RESTART if record.error == c.ErrorCode.SOURCE_CHANGED
+                                          else c.NextAction.RETRY)
+            if record.refresh_required and record.error is None and (record.state == c.State.PAUSED or record.state == c.State.CANCELLED and record.keep_parts):
                 record.state, record.error, record.next_action = c.State.FAILED, c.ErrorCode.LINK_EXPIRED, c.NextAction.CHANGE_URL
             self.records[record.did] = record
             self.views[record.did] = self._view(record)
@@ -355,7 +427,10 @@ class EngineAdapter:
             name = command.file_name or extract_filename_from_url(command.url)
             if not isinstance(name, str) or clean_filename(name) != name or not name or Path(name).name != name:
                 raise ValueError()
-            path = Path(command.folder).absolute() / name
+            folder = Path(command.folder).expanduser().absolute()
+            if folder == Path(self.settings['download_dir']).expanduser().absolute():
+                folder = download_folder_for(name, self.settings)
+            path = folder / name
             if any(r.path == path for r in self.records.values()):
                 raise ValueError()
             reference = self._claim_headers(reference, _url(command.url).hostname)
@@ -399,7 +474,7 @@ class EngineAdapter:
             record.seq = 0
             record.terminal = False
             record.wanted = True
-            record.restart = restart
+            record.restart = restart or record.error == c.ErrorCode.CHECKSUM_MISMATCH or record.restart
             record.error = None
             record.next_action = c.NextAction.NONE
             record.state = c.State.QUEUED
@@ -433,6 +508,14 @@ class EngineAdapter:
             self.actions.append((record, lambda: self._save_preferences(record)))
             if record.task:
                 record.task.limiter.configure_bps(command.bytes_per_sec)
+            return c.Reply(True, did)
+        if isinstance(command, c.SetQueue):
+            if not isinstance(command.queue, str) or command.queue not in self.queues:
+                raise ValueError()
+            record.queue = command.queue
+            if did in self.views:  # the shown queue follows at once; seq stays (nothing was published)
+                self.views[did] = replace(self.views[did], queue=command.queue)
+            self.actions.append((record, lambda: self.database.set_queue(record.did, command.queue)))
             return c.Reply(True, did)
         if isinstance(command, c.ChangeUrl):
             if not record.terminal or record.state == c.State.FINISHED or record.state == c.State.CANCELLED and not record.keep_parts:
@@ -576,7 +659,10 @@ class EngineAdapter:
         options = json.loads(row.get('options_json') or '{}')
         options['adapter'] = dict(connections=record.connections,
                                   speed_limit=record.speed_limit, keep_parts=record.keep_parts,
-                                  refresh_required=record.refresh_required)
+                                  refresh_required=record.refresh_required,
+                                  integrity_failure=record.error.value if record.error in (
+                                      c.ErrorCode.SOURCE_CHANGED, c.ErrorCode.CHECKSUM_MISMATCH) else None,
+                                  failed_run_id=record.run_id, restart_pending=record.restart)
         return options
 
     def _probed(self, record, task):
@@ -585,6 +671,7 @@ class EngineAdapter:
                 return
         self.database.update_download_metadata(record.did, task.dest_path.name, str(task.dest_path),
                                                task.filesize, get_category_by_extension(task.dest_path.name))
+        self.database.set_source_metadata(record.did, task.source)
         with self.condition:
             if task is not record.task or task.run_id != record.run_id:
                 return
@@ -617,8 +704,12 @@ class EngineAdapter:
             self._drop_headers(record)
         action = (c.NextAction.CONFIRM_RESTART if code == c.ErrorCode.SOURCE_CHANGED else
                   c.NextAction.CHANGE_URL if code in (c.ErrorCode.AUTH_REQUIRED, c.ErrorCode.LINK_EXPIRED) else
-                  c.NextAction.RETRY if code in (c.ErrorCode.TRANSIENT_NETWORK, c.ErrorCode.DISK_FULL) else c.NextAction.NONE)
+                  c.NextAction.RETRY if code in (c.ErrorCode.TRANSIENT_NETWORK, c.ErrorCode.DISK_FULL,
+                                                 c.ErrorCode.CHECKSUM_MISMATCH) else c.NextAction.NONE)
         try:
+            options = self._settings(replace(record, error=code))
+            if options is not None:
+                self.database.set_options(record.did, options)
             self.database.update_download_status(record.did, 'Hata', MESSAGES.get(code, MESSAGES[c.ErrorCode.INTERNAL_ERROR]))
         except (OSError, sqlite3.Error):
             code, action = c.ErrorCode.DISK_ERROR, c.NextAction.NONE
@@ -702,7 +793,12 @@ class EngineAdapter:
         try:
             if record.restart:
                 task._cleanup_parts(strict=True)
+                self.database.set_source_metadata(record.did, {})
+                task.source = {}
+                task.saved_source = {}
                 record.done = 0
+                record.restart = False
+                self._save_settings(record)
             task._run()
         except Exception as error:
             task.status = 'Hata'
@@ -750,14 +846,14 @@ class EngineAdapter:
                 record.headers.clear()
                 task.headers.clear()
                 self._event(record, c.Finished(self._env(record), str(record.path), size,
-                                               self.clock() - record.started_at, False), True)
+                                               self.clock() - record.started_at, task.verified), True)
         else:
             self._failed(record, self._code(task))
 
     def _files(self, record, include_final):
         task = record.task or _Task(self, record)
         checkpoint = checkpoint_path(record.path, record.did)
-        return [checkpoint, checkpoint.with_name(checkpoint.name + '.tmp'),
+        return [checkpoint, checkpoint.with_name(checkpoint.name + '.tmp'), data_path(record.path),
                 record.path.with_name(f'{record.path.name}.sdm-{record.did}.temp_final'),
                 *(task.get_part_file(i) for i in range(32)),
                 *([record.path] if include_final else [])]
@@ -804,6 +900,14 @@ class EngineAdapter:
                 except Exception as error:
                     self._fail_after_stop(record, self._code(None, error))
             active = sum(bool(r.worker and r.worker.is_alive()) for r in records)
+            priorities = {}
+            priority_ready = True
+            if active < self.max_concurrent and any(r.wanted and not r.terminal for r in records):
+                try:
+                    priorities = self.database.get_priorities()
+                except sqlite3.Error:
+                    priority_ready = False
+            records.sort(key=lambda record:(-priorities.get(record.did,0), record.did))
             for record in records:
                 try:
                     if record.worker and not record.worker.is_alive() or record.stopping and record.worker is None:
@@ -825,15 +929,16 @@ class EngineAdapter:
                                 else:
                                     order = self.pending_progress[record.did][0]
                                 self.pending_progress[record.did] = (order, c.Progress(self._env(record), **snap))
-                    elif record.wanted and not record.terminal and active < self.max_concurrent and self._queue_ready(record, records) and len(self.messages) < 1000:
+                    elif priority_ready and record.wanted and not record.terminal and active < self.max_concurrent and self._queue_ready(record, records) and len(self.messages) < 1000:
                         self._insert(record)
                         if record.restart:
                             record.layout_connections = record.connections
                         if record.layout_connections is None:
                             record.layout_connections = record.connections
                         self.database.update_adapter_source(record.did, _public_url(record.url), record.layout_connections)
+                        self._save_settings(record)
                         task = _Task(self, record)
-                        if record.path.exists():
+                        if record.path.exists() and not recoverable_final(record.path, record.did):
                             raise FileExistsError('Çıktı dosyası zaten var')
                         with self.condition:
                             if record.stopping or record.terminal or self.closed:
@@ -865,6 +970,8 @@ class EngineAdapter:
         return count < queue['limit']
 
     def close(self):
+        if getattr(GLOBAL_LIMITER.enabled, '__self__', None) is self:
+            GLOBAL_LIMITER.enabled = lambda: True
         with self.condition:
             records = list(self.records.values())
             for record in records:

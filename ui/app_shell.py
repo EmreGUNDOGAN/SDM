@@ -5,12 +5,14 @@ import os
 import threading
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from PySide6.QtCore import QEvent, QObject, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
 import engine_contract as c
 from clipboard_monitor import is_downloadable_url
+from ui.hud import Hud, hud_state
 from ui.tray import Tray
+from utils import save_settings
 
 MB = 1_000_000  # tray limits are MB/s
 KINDS = {'video': ('mp4', 'webm', 'mkv', 'mov', 'avi'), 'stream': ('m3u8', 'mpd'),
@@ -58,8 +60,31 @@ class Shell(QObject):
         self.list_found.connect(self._music_list)
         self.clip_seen = ''
         QGuiApplication.clipboard().dataChanged.connect(self._clipboard)
+        self.hud = None
+        if settings.get('mini_hud'):
+            self.show_hud()
         self.timer = QTimer(self, interval=250, timeout=self._tick)
         self.timer.start()
+
+    # ---- desktop HUD (E8) ----
+    def show_hud(self):
+        """Open at the saved spot when it is still on a screen, otherwise the primary screen's bottom-right."""
+        self.hud = Hud()
+        self.hud.toggle_pause.connect(self.tray.toggle_pause.emit)
+        self.hud.moved.connect(self._hud_moved)
+        self.hud.show_state(*hud_state(self.link.items))
+        self.hud.adjustSize()
+        spot = self.settings.get('hud_position') or []
+        if len(spot) == 2 and QGuiApplication.screenAt(QPoint(*spot)) is not None:
+            self.hud.move(*spot)
+        else:
+            area = QGuiApplication.primaryScreen().availableGeometry()
+            self.hud.move(area.right() - self.hud.width() - 20, area.bottom() - self.hud.height() - 20)
+        self.hud.show()
+
+    def _hud_moved(self, x, y):
+        self.settings['hud_position'] = [x, y]
+        save_settings(self.settings)
 
     # ---- window ----
     def eventFilter(self, obj, e):
@@ -77,6 +102,8 @@ class Shell(QObject):
     def quit(self):
         self.quitting = True
         self.tray.hide()
+        if self.hud is not None:
+            self.hud.close()
         self.app.quit()
 
     def open_link(self, url, from_browser=False):
@@ -99,6 +126,8 @@ class Shell(QObject):
     # ---- browser bridge ----
     def _tick(self):
         self.tray.set_state(*self.link.summary())
+        if self.hud is not None:
+            self.hud.show_state(*hud_state(self.link.items))
         if self.bridge is None or self.ticket is not None:
             return  # one browser request at a time in the dialog; the rest wait in the bridge queue
         while not self.bridge.pending.empty():

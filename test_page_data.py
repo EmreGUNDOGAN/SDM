@@ -71,6 +71,57 @@ class PageDataTests(unittest.TestCase):
         self.assertEqual((out['speed_limit_kbs'], out['qt_look'], out['animations']), (2000, 'light', False))
         self.assertEqual((out['design'], out['color_mode']), ('atlas', 'light'))  # the Tk keys stay as they were
 
+    def test_n6_keys_round_trip(self):
+        from utils import DEFAULT_SETTINGS
+        s = dict(DEFAULT_SETTINGS, download_dir='D:/İnen', capture_paused_until=-1)
+        v = p.settings_values(s)
+        self.assertEqual((v['pause'], v['cats'], v['cat_dirs']['Video'].replace('\\', '/')), ('restart', False, 'D:/İnen/Video'))
+        v.update(minimized=True, autostart=False, lang='en', cats=True, idle_limit=True, idle_min=5, end='lock',
+                 cap=False, exts=['.zip'], sites=['canva.com', 'a.com'], hud=True, hud_size='large', sound=True,
+                 auto_update=True, pause='none')
+        out = p.settings_saved(v, s)
+        self.assertEqual((out['start_minimized'], out['auto_start_downloads'], out['language'], out['idle_threshold_seconds'],
+                          out['queue_end_action'], out['browser_capture'], out['capture_extensions'], out['mini_hud'],
+                          out['hud_text_size'], out['completion_sound'], out['update_check_on_start'],
+                          out['capture_paused_until']),
+                         (True, False, 'en', 300, 'lock', False, ['.zip'], True, 'large', True, True, 0))
+        self.assertEqual(set(out['category_folders']), set(p.CATEGORIES))
+        self.assertEqual(p.settings_values(out)['sites'], ['canva.com', 'a.com'])
+        self.assertEqual(p.settings_saved(dict(v, cats=False), s)['category_folders'], {})
+        self.assertEqual(p.settings_saved(dict(v, pause='restart'), s)['capture_paused_until'], -1)  # unchanged: kept
+
+    def test_schedule_round_trip_on_the_main_queue(self):
+        from queue_rules import default_queue
+        s = dict(queues=[default_queue(), default_queue('Gece')], queue_end_action='shutdown', design='atlas')
+        plan = p.schedule_plan(s)
+        self.assertEqual({k: plan[k] for k in ('on', 'start', 'stop', 'days', 'after', 'rep')},
+                         dict(on=False, start='02:00', stop='07:00', days=[1] * 7, after='off', rep='week'))
+        out = p.schedule_saved(dict(plan, on=True, start='01:30', stop='', days=[1, 0, 0, 0, 0, 0, 1], after='sleep'), s)
+        q = out['queues'][0]
+        self.assertEqual((q['enabled'], q['start'], q['stop'], q['days']), (True, '01:30', '01:29', [0, 6]))
+        self.assertEqual((out['queue_end_action'], out['queues'][1], out['design']), ('sleep', s['queues'][1], 'atlas'))
+        self.assertEqual(p.schedule_plan(out)['stop'], '')  # "no stop time" survives the round trip
+        self.assertEqual(p.schedule_saved(dict(plan, after='off'), s)['queue_end_action'], 'shutdown')
+        with self.assertRaises(ValueError):
+            p.schedule_saved(dict(plan, start='25:00', stop=''), s)  # other bad times: validate_settings
+
+    def test_one_off_schedule_on_a_named_queue_switches_itself_off(self):
+        from queue_rules import default_queue, scheduled_active, validate_queues
+        s = dict(queues=[default_queue(), default_queue('Gece')], queue_end_action='none')
+        plan = dict(p.schedule_plan(s, 'Gece'), on=True, rep='once', date='2026-11-12', start='03:00', stop='',
+                    days=[1, 0, 0, 0, 0, 0, 0])
+        out = p.schedule_saved(plan, s, 'Gece')
+        night = out['queues'][1]
+        self.assertEqual((night['once'], night['days'], out['queues'][0]), ('2026-11-12 03:00', [3], s['queues'][0]))
+        validate_queues(out['queues'])
+        self.assertTrue(scheduled_active(night, datetime(2026, 11, 12, 3, 30)))  # Thursday, inside the window
+        self.assertFalse(scheduled_active(night, datetime(2026, 11, 12, 2, 59)))
+        back = p.schedule_plan(out, 'Gece')
+        self.assertEqual((back['rep'], back['date'], back['days']), ('once', '2026-11-12', [1, 0, 0, 0, 0, 0, 0]))
+        self.assertIsNone(p.once_due(out, datetime(2026, 11, 12, 23, 59)))
+        off = p.once_due(out, datetime(2026, 11, 13, 0, 1))['queues'][1]
+        self.assertEqual((off['enabled'], off['once'], off['days']), (False, '', [0]))  # the weekly pick is back
+
 
 if __name__ == '__main__':
     unittest.main()

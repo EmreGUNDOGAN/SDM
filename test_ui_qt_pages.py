@@ -1,5 +1,6 @@
 """F1b: settings, history, statistics and the queue side panel on a real (temp) database; the error chip carries
 the engine's Failed.message. Temp profile only."""
+import copy
 import os
 import tempfile
 import time
@@ -18,7 +19,7 @@ from origin_budget import OriginBudget  # noqa: E402
 from ui import page_link, theme  # noqa: E402
 from ui.engine_link import EngineLink, item  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
-from utils import load_settings  # noqa: E402
+from utils import DEFAULT_SETTINGS, load_settings, save_settings  # noqa: E402
 
 
 class PageTests(unittest.TestCase):
@@ -46,6 +47,7 @@ class PageTests(unittest.TestCase):
         self.media = MediaAdapter(self.db, shared_ids(self.adapter))
         self.window = MainWindow()
         self.link = EngineLink(self.window, self.adapter, str(self.root), interval_ms=20, media=self.media)
+        save_settings(copy.deepcopy(DEFAULT_SETTINGS))  # every test starts from the defaults (queues included)
         self.settings = load_settings()
         self.pages = page_link.PageLink(self.window, self.link, self.settings, None, '2.0.0')
 
@@ -81,6 +83,109 @@ class PageTests(unittest.TestCase):
         self.assertEqual(self.adapter.max_concurrent, 5)
         self.assertFalse(theme.animations_enabled())
         self.assertEqual(load_settings()['design'], self.settings['design'])  # the old Tk key is untouched
+
+    def test_n6_sections_save_into_settings_and_the_engine(self):
+        page = self.window.settings
+        self.assertEqual([b.text() for b in page.sec_buttons.values()],
+                         ['Genel', 'İndirme', 'Kuyruk', 'Tarayıcı eklentisi', 'Görünüm', 'Güncelleme', 'Yedek'])
+        page.switches['minimized'].click()
+        page.switches['cats'].click()
+        self.assertTrue(page.cat_box.isVisibleTo(page))
+        page.switches['idle_limit'].click()
+        page.segs['end']['shutdown'].click()
+        page._chip_add('exts', type('E', (), {'text': lambda s: 'iso', 'clear': lambda s: None})())
+        self.assertEqual(page.cur['exts'], ['.iso'])
+        page.save()
+        s = load_settings()
+        self.assertEqual((s['start_minimized'], s['queue_end_action'], s['capture_extensions'], s['limit_only_when_active']),
+                         (True, 'shutdown', ['.iso'], True))
+        self.assertTrue(s['category_folders'])
+        self.assertTrue(self.adapter.settings['limit_only_when_active'])  # the running engine took it
+        page.set('sites', ['bu bir site değil!!'])
+        page.save()  # refused by validation: nothing written, the page shows the saved values again
+        self.assertNotIn('bu bir site değil!!', load_settings()['excluded_sites'])
+        self.assertEqual(page.cur['sites'], s['excluded_sites'])
+
+    def test_queue_filters_search_type_queue_and_move(self):
+        q = self.window.queue
+        self.pages.commit(dict(self.settings, queues=self.settings['queues'] + [dict(self.settings['queues'][0],
+                                                                                      name='Gece')]), 'x')
+        a = self.adapter.submit(c.Add('https://files.example.org/rapor.pdf', str(self.root), 'rapor.pdf')).download_id
+        b = self.adapter.submit(c.Add('https://iso.example.org/disk.iso', str(self.root), 'disk.iso',
+                                      queue='Gece')).download_id
+        self.spin(lambda: a in q.rows and b in q.rows)
+        shown = lambda: {i for i, r in q.rows.items() if r.isVisibleTo(q)}  # noqa: E731
+        q.type_buttons['Belge'].click()
+        self.assertIn(a, shown())
+        self.assertNotIn(b, shown())
+        self.assertEqual(q.type_buttons['Arşiv'].text(), 'Arşiv  2')  # disk.iso + the finished eski.zip
+        q.type_buttons['Tümü'].click()
+        q.search.setText('iso.example')
+        self.assertEqual(shown() & {a, b}, {b})
+        q.search.clear()
+        q.pick_queue('Gece')
+        self.assertEqual(shown() & {a, b}, {b})
+        with patch.object(self.window.drawer, 'isVisible', return_value=True):
+            self.window.drawer.item_id = a
+            q.move_to_queue.emit('Gece')
+        self.spin(lambda: a in shown())
+        self.assertEqual(next(v.queue for v in self.adapter.snapshot() if v.download_id == a), 'Gece')
+
+    def test_queues_add_rename_and_delete_move_their_downloads(self):
+        queue_of = lambda did: next(v.queue for v in self.adapter.snapshot() if v.download_id == did)  # noqa: E731
+        self.pages.open_queues()
+        d = self.window.queues_dialog
+        d.add_queue()
+        d.name.setText('Gece')
+        d._rename('Gece')
+        d._limit(-1)
+        d.speed_buttons[2].click()
+        d._save()
+        q = load_settings()['queues'][1]
+        self.assertEqual((q['name'], q['limit'], q['speed_limit_kbs']), ('Gece', 2, 2000))
+        self.assertIn('Gece', self.adapter.queues)
+        did = self.adapter.submit(c.Add('https://files.example.org/x.zip', str(self.root), queue='Gece')).download_id
+
+        self.pages.open_queues()
+        d = self.window.queues_dialog
+        d.pick(1)
+        self.assertEqual(d.delete.text(), 'Sil (1 indirme Ana kuyruğa geçer)')
+        d._rename('Gündüz')
+        d._save()
+        self.assertEqual(queue_of(did), 'Gündüz')
+        self.assertEqual([q['name'] for q in load_settings()['queues']], ['Ana kuyruk', 'Gündüz'])
+        d.pick(1)
+        d.remove_queue()
+        d._save()
+        self.assertEqual(queue_of(did), 'Ana kuyruk')
+        self.assertEqual([q['name'] for q in load_settings()['queues']], ['Ana kuyruk'])
+        self.spin(lambda: self.db.get_download(did) and self.db.get_download(did)['queue_name'] == 'Ana kuyruk')
+        d.pick(0)
+        self.assertFalse(d.delete.isEnabled())
+
+    def test_schedule_dialog_reads_and_writes_the_real_queue(self):
+        self.window.open_schedule()
+        dialog = self.window.schedule
+        self.assertEqual(dialog.plan['start'], self.settings['queues'][0]['start'])
+        dialog.plan.update(on=True, start='03:15', stop='06:00', after='lock')
+        dialog._save()
+        saved = load_settings()
+        self.assertEqual((saved['queues'][0]['enabled'], saved['queues'][0]['start'], saved['queue_end_action']),
+                         (True, '03:15', 'lock'))
+        self.assertEqual(self.adapter.queues['Ana kuyruk']['start'], '03:15')  # the running engine took it
+        self.window.open_schedule()
+        self.window.schedule.plan.update(start='3 gibi')
+        self.window.schedule._save()  # refused: nothing written
+        self.assertEqual(load_settings()['queues'][0]['start'], '03:15')
+        self.window.open_schedule()
+        dialog = self.window.schedule
+        dialog.rep_buttons['once'].click()
+        self.assertTrue(dialog.once_box.isVisibleTo(dialog) and not dialog.week_box.isVisibleTo(dialog))
+        tomorrow = list(dialog.date_buttons)[1]
+        dialog.date_buttons[tomorrow].click()
+        self.assertIn('Yalnız bir kez · Yarın 03:15', dialog.sum.text())
+        dialog._save()
+        self.assertEqual(load_settings()['queues'][0]['once'], f'{tomorrow} 03:15')
 
     def test_history_lists_finished_rows_and_undo_keeps_the_record(self):
         h = self.window.history

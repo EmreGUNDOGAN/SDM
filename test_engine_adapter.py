@@ -18,6 +18,7 @@ import requests
 import engine_contract as c
 import engine_adapter as a
 from database import DownloadDatabase
+from download_storage import data_path
 from download_engine import SegmentInfo
 from origin_budget import OriginBudget, origin_key
 
@@ -188,12 +189,12 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(self.adapter.submit(c.Cancel(did, keep_parts=True)).ok)
         self.until(lambda: bool(self.terminal(did)))
         self.assertEqual(self.terminal(did)[0].state, c.State.CANCELLED)
-        self.assertTrue(list(self.root.glob('*.part.*')))
+        self.assertTrue(list(self.root.glob('*.sdmpart')))
         self.until(lambda: not self.adapter.records[did].stopping)
         self.assertTrue(self.adapter.submit(c.Remove(did, delete_files=True)).ok)
         self.until(lambda: any(isinstance(v, c.Removed) for v in self.events))
         self.assertIsNone(self.db.get_download(did))
-        self.assertFalse(list(self.root.glob('*.part.*')))
+        self.assertFalse(list(self.root.glob('*.sdmpart')))
         self.assertEqual(len(self.terminal(did)), 1)
         self.assertEqual(self.adapter.snapshot(), ())
 
@@ -204,7 +205,7 @@ class AdapterTests(unittest.TestCase):
         self.adapter.submit(c.Cancel(did))
         self.until(lambda: bool(self.terminal(did)))
         self.assertEqual(self.terminal(did)[0].state, c.State.CANCELLED)
-        self.assertFalse(list(self.root.glob('*.part.*')))
+        self.assertFalse(list(self.root.glob('*.sdmpart')))
         self.until(lambda: not self.adapter.records[did].stopping)
         self.assertEqual(self.adapter.submit(c.Start(did)).error_code, c.ErrorCode.UNSUPPORTED)
 
@@ -446,12 +447,12 @@ class AdapterTests(unittest.TestCase):
         self.adapter.submit(c.Start(did))
         self.until(lambda: any(isinstance(v, c.Progress) and v.done_bytes for v in self.events))
         task = self.adapter.records[did].task
-        with open(task.get_part_file(0), 'rb'):
+        with open(data_path(task.dest_path), 'rb'):
             self.adapter.submit(c.Cancel(did))
             self.until(lambda: bool(self.terminal(did)))
         self.assertEqual(len(self.terminal(did)), 1)
         self.assertEqual(self.terminal(did)[0].code, c.ErrorCode.DISK_ERROR)
-        self.assertTrue(list(self.root.glob('*.part.*')))
+        self.assertTrue(list(self.root.glob('*.sdmpart')))
 
     def removal_fixture(self):
         did = self.add()
@@ -565,7 +566,7 @@ class AdapterTests(unittest.TestCase):
         did = self.add('/file?signature=ephemeral', speed_limit_bps=12345, connections=2)
         self.until(lambda: self.adapter.records[did].inserted)
         self.adapter.submit(c.SetConnections(did, 3))
-        self.until(lambda: json.loads(self.db.get_download(did)['options_json'])['adapter']['connections'] == 3)
+        self.until(lambda: json.loads(self.db.get_download(did)['options_json']).get('adapter', {}).get('connections') == 3)
         self.adapter.close()
         self.adapter = a.EngineAdapter(self.db)
         self.assertEqual(self.adapter.records[did].connections, 3)
@@ -628,7 +629,7 @@ class AdapterTests(unittest.TestCase):
             self.until(lambda: bool(self.terminal(did)))
         self.assertEqual(self.terminal(did)[0].code, c.ErrorCode.DISK_FULL)
         self.assertEqual(len(self.terminal(did)), 1)
-        self.assertTrue(list(self.root.glob('*.part.*')))
+        self.assertTrue(list(self.root.glob('*.sdmpart')))
 
     def test_validation_rejects_wrong_types_without_io(self):
         for kwargs in ({'connections': True}, {'connections': 0}, {'connections': 33},

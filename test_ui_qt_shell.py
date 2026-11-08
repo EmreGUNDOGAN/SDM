@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault('SDM_DATA_DIR', tempfile.mkdtemp(prefix='sdm-ui-shell-'))
+from PySide6.QtCore import QPoint  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
@@ -19,6 +20,7 @@ from media_adapter import MediaAdapter, shared_ids  # noqa: E402
 from origin_budget import OriginBudget  # noqa: E402
 from ui import theme  # noqa: E402
 from ui.app_shell import Shell  # noqa: E402
+from ui.hud import hud_state  # noqa: E402
 from ui.engine_link import EngineLink  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
 
@@ -207,6 +209,34 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(self.link.summary()[0], 'err')
         self.link.items = []
         self.assertEqual(self.link.summary()[1], 'Kuyruk boş')
+
+    def test_hud_follows_the_queue_and_remembers_where_it_was_dragged(self):
+        rows = [dict(state='down', speed=2.0, size=10.0, done=4.0), dict(state='wait', speed=0, size=0, done=0),
+                dict(state='done', speed=0, size=50.0, done=50.0)]
+        speed, active, waiting, fraction, eta, paused = hud_state(rows)
+        self.assertEqual((speed, active, waiting, paused), (2.0, 1, 1, False))
+        self.assertAlmostEqual(fraction, 0.4)
+        self.assertAlmostEqual(eta, 6 * 1024 * 1024 / 2e6)
+        self.assertEqual(hud_state([dict(state='paused', speed=0, size=5.0, done=1.0)])[5], True)
+        self.assertEqual(hud_state([])[3:5], (0.0, None))
+
+        self.assertIsNone(self.shell.hud)  # off unless the setting asks for it
+        spot = QGuiApplication.primaryScreen().availableGeometry().topLeft() + QPoint(40, 30)
+        self.settings['hud_position'] = [spot.x(), spot.y()]
+        self.shell.show_hud()
+        hud = self.shell.hud
+        self.assertTrue(hud.isVisible())
+        self.assertEqual((hud.x(), hud.y()), (spot.x(), spot.y()))
+        self.shell._tick()
+        self.assertEqual(hud.sub.text(), '0 indiriliyor · 0 sırada')
+        with patch('ui.app_shell.save_settings') as saved:
+            hud.move(spot + QPoint(25, 15))
+            hud.moved.emit(hud.x(), hud.y())
+        self.assertEqual(self.settings['hud_position'], [spot.x() + 25, spot.y() + 15])
+        saved.assert_called_once_with(self.settings)
+        with patch.object(self.app, 'quit'):
+            self.shell.quit()
+        self.assertFalse(hud.isVisible())
 
 
 if __name__ == '__main__':

@@ -5,12 +5,15 @@ import csv
 import os
 import subprocess
 import time
+from datetime import datetime
 
 from PySide6.QtCore import QObject, QTimer
 from PySide6.QtWidgets import QFileDialog
 
 import engine_contract as c
+from preferences import validate_settings
 from ui import page_data, theme
+from ui.queues_dialog import QueuesDialog
 from utils import save_settings
 
 MB = 1_000_000
@@ -28,6 +31,17 @@ class PageLink(QObject):
         page = window.settings
         page.load(page_data.settings_values(settings))
         page.saved.connect(self.save_settings)
+        page.pick_dir.connect(self.pick_dir)
+        page.manage_queues.connect(self.open_queues)
+        page.install_extension.connect(self.install_extension)
+        page.check_update.connect(self.check_update)
+        page.export_requested.connect(self.export_backup)
+        page.import_requested.connect(self.import_backup)
+        window.schedule_link = self
+        q = window.queue
+        q.manage_queues.connect(self.open_queues)
+        q.move_to_queue.connect(self.move_selected)
+        q.set_queues([x['name'] for x in settings['queues']])
         self.apply(page.cur)
         window.stats.range_changed.disconnect()  # the board sample
         window.stats.range_changed.connect(self.show_stats)
@@ -44,6 +58,8 @@ class PageLink(QObject):
         shell = getattr(window, 'shell', None)
         if shell:
             shell.tray.limit_changed.connect(self.tray_limit)
+            shell.tray.sleep_changed.connect(self.tray_sleep)
+            shell.tray.sleep_act.setChecked(settings.get('queue_end_action') == 'sleep')
         self.prune()
         self.show_history()
         self.show_stats('d30')
@@ -56,9 +72,134 @@ class PageLink(QObject):
 
     # ---- E1 ----
     def save_settings(self, values):
-        self.settings.update(page_data.settings_saved(values, self.settings))
-        save_settings(self.settings)
+        """Validated + taken by the running engine (E1/E3/E4 keys) before it is written; refused = the page reverts."""
+        if not self.commit(page_data.settings_saved(values, self.settings), 'Ayarlar kaydedilmedi'):
+            return self.window.settings.load(page_data.settings_values(self.settings))
         self.apply(values)
+
+    # ---- N6 actions ----
+    def pick_dir(self, category):
+        page = self.window.settings
+        start = page.cur['cat_dirs'].get(category) if category else page.cur['dir']
+        path = QFileDialog.getExistingDirectory(self.window, 'Klasör seç', start or '')
+        if not path:
+            return
+        path = os.path.normpath(path)
+        if category:
+            page.set('cat_dirs', dict(page.cur['cat_dirs'], **{category: path}))
+        else:
+            page.set('dir', path)
+
+    def check_update(self):
+        updates = getattr(self.window, 'updates', None)
+        if updates is None:
+            return
+        page = self.window.settings
+        if not getattr(self, '_update_wired', False):
+            updates.checked.connect(page.set_update_status)
+            self._update_wired = True
+        page.set_update_status('GitHub denetleniyor…', busy=True)
+        updates.check(manual=True)
+
+    def install_extension(self):
+        from ui.welcome_link import open_extension_setup
+        open_extension_setup('chrome')
+
+    def ext_status(self):
+        clients = self.bridge.client_snapshot() if self.bridge is not None else {}
+        if not clients:
+            return 'Bağlı değil'
+        name, info = next(iter(clients.items()))
+        return f"Bağlı · {name} · eklenti {info['version']}"
+
+    def export_backup(self):
+        from preferences import export_settings
+        path, _ = QFileDialog.getSaveFileName(self.window, 'Ayarları dışa aktar', 'sdm-ayarlar.json', 'JSON (*.json)')
+        if path:
+            try:
+                export_settings(path, self.settings)
+            except (OSError, ValueError) as error:
+                self._refused('Yedek', error, 'Yedek yazılamadı.')
+
+    def import_backup(self):
+        """Into the page only: Kaydet applies it, Geri al drops it."""
+        from preferences import import_settings
+        path, _ = QFileDialog.getOpenFileName(self.window, 'Ayar yedeği', '', 'JSON (*.json)')
+        if not path:
+            return
+        try:
+            loaded = import_settings(path)
+        except (OSError, ValueError) as error:
+            return self._refused('Yedek', error, 'Bu dosya okunamadı.')
+        page = self.window.settings
+        for key, value in page_data.settings_values(dict(self.settings, **loaded)).items():
+            page.set(key, value)
+
+    # ---- N2 schedule ----
+    def plan(self, queue='Ana kuyruk'):
+        return page_data.schedule_plan(self.settings, queue)
+
+    def save_schedule(self, plan, queue='Ana kuyruk'):
+        """Written to settings, then the running engine takes it (queue window, days, after-queue action)."""
+        try:
+            updated = page_data.schedule_saved(plan, self.settings, queue)
+        except ValueError as error:
+            return self._refused('Zamanlama kaydedilmedi', error, 'Saatleri SS:DD biçiminde yaz.')
+        return self.commit(updated, 'Zamanlama kaydedilmedi')
+
+    def commit(self, updated, title):
+        """Validated, taken by the running engine, then written; on refusal nothing changes and the user is told."""
+        try:
+            validate_settings(updated)
+            self.link.adapter.apply_settings(updated)
+        except ValueError as error:
+            return self._refused(title, error, 'Ayar geçersiz.')
+        self.settings.update(updated)
+        save_settings(self.settings)
+        self.window.queue.set_queues([q['name'] for q in self.settings['queues']])
+        return True
+
+    def move_selected(self, queue):
+        """N8 'Seçiliyi bu kuyruğa taşı': the row whose drawer is open (the list has no multi-selection)."""
+        drawer = self.window.drawer
+        if not drawer.isVisible():
+            return self._refused('Kuyruğa taşı', ValueError('Önce bir indirmeye tıklayıp seç.'), '')
+        reply = self.link.owner(drawer.item_id).submit(c.SetQueue(drawer.item_id, queue))
+        if not reply.ok:
+            self._refused('Kuyruğa taşı', ValueError('Bu indirme taşınamadı.'), '')
+
+    def _refused(self, title, error, fallback):
+        shell = getattr(self.window, 'shell', None)
+        if shell:
+            shell._say(title, str(error) or fallback)
+        return False
+
+    # ---- N10 queues ----
+    def views(self):
+        return [v for engine in self.link.adapters() for v in engine.snapshot()]
+
+    def open_queues(self):
+        counts = {}
+        for v in self.views():
+            if v.state != c.State.FINISHED:
+                counts[v.queue] = counts.get(v.queue, 0) + 1
+        d = self.window.queues_dialog = QueuesDialog(self.settings['queues'], counts)
+        d.saved.connect(lambda queues, renames: self.save_queues(queues, renames) and d.committed())
+        d.schedule.connect(lambda name: self.window.open_schedule(name, counts.get(name, 0)))
+        d.open_over(self.window)
+
+    def save_queues(self, queues, renames):
+        """Downloads follow a renamed queue and leave a deleted one for Ana kuyruk. The engine refuses a list that
+        drops a queue still holding downloads, so: old+new names together, move the downloads, then the final list."""
+        names = {q['name'] for q in queues}
+        target = lambda old: renames.get(old) or (old if old in names else 'Ana kuyruk')  # noqa: E731
+        moving = [v for v in self.views() if target(v.queue) != v.queue]
+        keep = [q for q in self.settings['queues'] if q['name'] not in names and any(v.queue == q['name'] for v in moving)]
+        if keep and not self.commit(dict(self.settings, queues=queues + keep), 'Kuyruklar kaydedilmedi'):
+            return False
+        for v in moving:
+            self.link.owner(v.download_id).submit(c.SetQueue(v.download_id, target(v.queue)))
+        return self.commit(dict(self.settings, queues=queues), 'Kuyruklar kaydedilmedi')
 
     def apply(self, values):
         self.link.adapter.max_concurrent = values['par']
@@ -66,9 +207,22 @@ class PageLink(QObject):
         self.link.adapter.submit(c.SetSpeedLimit(None, values['limit'] * MB))
         theme.USER_ANIMATIONS = values['anim']
         self.settings['clipboard_monitoring'] = values['clip']
+        self.link.folder = self.settings['download_dir']
         shell = getattr(self.window, 'shell', None)
         if shell:
             shell.tray.set_limit(values['limit'])
+            if values['hud'] and shell.hud is None:
+                shell.show_hud()
+            elif not values['hud'] and shell.hud is not None:
+                shell.hud.close()
+                shell.hud = None
+
+    def tray_sleep(self, on):
+        """Tray › Bitince uyut = Kuyruk bitince: Uyut (the N7 60 s card warns first)."""
+        page = self.window.settings
+        if on != (page.cur['end'] == 'sleep'):
+            page.set('end', 'sleep' if on else 'none')
+            page.save()
 
     def tray_limit(self, mb):
         """Tray › Hız sınırı is the same setting as E1's, so both stay in step and it is remembered."""
@@ -153,6 +307,10 @@ class PageLink(QObject):
 
     # ---- queue side panel ----
     def side(self):
+        self.window.settings.set_extension_status(self.ext_status())
+        due = page_data.once_due(self.settings, datetime.now())
+        if due:
+            self.commit(due, 'Zamanlama')  # a one-off schedule's day is over: it switches itself off
         d = page_data.queue_side(self.rows())
         self.link.today = (d['today_gb'], d['yesterday_gb'] or None)
         speed = sum(i['speed'] for i in self.link.items)

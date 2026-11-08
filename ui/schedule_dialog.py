@@ -1,7 +1,11 @@
 """N2 · Kuyruk zamanlama (approved 8 Nov, board YeniZamanla.dc.html): on/off switch, start / optional stop time,
-weekday pills, quick picks, after-queue action, and a live Turkish summary. `saved` carries the plan as a dict."""
+weekday pills or one date ("Yalnız bir kez", user decision 9 Nov), quick picks, after-queue action, and a live
+Turkish summary. `saved` carries the plan as a dict."""
+from datetime import date, timedelta
+
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
+from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout,
+                               QWidget)
 
 from ui import motion, theme
 from ui.add_dialog import option_row
@@ -13,9 +17,24 @@ LONG = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'P
 AFTER = [('none', 'Hiçbir şey'), ('sleep', 'Uyut'), ('off', 'Kapat'), ('lock', 'Kilitle')]
 QUICK = [('Bu gece 01:00', dict(start='01:00', stop='07:00')), ('Yarın 09:00', dict(start='09:00', stop='')),
          ('Her gece', dict(start='01:00', stop='07:00', days=[1] * 7))]
+REPEAT = [('week', 'Her hafta'), ('once', 'Yalnız bir kez')]
+MONTHS = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara']
+
+
+def date_choices(today, count=7):
+    """(ISO date, pill text) for today and the next days: 'Bugün', 'Yarın', then '12 Kas Per'."""
+    out = []
+    for n in range(count):
+        d = today + timedelta(days=n)
+        out.append((d.isoformat(), 'Bugün' if n == 0 else 'Yarın' if n == 1 else
+                    f'{d.day} {MONTHS[d.month - 1]} {DAYS[d.weekday()]}'))
+    return out
 
 
 def summary(plan) -> str:
+    if plan['on'] and plan.get('rep') == 'once':
+        label = dict(date_choices(date.today())).get(plan['date'], plan['date'])
+        return f"Yalnız bir kez · {label} {plan['start']}" + ('–' + plan['stop'] if plan['stop'] else '')
     if not plan['on']:
         return 'Zamanlama kapalı'
     days = plan['days']
@@ -35,7 +54,8 @@ class ScheduleDialog(QFrame):
         self.setObjectName('doneWin')
         self.setWindowTitle('Kuyruğu zamanla')
         self.setFixedWidth(560)
-        self.plan = dict(on=True, start='01:00', stop='07:00', days=[1, 1, 1, 1, 1, 0, 0], after='none')
+        self.plan = dict(on=True, start='01:00', stop='07:00', days=[1, 1, 1, 1, 1, 0, 0], after='none', rep='week',
+                         date=(date.today() + timedelta(days=1)).isoformat())
         self.plan.update(plan or {})
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 14)
@@ -65,7 +85,15 @@ class ScheduleDialog(QFrame):
         self.start = self._time('Başlat', 'start', times)
         self.stop = self._time('Durdur (isteğe bağlı)', 'stop', times)
         lay.addLayout(times)
-        lay.addWidget(self._lbl('Günler'))
+        lay.addWidget(self._lbl('Tekrar'))
+        seg, self.rep_buttons = segmented(REPEAT, self._rep)
+        seg.setAccessibleName('Tekrar')
+        self.rep_buttons[self.plan['rep']].setChecked(True)
+        lay.addWidget(seg, 0, Qt.AlignmentFlag.AlignLeft)
+        self.week_box = QWidget()
+        wb = QVBoxLayout(self.week_box)
+        wb.setContentsMargins(0, 0, 0, 0)
+        wb.addWidget(self._lbl('Günler'))
         days = QHBoxLayout()
         days.setSpacing(6)
         self.day_buttons = []
@@ -78,7 +106,32 @@ class ScheduleDialog(QFrame):
             days.addWidget(b)
             self.day_buttons.append(b)
         days.addStretch(1)
-        lay.addLayout(days)
+        wb.addLayout(days)
+        lay.addWidget(self.week_box)
+        self.once_box = QWidget()
+        ob = QVBoxLayout(self.once_box)
+        ob.setContentsMargins(0, 0, 0, 0)
+        ob.addWidget(self._lbl('Tarih'))
+        dates = QHBoxLayout()
+        dates.setSpacing(6)
+        self.date_buttons = {}
+        group = QButtonGroup(self)
+        for iso, label in date_choices(date.today()):
+            b = QPushButton(label)
+            b.setObjectName('dayPill')
+            b.setCheckable(True)
+            b.setChecked(iso == self.plan['date'])
+            b.clicked.connect(lambda _=False, d=iso: self._set(date=d))
+            group.addButton(b)
+            dates.addWidget(b)
+            self.date_buttons[iso] = b
+        dates.addStretch(1)
+        ob.addLayout(dates)
+        hint = QLabel('Bir kez başlar; sonra zamanlama kendiliğinden kapanır.')
+        hint.setStyleSheet(f"color: {theme.C['tx3']}; font-size: 12px;")
+        ob.addWidget(hint)
+        lay.addWidget(self.once_box)
+        self._rep(self.plan['rep'])
         lay.addWidget(self._lbl('Hızlı seçim'))
         quick = QHBoxLayout()
         quick.setSpacing(6)
@@ -134,6 +187,14 @@ class ScheduleDialog(QFrame):
         box.addWidget(e)
         row.addLayout(box, 1)
         return e
+
+    def _rep(self, rep):
+        self.plan['rep'] = rep
+        self.week_box.setVisible(rep == 'week')
+        self.once_box.setVisible(rep == 'once')
+        if hasattr(self, 'sum'):
+            self.adjustSize()
+            self._refresh()
 
     def _set(self, **kw):
         self.plan.update(kw)

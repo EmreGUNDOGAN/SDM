@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from download_engine import DownloadTask, SegmentInfo
 from download_checkpoint import checkpoint_path, write_checkpoint
+from download_storage import data_path, SparseData
 from download_cleanup import delete_download_files
 
 DATA = b'SDM test payload' * 10000
@@ -144,15 +145,19 @@ class CheckpointTests(unittest.TestCase):
     def test_completion_sync_failure_never_publishes_or_deletes_parts(self):
         with tempfile.TemporaryDirectory() as folder:
             task = self.prepared(folder)
-            task.get_part_file(0).write_bytes(b'x' * 1024)
+            task.storage = SparseData(task.dest_path)
+            task.storage.open(1024)
+            self.addCleanup(task.storage.close)
+            task.storage.write(0, b'x' * 1024)
             task.segments[0].downloaded_bytes = 1024
             task._checkpoint(force=True)
             with patch('download_engine.os.fsync', side_effect=OSError('disk failure')):
                 with self.assertRaises(OSError):
-                    task._merge_segments()
+                    task._finalize_storage()
             self.assertFalse(task.dest_path.exists())
-            self.assertTrue(task.get_part_file(0).exists())
+            self.assertTrue(data_path(task.dest_path).exists())
             self.assertTrue(checkpoint_path(task.dest_path, task.download_id).exists())
+            task.storage.close()
 
     def test_cleanup_removes_only_own_checkpoint_and_temporary(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -235,7 +240,8 @@ class CheckpointHTTPTests(unittest.TestCase):
             write_checkpoint(path, len(self.data), [segment.to_dict()])
             path.with_name(path.name + '.tmp').write_text('incomplete', encoding='utf-8')
             self.assert_complete(task)
-            self.assertEqual(self.ranges, [(65536, len(self.data) - 1)])
+            # A2 verifies the durable prefix before appending new data.
+            self.assertEqual(self.ranges, [(0, 65535), (65536, len(self.data) - 1)])
 
     def test_legacy_parts_are_adopted_and_synced_before_progress(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -293,8 +299,11 @@ class CheckpointHTTPTests(unittest.TestCase):
             path = checkpoint_path(task.dest_path, 7)
             rows = json.loads(path.read_text(encoding='utf-8'))['segments']
             self.assertEqual(sum(row['downloaded_bytes'] for row in rows), observed[-1])
-            for row in rows:
-                self.assertEqual(task.get_part_file(row['index']).stat().st_size, row['downloaded_bytes'])
+            self.assertEqual(data_path(task.dest_path).stat().st_size, len(self.data))
+            with open(data_path(task.dest_path), 'rb') as handle:
+                for row in rows:
+                    handle.seek(row['start_byte'])
+                    self.assertEqual(handle.read(row['downloaded_bytes']), self.data[row['start_byte']:row['start_byte']+row['downloaded_bytes']])
             self.assert_complete(self.task(folder))
 
     def test_storage_failure_stops_without_completion_or_network_retry(self):
@@ -305,7 +314,7 @@ class CheckpointHTTPTests(unittest.TestCase):
 
             def sync(fd):
                 synced.append(fd)
-                if len(synced) > 1:  # Initial zero-byte record succeeds.
+                if sum(segment.downloaded_bytes for segment in task.segments):
                     raise OSError('injected disk failure')
                 actual(fd)
 
@@ -319,7 +328,7 @@ class CheckpointHTTPTests(unittest.TestCase):
             self.assertEqual(len(self.ranges), 5)  # One probe, four data requests; no disk-error retry.
 
     @unittest.skipUnless(os.name == 'nt', 'taskkill proof is Windows-specific')
-    def test_forced_process_exit_before_after_checkpoint_and_during_merge(self):
+    def test_forced_process_exit_before_after_checkpoint_and_during_finalize(self):
         # Each child owns a temporary fake profile; never locate or kill SDM.
         script = r'''
 import os, sys, threading
@@ -346,17 +355,15 @@ def progress(did, received, total, *args):
     if phase == 'after' and 0 < received < total:
         hold()
 task.progress_callback = progress
-if phase == 'merge':
-    original_sync = os.fsync
-    def sync(fd):
-        original_sync(fd)
-        if task.status == 'Birleştiriliyor':
-            hold()
-    os.fsync = sync
+if phase == 'finalize':
+    def finalize():
+        task.storage.sync()
+        hold()
+    task._finalize_storage = finalize
 task._run()
 raise RuntimeError('Expected to be terminated at the checkpoint boundary')
 '''
-        for phase in ('before', 'after', 'merge'):
+        for phase in ('before', 'after', 'finalize'):
             with self.subTest(phase=phase), tempfile.TemporaryDirectory() as folder:
                 env = dict(os.environ, SDM_DATA_DIR=folder, PYTHONDONTWRITEBYTECODE='1')
                 child = subprocess.Popen([sys.executable, '-c', script, folder,

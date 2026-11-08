@@ -4,8 +4,9 @@ import time
 
 
 class TransferLimiter:
-    def __init__(self):
+    def __init__(self, enabled=lambda: True):
         self.lock = threading.Lock()
+        self.enabled = enabled
         self.rate = 0
         self.next_time = time.monotonic()
 
@@ -18,13 +19,28 @@ class TransferLimiter:
             self.next_time = time.monotonic()
 
     def consume(self, size, stopped=lambda: False):
+        if not self.enabled():
+            with self.lock:
+                self.next_time = time.monotonic()
+            return
         with self.lock:
             if not self.rate:
                 return
             now = time.monotonic()
-            self.next_time = max(now, self.next_time) + size / self.rate
+            # Accrue up to one 64 KiB block of idle credit. Parent buckets
+            # refill while a child waits; nested limits must not add delays.
+            self.next_time = max(now-65536/self.rate, self.next_time) + size / self.rate
             deadline = self.next_time
         while not stopped():
+            # A return to idle (or disabling a configured limit) releases an
+            # already waiting transfer without erasing its configured rate.
+            if not self.enabled():
+                with self.lock:
+                    self.next_time = time.monotonic()
+                return
+            with self.lock:
+                if not self.rate:
+                    return
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return

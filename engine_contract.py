@@ -157,6 +157,12 @@ class SetSpeedLimit:
 
 
 @dataclass(frozen=True)
+class SetQueue:
+    download_id: int
+    queue: str                        # a configured queue name (N8 "move to queue", N10 deleting a queue)
+
+
+@dataclass(frozen=True)
 class ChangeUrl:
     download_id: int
     url: str                          # accepted now; checked on the network later -> UrlChecked

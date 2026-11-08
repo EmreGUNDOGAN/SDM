@@ -3,8 +3,9 @@ Pure functions: database rows in, the plain values each page's show_*() takes ou
 its completion time; speed is not stored, so speed figures say so instead of inventing one."""
 import os
 import re
+import time
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from stats import _site
@@ -183,8 +184,33 @@ def settings_values(s):
     return dict(par=max(1, min(8, int(s.get('max_simultaneous_downloads', 3)))),
                 conn=max(1, min(32, int(s.get('default_connections', 8)))), limit=limit,
                 clip=bool(s.get('clipboard_monitoring', True)), done_toast=bool(s.get('notifications_enabled', True)),
-                verify=bool(s.get('verify_after_download', True)), sleep_after=bool(s.get('sleep_after_queue', False)),
-                look=s.get('qt_look', 'dark'), anim=bool(s.get('animations', True)))
+                verify=bool(s.get('verify_after_download', True)),
+                look=s.get('qt_look', 'dark'), anim=bool(s.get('animations', True)),
+                # N6
+                minimized=bool(s.get('start_minimized')), autostart=bool(s.get('auto_start_downloads', True)),
+                details=bool(s.get('auto_open_details', True)), donewin=bool(s.get('completion_popup', True)),
+                dup=bool(s.get('duplicate_warning', True)), disk=bool(s.get('disk_check', True)),
+                lang=s.get('language', 'tr'), dir=s.get('download_dir', ''), cats=bool(s.get('category_folders')),
+                cat_dirs={k: (s.get('category_folders') or {}).get(k) or os.path.join(s.get('download_dir', ''), k)
+                          for k in CATEGORIES},
+                idle_limit=bool(s.get('limit_only_when_active')), idle_min=max(1, int(s.get('idle_threshold_seconds',
+                                                                                           120)) // 60),
+                end=s.get('queue_end_action', 'none'), cap=bool(s.get('browser_capture', True)),
+                pause=pause_kind(s.get('capture_paused_until', 0)), exts=list(s.get('capture_extensions') or []),
+                sites=list(s.get('excluded_sites') or []), hud=bool(s.get('mini_hud')),
+                hud_size=s.get('hud_text_size', 'normal'), sound=bool(s.get('completion_sound')),
+                auto_update=bool(s.get('update_check_on_start')))
+
+
+CATEGORIES = ('Video', 'Müzik', 'Belgeler', 'Resimler', 'Arşivler', 'Programlar', 'Diğer')  # E4 keys
+PAUSES = {'15': 900, '60': 3600}
+
+
+def pause_kind(until, now=None):
+    if until == -1:
+        return 'restart'
+    left = until - (now or time.time())
+    return 'none' if left <= 0 else '15' if left <= 900 else '60'
 
 
 def settings_saved(values, s):
@@ -193,5 +219,69 @@ def settings_saved(values, s):
     out.update(max_simultaneous_downloads=values['par'], default_connections=values['conn'],
                speed_limit_kbs=values['limit'] * 1000, clipboard_monitoring=values['clip'],
                notifications_enabled=values['done_toast'], verify_after_download=values['verify'],
-               sleep_after_queue=values['sleep_after'], qt_look=values['look'], animations=values['anim'])
+               qt_look=values['look'], animations=values['anim'],
+               start_minimized=values['minimized'], auto_start_downloads=values['autostart'],
+               auto_open_details=values['details'], completion_popup=values['donewin'],
+               duplicate_warning=values['dup'], disk_check=values['disk'], language=values['lang'],
+               download_dir=values['dir'] or s.get('download_dir', ''),
+               category_folders=dict(values['cat_dirs']) if values['cats'] else {},
+               limit_only_when_active=values['idle_limit'], idle_threshold_seconds=values['idle_min'] * 60,
+               queue_end_action=values['end'], browser_capture=values['cap'],
+               capture_extensions=list(values['exts']), excluded_sites=list(values['sites']),
+               mini_hud=values['hud'], hud_text_size=values['hud_size'], completion_sound=values['sound'],
+               update_check_on_start=values['auto_update'])
+    if values['pause'] != pause_kind(s.get('capture_paused_until', 0)):  # unchanged keeps the running pause
+        out['capture_paused_until'] = -1 if values['pause'] == 'restart' else (
+            time.time() + PAUSES[values['pause']] if values['pause'] in PAUSES else 0)
     return out
+
+
+# N2 schedule <-> the first (main) queue in settings['queues'] + queue_end_action (queue_rules owns the meaning)
+AFTER_KEYS = {'off': 'shutdown'}  # the dialog says "Kapat", the settings say shutdown
+
+
+def _queue(s, name):
+    return next(i for i, q in enumerate(s['queues']) if q['name'] == name)
+
+
+def schedule_plan(s, name='Ana kuyruk'):
+    q = s['queues'][_queue(s, name)]
+    after = {v: k for k, v in AFTER_KEYS.items()}.get(s.get('queue_end_action', 'none'), s.get('queue_end_action'))
+    once = q.get('once', '')
+    plan = dict(on=q['enabled'], start=q['start'], stop='' if q.get('open_end') else q['stop'],
+                days=[1 if d in q['days'] else 0 for d in range(7)], after=after or 'none',
+                rep='once' if once else 'week', date=once[:10] if once else (date.today() + timedelta(days=1)).isoformat())
+    if once:
+        plan['days'] = q.get('week_days', plan['days'])  # the weekly pick waits under the one-off date
+    return plan
+
+
+def schedule_saved(plan, s, name='Ana kuyruk'):
+    """No stop time = run until the queue is done: the window then spans the whole day from the start.
+    'Yalnız bir kez' = the window on that date's weekday + `once`; `once_due` clears it after that day."""
+    start = plan['start']
+    stop = plan['stop'] or (datetime.strptime(start, '%H:%M') - timedelta(minutes=1)).strftime('%H:%M')
+    week = [d for d, on in enumerate(plan['days']) if on]
+    i = _queue(s, name)
+    q = dict(s['queues'][i], enabled=plan['on'], start=start, stop=stop, open_end=not plan['stop'], days=week, once='')
+    q.pop('week_days', None)
+    if plan.get('rep') == 'once':
+        day = datetime.strptime(plan['date'], '%Y-%m-%d')
+        q.update(days=[day.weekday()], once=f"{plan['date']} {start}", week_days=list(plan['days']))
+    queues = list(s['queues'])
+    queues[i] = q
+    return dict(s, queues=queues, queue_end_action=AFTER_KEYS.get(plan['after'], plan['after']))
+
+
+def once_due(s, now):
+    """Settings with every one-off schedule whose day is over switched off (None when nothing changes)."""
+    done = [i for i, q in enumerate(s['queues']) if q.get('once') and now.date() > datetime.strptime(
+        q['once'], '%Y-%m-%d %H:%M').date()]
+    if not done:
+        return None
+    queues = list(s['queues'])
+    for i in done:
+        q = dict(queues[i], enabled=False, once='', days=[d for d, on in enumerate(queues[i].get('week_days', [1] * 7)) if on])
+        q.pop('week_days', None)
+        queues[i] = q
+    return dict(s, queues=queues)

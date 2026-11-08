@@ -80,3 +80,16 @@ Durum: **B** bağlı (1–4. dilimde, testli) · **E** Qt ekranı var, motora/ve
 - **Y5:** hem uyut hem kapat; ayar "Bitince: hiçbir şey / uyut / kapat"; kapatmadan önce 60 sn iptal penceresi korunur.
 - Yeni görünüm gerektirenler (Y1, Y2, Y3, Y5 seçeneği, Y6 onayı, Y9 bölümleri) önce tuvalde "Yeni işlevler" sayfasına sekme (N6…),
   onaydan sonra kodlanır.
+
+## 7. Onaylı yeni görünümler N6–N11 (kullanıcı onayı 9 Kasım 2026)
+Tuval: Kargo Terminali, sayfa "Onay bekleyen N6–N11" (sol = önceki taslak/bugün, sağ = onaylı öneri). Ek karar: N2'ye
+"Tekrar: Her hafta / Yalnız bir kez (tarih)" eklendi (`queues[*].once` = "YYYY-AA-GG SS:DD"; başlayınca boşaltılır).
+
+| # | Ne | Nerede (bugün) | Nasıl | Bitti sayılır | Dikkat |
+|---|---|---|---|---|---|
+| N6 | Ayarlar: Genel, İndirme (+E4 türe göre klasör, +E3 yalnız başındayken), Kuyruk (bitince eylem, kuyrukları yönet), Tarayıcı eklentisi (durum, yakala, duraklat, uzantılar, hariç siteler), Görünüm (+HUD aç, HUD yazı boyutu), Güncelleme (elle denetle, açılışta), Yedek (dışa/içe aktar) | `ui/settings_page.py` "sonraki dilimde" bölümleri, `page_data.settings_values/saved` | Var olan anahtarlar (`utils.DEFAULT_SETTINGS`), `preferences.export_settings`/içe aktarma; kayıttan sonra `adapter.apply_settings` | Her anahtar kaydet → yeniden yükle → aynı; motor değeri değişir (test) | "Ağ ve vekil" ve "Müzik" çıkarıldı (arkasında ayar yok). Eski `sleep_after` anahtarı `queue_end_action`'a taşınır |
+| N7 | Kuyruk bitince 60 sn uyarı (kapat/uyut/kilitle; iptal, şimdi yap) | yok; `queue_actions.Countdown` hazır | Kuyruk gerçekten bittiğinde `arm`, Qt timer `tick`, iptal `cancel`; yeni iş gelirse iptal | Sahte eylemle: süre bitince bir kez çağrılır, iptalde hiç çağrılmaz | Gerçek kapatma testte çalıştırılmaz |
+| N8 | Kuyruk başlığı: kuyruk seçici (+yönet, seçilileri taşı), arama, tür süzgeci, Ekle oku → N9 | `ui/main_window.py` kuyruk başlığı | Süzgeç görünümde; taşıma motorda kuyruk alanı | Arama/tür/kuyruk birlikte süzer; taşıma DB'de kalıcı | — |
+| N9 | Çok bağlantı ekle (yapıştır / .txt-.url dosyası, tekrar ve geçersiz atlanır, kuyruk seçimi) | yok (Tk `batch_dialog.py`) | `browser_bridge.validate_batch` mantığı, her satır `link.add` | 3 geçerli + 1 tekrar + 1 bozuk → 3 kayıt | 100 satır sınırı (Tk ile aynı) |
+| N10 | Kuyruklar: liste, yeni, ad, aynı anda, kuyruk hız sınırı (E1), Zamanla… (N2 o kuyruk için), sil → Ana kuyruğa geçer | yok (Tk `queue_ui.py`) | `settings['queues']` + `validate_queues` + `apply_settings` | Yeni kuyruk + kayıt + silmede görevler Ana kuyrukta | Ana kuyruk silinmez; görev içeren kuyruk motor tarafından reddedilir → önce taşı |
+| N11 | Kaldır onayı: "Dosyayı da sil" işaretlenmeden dosyaya dokunulmaz | `row_link` "Kuyruktan kaldır" | `c.Remove(delete_files=...)` | İşaretsiz: dosya durur; işaretli: dosya gider | Motor kalıcı mı siliyor kontrol et; mümkünse Geri Dönüşüm Kutusu |

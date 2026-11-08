@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 from capture_policy import normalize_domain
-from utils import DEFAULT_SETTINGS
+from utils import DEFAULT_SETTINGS, normalize_download_settings
 from theme_catalog import LEGACY_THEMES, migrate_settings
 from ui_tokens import DESIGNS, COLOR_MODES, HUD_TEXT_SIZES
 
@@ -38,12 +38,12 @@ def validate_settings(data):
         validate_queues(result['queues'])
     if 'relax_limit_kbs' in result and not 1<=result['relax_limit_kbs']<=1000000:raise ValueError('Rahatlat modu hızı geçersiz.')
     if any(key in data for key in ('theme','design','color_mode')):
-        return migrate_settings(dict(result,**({'theme':data['theme']} if 'theme' in data else {})))
-    return result
+        result = migrate_settings(dict(result,**({'theme':data['theme']} if 'theme' in data else {})))
+    return normalize_download_settings(result)
 
 
 def export_settings(path,settings):
-    data={k:v for k,v in migrate_settings(settings).items() if k in DEFAULT_SETTINGS}
+    data={k:v for k,v in normalize_download_settings(migrate_settings(settings)).items() if k in DEFAULT_SETTINGS}
     data['capture_paused_until']=0
     Path(path).write_text(json.dumps({'format':'sdm-settings-v1','settings':data},ensure_ascii=False,indent=2),encoding='utf-8')
 

@@ -10,6 +10,20 @@ from ui import motion, theme
 BG, LINE, TX, TX2, TX3 = QColor(11, 14, 13, 219), QColor(255, 255, 255, 20), '#EEF2EF', '#C2CBC6', '#8C9892'
 ACC, AMBER = '#6AA8FF', '#F2B84B'
 NARROW, WIDE = 250, 300
+MIB = 1024 * 1024
+
+
+def hud_state(items):
+    """Queue rows (`engine_link.item`) -> `Hud.show_state` arguments; finished and failed rows stay out."""
+    live = [i for i in items if i['state'] in ('down', 'wait', 'paused')]
+    active = sum(i['state'] == 'down' for i in live)
+    speed = sum(i['speed'] for i in live)  # MB/sn
+    sized = [i for i in live if i['size'] > 0]
+    total = sum(i['size'] for i in sized)
+    left_mib = sum(max(0.0, i['size'] - i['done']) for i in sized)
+    eta = left_mib * MIB / (speed * 1e6) if speed > 0 and sized else None
+    paused = not active and any(i['state'] == 'paused' for i in live)
+    return speed, active, len(live) - active, (total - left_mib) / total if total else 0.0, eta, paused
 
 
 class Chevrons(QWidget):
@@ -59,6 +73,7 @@ class Chevrons(QWidget):
 
 class Hud(QWidget):
     toggle_pause = Signal()
+    moved = Signal(int, int)  # top-left after the user drags the card
 
     def __init__(self):
         super().__init__()
@@ -69,6 +84,7 @@ class Hud(QWidget):
         self.setFixedWidth(NARROW)
         self.pinned = self.hovered = False
         self.fraction, self.paused = 0.0, False
+        self._grab = None  # cursor offset while dragging
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -167,6 +183,20 @@ class Hud(QWidget):
         if not self.pinned:
             self._expand(False)
         super().leaveEvent(e)
+
+    # ---- drag ----
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._grab = e.globalPosition().toPoint() - self.pos()
+
+    def mouseMoveEvent(self, e):
+        if self._grab is not None:
+            self.move(e.globalPosition().toPoint() - self._grab)
+
+    def mouseReleaseEvent(self, e):
+        if self._grab is not None:
+            self._grab = None
+            self.moved.emit(self.x(), self.y())
 
     def paintEvent(self, _):
         p = QPainter(self)

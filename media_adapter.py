@@ -105,6 +105,12 @@ class MediaAdapter:
             return c.Reply(True, record.did)
         if isinstance(command, c.Remove):
             return self._remove(record, command.delete_files, active)
+        if isinstance(command, c.SetQueue):
+            if not isinstance(command.queue, str) or not command.queue:
+                raise ValueError('queue')
+            record.queue = command.queue
+            self.database.set_queue(record.did, command.queue)
+            return c.Reply(True, record.did)
         return c.Reply(False, record.did, error_code=c.ErrorCode.UNSUPPORTED)
 
     def _add(self, command):

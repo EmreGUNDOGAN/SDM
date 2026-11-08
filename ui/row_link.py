@@ -11,10 +11,13 @@ from pathlib import Path
 from PySide6.QtCore import QEvent, QObject, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 
+import antivirus
 import engine_contract as c
 from ui.done_window import DoneWindow
+from ui.multi_dialog import MultiDialog
+from ui.remove_dialog import RemoveDialog, to_recycle_bin
 from ui.row_menu import HashCard
-from utils import is_valid_url
+from utils import ensure_config_dir, is_valid_url
 
 MIB = 1 << 20
 MEDIA = {'.mp4', '.webm', '.mkv', '.mov', '.avi', '.mp3', '.m4a', '.opus', '.flac', '.wav', '.ogg'}
@@ -42,6 +45,18 @@ def sha256_of(path):
     return digest.hexdigest()
 
 
+def open_scan_report():
+    """Kaspersky writes a report per scan (the newest is this one); Defender keeps its own history in Windows Security."""
+    reports = sorted(ensure_config_dir().joinpath('scan-reports').glob('*.txt'), key=os.path.getmtime)
+    try:
+        antivirus.find_kaspersky()
+        if reports:
+            return os.startfile(reports[-1])
+    except ValueError:
+        pass
+    os.startfile('windowsdefender://threat')
+
+
 def dropped_links(mime):
     """Links in a drop: dropped text/URLs, or lines of a small .url / .txt file (as the Tk window did)."""
     values = [u.toLocalFile() or u.toString() for u in mime.urls()] + (mime.text().split() if mime.hasText() else [])
@@ -59,6 +74,7 @@ def dropped_links(mime):
 
 class RowLink(QObject):
     digest = Signal(int, str)   # download id, SHA-256 or '' when the file cannot be read; from the hashing thread
+    scanned = Signal(object, str, str)   # completion window, state, short text; from the scanning thread
 
     def __init__(self, window, link, settings, shell=None):
         super().__init__(window)
@@ -69,11 +85,14 @@ class RowLink(QObject):
         window.details_provider = self.details
         window.hash_handler = self.show_hash
         window.queue.row_action.connect(self.act)
+        link.confirm_remove = self.ask_remove
+        window.top.multi.connect(lambda: self.open_multi())
         drawer = window.drawer
         drawer.toggle.connect(self._drawer_toggle)
         drawer.cancel.connect(lambda did: self.link.owner(did).submit(c.Cancel(did)))
         drawer.copy_link.connect(self._copy_link)
         self.digest.connect(self._digest)
+        self.scanned.connect(lambda win, state, text: win.set_scan(state, text))
         link.finished.connect(self.on_finished)
         window.setAcceptDrops(True)
         window.installEventFilter(self)
@@ -202,7 +221,9 @@ class RowLink(QObject):
         if self.done is not None:
             self.done.close_window()
         win = self.done = DoneWindow(info)
-        win.hide_scan()
+        win.scan_requested.connect(lambda: threading.Thread(target=self._scan_worker, args=(win, event.path),
+                                                            daemon=True, name='SDM-Scan').start())
+        win.report.connect(open_scan_report)
         win.open_file.connect(lambda: os.startfile(event.path))
         win.reveal.connect(lambda: subprocess.Popen(['explorer', '/select,', os.path.normpath(event.path)]))
         win.hide_next_changed.connect(self._popup_pref)
@@ -212,10 +233,30 @@ class RowLink(QObject):
         win.move(screen.right() - win.width() - 20, screen.bottom() - win.height() - 20)
         win.present()
 
+    def _scan_worker(self, win, path):
+        self.scanned.emit(win, *antivirus.scan(path))
+
     def _popup_pref(self, hidden):
         from utils import save_settings
         self.settings['completion_popup'] = not hidden
         save_settings(self.settings)
+
+    # ---- N11 remove ----
+    def ask_remove(self, did):
+        row = self.db.get_download(did) or {}
+        finished = row.get('status') == 'Tamamlandı'
+        self.remove_dialog = d = RemoveDialog(row.get('filename', ''), size_text(row.get('filesize') or 0), finished)
+        d.confirmed.connect(lambda with_file: self._remove(did, with_file, finished, row.get('filepath', '')))
+        d.open_over(self.window)
+
+    def _remove(self, did, with_file, finished, path):
+        """A finished file goes to the Recycle Bin first; if that fails nothing is removed and the user is told."""
+        engine = self.link.owner(did)
+        if with_file and finished and os.path.isfile(path):
+            if not to_recycle_bin(path):
+                return self._say('Kaldırılamadı', 'Dosya Geri Dönüşüm Kutusu\'na taşınamadı; açık olabilir.')
+            return engine.submit(c.Remove(did, delete_files=False))
+        engine.submit(c.Remove(did, delete_files=with_file))
 
     # ---- shortcuts and drops ----
     def new_download(self):
@@ -245,10 +286,20 @@ class RowLink(QObject):
             return self._say('Sürükle-bırak', 'Bir indirme bağlantısı veya bağlantılar içeren .url / .txt dosyası bırakın.')
         if len(links) == 1:
             return self.window.add_dialog.open_with(self.window, links[0])
-        # Several links: queued with the best quality until the multi-link window (N6) exists.
-        for url in links:
-            self.link.add(dict(url=url, mode='video', quality='En iyi'), start=False)
-        self._say('Bağlantılar eklendi', f'{len(links)} bağlantı sıraya alındı.')
+        self.open_multi('\n'.join(links))  # several links: the N9 window shows them first
+
+    def open_multi(self, text=''):
+        d = self.multi = MultiDialog([q['name'] for q in self.settings.get('queues') or [{'name': 'Ana kuyruk'}]], text)
+        d.added.connect(self._add_many)
+        d.open_over(self.window)
+
+    def _add_many(self, urls, queue, start):
+        """Best quality for videos, as the Ekle window's default; each link is its own download."""
+        failed = sum(not self.link.add(dict(url=u, mode='video', quality='En iyi', queue=queue), start=start).ok
+                     for u in urls)
+        added = len(urls) - failed
+        self._say('Bağlantılar eklendi', f'{added} bağlantı {"başladı" if start else "kuyrukta"}'
+                  + (f' · {failed} eklenemedi' if failed else '') + '.')
 
     def _say(self, title, text):
         if self.shell:

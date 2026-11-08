@@ -13,11 +13,11 @@ from ui.widgets import ElideLabel, icon_pixmap
 
 SECS = 10
 SCAN = {  # state: (head, detail)
-    'idle': ('Henüz taranmadı', 'Kaspersky ile; yalnız sen başlatınca taranır.'),
-    'scanning': ('Kaspersky ile taranıyor…', 'Pencere tarama bitene dek kapanmaz.'),
-    'clean': ('Tehdit bulunmadı', 'Taranan nesnelerde tehdit yok. Arşiv içi Kaspersky ayarına bağlı.'),
-    'threat': ('Tehdit veya şüpheli nesne bulundu', 'Dosyayı açma. Kaspersky raporunu incele.'),
-    'unsure': ('Sonuç tam doğrulanamadı', 'Dosya temiz olarak işaretlenmedi; Kaspersky raporuna bak.'),
+    'idle': ('Henüz taranmadı', 'Kaspersky, yoksa Windows Defender ile; yalnız sen başlatınca taranır.'),
+    'scanning': ('Virüs taranıyor…', 'Pencere tarama bitene dek kapanmaz.'),
+    'clean': ('Tehdit bulunmadı', 'Taranan nesnelerde tehdit yok.'),
+    'threat': ('Tehdit veya şüpheli nesne bulundu', 'Dosyayı açma. Tarama raporunu incele.'),
+    'unsure': ('Sonuç tam doğrulanamadı', 'Dosya temiz olarak işaretlenmedi; tarama raporuna bak.'),
 }
 TONE = {'clean': 'mint', 'threat': 'coral', 'unsure': 'amber', 'scanning': 'acc'}
 TONE_TX = {'mint': 'mint_tx', 'coral': 'coral_tx', 'amber': 'amber', 'acc': 'acc_tx'}
@@ -406,10 +406,6 @@ class DoneWindow(QFrame):
         self._tick.setInterval(100)
         self._tick.timeout.connect(self._step)
         self.set_scan('idle')
-
-    def hide_scan(self):
-        """No scanner behind the button yet (E5): the scan card stays out instead of promising it."""
-        self.card.hide()
 
     # ---- countdown ----
     def held(self):

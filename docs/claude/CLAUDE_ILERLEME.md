@@ -1,5 +1,66 @@
 # Claude ilerleme — SDM
 
+## ▶ GÜNCEL (8 Kas, Claude döndü)
+- [x] `restart` benzersiz ad zaten uygulanmıştı. `test_ui_qt_rows` öncelik hatası: dal eskiydi (`set_priority` -1/0/1);
+  origin/main `860c231` (#51–#54) commit'siz merge edildi, tek çakışma verify.yml test listesi → iki liste birleşti.
+  F1b 6 test modülü (33 test) geçti. MERGE_HEAD bekliyor; commit kullanıcıda. Manifest PR öncesi yenilenecek.
+- [ ] Sıradaki: 5. dilim E maddeleri (`F1B_ISLEV_ESLESTIRME.md` §2). Satır menüsü/öncelik/hash/çekmece/tamamlandı/
+  sürükle-bırak/kısayol `row_link.py`'de bağlı. Kalan: HUD, Araçlar, zamanlama, güncelleme, ilk açılış, bildirim.
+  - [x] E5 tara: Tamamlandı kartı `antivirus.scan` (Kaspersky → Defender) arka iş parçacığında; "Raporu aç" son
+    Kaspersky raporu ya da `windowsdefender://threat`. Metinler tarayıcıdan bağımsız. 23 Qt testi geçti.
+  - [x] HUD: `hud_state(items)` saf hesap, `Shell.show_hud` (`mini_hud` açıksa açılışta; kayıtlı konum ekrandaysa
+    oraya), sürükle → `hud_position` kaydı, duraklat = tepsi düğmesi, çıkışta kapanır. Testli. Açma/kapama anahtarı ve
+    `hud_text_size` Ayarlar Y10'a (yeni görünüm, onay gerekir) kaldı.
+  - [x] Araçlar: `ui/tools_link.py` (dönüştür/kes `process_media`, bağlantı sına `check_links`, klasör düzenle
+    önizleme → "Taşı" onayı → `move_plan` + DB yolu). Değiştir düğmeleri dosya/klasör seçer; pencere kapanınca iş durur.
+    `test_ui_qt_tools` (gerçek ffmpeg) + batch6 geçti. Altyazı (kullanıcı kararı 9 Kas, yol 2): seçilen dosyanın
+    adresi DB'deki tamamlanmış kayıttan; tr/en yayıncı yoksa otomatik, "Otomatik çeviri" = otomatik tr; SRT. Test sahte
+    yt-dlp ile (gerçek sitede denenmedi).
+  - [x] Zamanlama: `page_data.schedule_plan/schedule_saved` (Ana kuyruk ↔ `queues[0]` + `queue_end_action`; "off" =
+    shutdown; durdurma saati boşsa pencere başlangıçtan 1 dk öncesine kadar, `open_end` ile geri okunur),
+    `PageLink.save_schedule` doğrular → `adapter.apply_settings` → kaydeder; `EngineAdapter(settings=settings)`.
+    36 test geçti. **Kalan E2:** kuyruk bitince 60 sn uyarı penceresi (`queue_actions.Countdown`) yeni görünüm →
+    tasarım onayı gerekir. GPT notu: `docs/gpt/2.0.0-claude-icin.md` (E1 medya kovası, E4 AddMedia klasörü, A12 Drive).
+  - [x] Güncelleme: `ui/update_link.py` — `update_check_on_start` açıksa 2,5 sn sonra sessiz denetim; yeni kararlı
+    sürümde E9 penceresi, `GitHubUpdater.download` (boyut+SHA+MZ) ilerlemesi, doğrulandı aşaması + süren indirme sayısı,
+    "Kur" = `launch_installer` + `shell.quit()`; önceki kurulum sonucu tepside bir kez. Sürüm notu çekme Tk
+    `update_dialog`'dan buraya taşındı (Tk silinince kaybolmasın). `test_ui_qt_update` (sahte GitHub) + batch4 geçti.
+    Gerçek GitHub/kurulumla denenmedi. Elle "Güncellemeyi denetle" düğmesi Ayarlar Y9'da (onay gerekir).
+  - [x] İlk açılış: `ui/welcome_link.py` — yalnız `welcome_done` yok + DB boşsa; gerçek klasörler (İndirilenler,
+    en boş sabit sürücü, seç), alt klasör → `category_folders`, görünüm canlı `apply_look`, eklenti: klasörü + tarayıcı
+    eklenti sayfası açılır, köprü istemci görünce "Bağlı". `app.py` artık kayıtlı `qt_look`'u açılışta uygular.
+    `test_ui_qt_welcome` + batch5 + geçici profilde `ui.app` duman koşusu (pencere açıldı, çıkış 0).
+    Not: kart metni "Chrome Web Mağazası'ndan" yanlış (eklenti mağazada değil) → onay sayfasında düzeltme önerisi.
+  - [x] **Onay sayfası** yayımlandı (9 Kas): Kargo tuvali sayfa "Onay bekleyen N6–N11"
+    (https://claude.ai/artifact/TzKcRozycVq6KoKStJTMCY). N6 Ayarlar bölümleri (Genel/İndirme+E3/E4/Kuyruk/Eklenti/
+    Görünüm+HUD/Güncelleme/Yedek; "Ağ ve vekil" + "Müzik" çıkarıldı: arkasında ayar yok), N7 60 sn uyarı (E2),
+    N8 kuyruk seçici+arama+tür (Y1/Y3 giriş, Ekle oku → Y2), N9 çoklu bağlantı (Y2), N10 kuyruklar (Y3+E1),
+    N11 dosyayla kaldır (Y6; geri dönüşüm kutusu önerildi — motor kalıcı mı siliyor kontrol edilecek), E14 metin notu.
+  - [x] Kullanıcı N6–N11'in hepsini onayladı (9 Kas) + N2'ye "Yalnız bir kez" (tuvale eklendi). İş tanımı:
+    `F1B_ISLEV_ESLESTIRME.md` §7. E14 metin notu için ayrı yanıt gelmedi.
+  - [x] N11: `ui/remove_dialog.py` + `EngineLink.confirm_remove` → `RowLink.ask_remove`; bitmiş dosya
+    `SHFileOperationW` ile Geri Dönüşüm Kutusu'na (başarısızsa kayıt da kalır), yarım iş `Remove(delete_files=True)`.
+    Testli (geri dönüşüm çağrısı sahte; gerçek Geri Dönüşüm Kutusu'na test dosyası atılmadı).
+  - [x] N7: `ui/queue_end.py` (QueueEndWindow + QueueEndLink; meşgul→boş + bitmiş dosya = kuyruk bitti;
+    `Countdown` arm/tick/cancel, "Şimdi" = cancel + execute, yeni iş iptal eder, red tepside söylenir). `app.py`'ye
+    bağlı. `test_ui_qt_queue_end` (sahte saat + sahte eylem) geçti. Tepsideki "bitince uyut" henüz eski anahtarda → N6'da.
+  - [x] E14 metni "SDM klasöründen eklenir" (kullanıcı onayı 9 Kas).
+  - [x] N10: sözleşmeye `c.SetQueue` (motor: ad doğrulama + view + DB; medya: DB) — `test_queue_features` yeni test.
+    `ui/queues_dialog.py` + `PageLink.open_queues/save_queues` (yeniden adlandırma/silmede indirmeler taşınır: eski+yeni
+    liste → SetQueue → son liste). N2 artık kuyruk adına göre + "Yalnız bir kez" (`once`, `week_days` saklanır,
+    `page_data.once_due` ertesi gün kapatır; PageLink.side'da). Testler geçti. GPT'ye not: engine_adapter'a SetQueue eklendi.
+  - [x] N8: `QueuePage._qfilter` (kuyruk düğmesi+menü: kuyruklar, Kuyrukları yönet → N10, Seçiliyi taşı → SetQueue;
+    arama; tür çipleri, sayılar diğer süzgeçlere göre). `item` artık `queue` + `cat` taşır; `EngineLink.add` `queue` alır.
+    Tasarımdaki "Ekle oku" Qt'de yapıştırma kutusundaki `more` düğmesi (Qt üst çubuğunda ayrı Ekle düğmesi yok).
+  - [x] N9: `ui/multi_dialog.py` (parse_lines: geçersiz/tekrar atlanır, 100 sınırı), üst çubuk `more` + çoklu
+    sürükle-bırak açar; `RowLink._add_many` kuyruğa ekler/başlatır. 17 Qt test dosyası CI gibi tek tek geçti (45 unittest).
+  - [x] N6 ayarlar (GPT, 9 Kas): bütün 17 Qt test dosyası tek tek sınandı. İlk turda 16 geçti;
+    Araçlar 6 kontrolü geçip native kapanışta çöktü. Test pencereleri QApplication hayattayken
+    deleteLater + DeferredDelete ile temizlenince aynı 6 test normal çıktı (1,341 sn).
+    Geçen Qt dosyaları tekrar edilmedi. test_page_data + adaptör/medya/kuyruk 54 test/50,375 sn OK.
+    Görünüm değiştirilmedi; gerçek profil kullanılmadı. Kanıt: docs/gpt/2.0.0-F1b-N6-dogrulama.md.
+  - [ ] Sıra: bekleyen 860c231 merge yerel kaydı → güncel main eşitleme → `main.py` Qt → Tk silme → boyut.
+
 ## ⏸ KALDIĞIM YER (8 Kas, kota bitti; GPT komutan)
 Dal `claude/2.0.0-f1b-3`, klasör `SDM-2.0.0-f1b`, hiçbir şey commit'li değil (3a-4d + 5 başı yerelde, testler geçti).
 Son adım: `ui/row_link.py` (satır menüsü/çekmece/hash/tamamlandı/sürükle-bırak/kısayol) + `test_ui_qt_rows.py`.

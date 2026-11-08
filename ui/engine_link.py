@@ -9,7 +9,10 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 import engine_contract as c
 from engine_adapter import MESSAGES
+from utils import get_category_by_extension
 from video_downloader import is_video_site
+
+CAT = {'Video': 'Video', 'Müzik': 'Müzik', 'Belgeler': 'Belge', 'Arşivler': 'Arşiv', 'Programlar': 'Program'}  # N8
 
 MIB = 1 << 20
 STATE_WORDS = {c.State.QUEUED: 'sıraya alındı', c.State.PROBING: 'bağlantı kuruluyor',
@@ -50,7 +53,7 @@ def media_command(choice, folder):
         quality.update(start_s=seconds(choice['start']), end_s=seconds(choice['end']))
     if choice.get('stream_kind'):
         quality.update(stream_kind=choice['stream_kind'], page_url=choice['page_url'])
-    return c.AddMedia(url=choice['url'].strip(), folder=folder, **quality)
+    return c.AddMedia(url=choice['url'].strip(), folder=folder, queue=choice.get('queue') or 'Ana kuyruk', **quality)
 
 
 def item(view, speed_bps=0.0, media=False):
@@ -58,6 +61,7 @@ def item(view, speed_bps=0.0, media=False):
     kind = KIND.get(ext, 'video' if media else 'file')  # a yt-dlp row is video unless its file is audio
     error = dict(chip=CHIPS.get(view.error, 'Hata'), msg=MESSAGES.get(view.error, '')) if view.error else {}
     return dict(**error, id=view.download_id, kind=kind, name=view.file_name, site=view.url_host or '',
+                queue=view.queue, cat=CAT.get(get_category_by_extension(view.file_name), 'Diğer'),
                 fmt=ext[1:].upper(), size=(view.size or 0) / MIB, done=view.done_bytes / MIB,
                 speed=speed_bps / 1e6 if STATE[view.state] == 'down' else 0, state=STATE[view.state])
 
@@ -89,6 +93,7 @@ class EngineLink(QObject):
         self.today = (0.0, None)  # (today GB, yesterday GB) for the queue KPIs; the shell fills it from the DB
         self.connections = 16     # E1 Bağlantı sayısı for new direct downloads
         self.history = []   # total MB/s per tick, for the queue page sparkline
+        self.confirm_remove = None  # F1b N11: callable(id) asks before 'remove'; None removes the record at once
         window.add_dialog.started.connect(lambda choice: self.add(choice, start=True))
         window.add_dialog.queued.connect(lambda choice: self.add(choice, start=False))
         window.queue.row_action.connect(self.act)
@@ -113,7 +118,7 @@ class EngineLink(QObject):
         try:
             command = media_command(choice, folder) if engine is self.media else c.Add(
                 url=url, folder=folder, file_name=choice.get('name') or None, headers_ref=choice.get('headers_ref'),
-                connections=self.connections)
+                connections=self.connections, queue=choice.get('queue') or 'Ana kuyruk')
         except ValueError:
             return c.Reply(False, error_code=c.ErrorCode.INVALID_ARGUMENT)
         return self.add_command(command, start)
@@ -200,6 +205,8 @@ class EngineLink(QObject):
         elif key in ('play', 'retry'):
             engine.submit(c.Start(download_id))
         elif key == 'remove':
+            if self.confirm_remove:
+                return self.confirm_remove(download_id)  # N11: the user decides about the file first
             engine.submit(c.Remove(download_id))
         elif key == 'folder':
             view = next((v for v in engine.snapshot() if v.download_id == download_id), None)

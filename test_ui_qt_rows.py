@@ -87,7 +87,15 @@ class RowTests(unittest.TestCase):
         did = self.finished()
         self.spin(lambda: self.rows.done is not None)
         win = self.rows.done
-        self.assertFalse(win.card.isVisible())  # no scanner behind the button yet
+        self.assertFalse(win.card.isHidden())
+        scanned = []
+        with patch('ui.row_link.antivirus.scan', lambda path: scanned.append(path) or ('threat', 'Tehdit bulundu.')):
+            win.scan_btn.click()
+            self.assertEqual(win.scan, 'scanning')
+            self.spin(lambda: win.scan == 'threat')
+        self.assertEqual(Path(scanned[0]).name, self.adapter.database.get_download(did)['filename'])
+        self.assertEqual(win.scan_detail.text(), 'Tehdit bulundu.')
+        self.assertFalse(win.report_btn.isHidden())
         row = self.adapter.database.get_download(did)
         self.assertEqual(win.name.text(), row['filename'])
         self.assertEqual(win.path.text(), str(self.root))
@@ -145,11 +153,47 @@ class RowTests(unittest.TestCase):
         self.rows.dropped(['https://files.example.org/a.zip'])
         self.assertEqual(dialog.url.text(), 'https://files.example.org/a.zip')
         dialog.close_dialog()
+        self.rows.dropped(['https://a.example.org/1.zip', 'https://a.example.org/2.zip'])  # N9 shows them first
+        multi = self.rows.multi
+        multi.box.appendPlainText('https://a.example.org/1.zip\nmetin')
+        self.assertEqual(multi.chosen(), ['https://a.example.org/1.zip', 'https://a.example.org/2.zip'])
+        self.assertIn('2 bağlantı eklenecek · 2 atlandı', multi.sum.text())
         with patch.object(self.link, 'add', return_value=c.Reply(True, 1)) as add:
-            self.rows.dropped(['https://a.example.org/1.zip', 'https://a.example.org/2.zip'])
-        self.assertEqual([call.args[1:] or call.kwargs for call in add.call_args_list], [{'start': False}] * 2)
+            multi.queue_btn.click()
+        self.assertEqual([(call.args[0]['url'], call.args[0]['queue'], call.kwargs) for call in add.call_args_list],
+                         [('https://a.example.org/1.zip', 'Ana kuyruk', {'start': False}),
+                          ('https://a.example.org/2.zip', 'Ana kuyruk', {'start': False})])
         self.rows.new_download()
         self.assertTrue(dialog.isVisible())
+
+    def test_remove_asks_and_only_a_ticked_box_touches_the_file(self):
+        gone = lambda did: self.adapter.database.get_download(did) is None  # noqa: E731
+        did = self.finished()
+        path = Path(self.adapter.database.get_download(did)['filepath'])
+        self.window.queue.row_action.emit(did, 'remove')
+        d = self.rows.remove_dialog
+        self.assertFalse(gone(did))  # only the question so far
+        self.assertIn('Geri Dönüşüm', d.why.text())
+        d.go.click()  # unticked: the record goes, the file stays
+        self.spin(lambda: gone(did))
+        self.assertTrue(path.is_file())
+        path.unlink()  # the next download of the same address may take the name again
+
+        did = self.finished()
+        path = Path(self.adapter.database.get_download(did)['filepath'])
+        with patch('ui.row_link.to_recycle_bin', return_value=False) as recycle:
+            self.window.queue.row_action.emit(did, 'remove')
+            self.rows.remove_dialog.with_file.setChecked(True)
+            self.assertEqual(self.rows.remove_dialog.go.text(), 'Kaldır ve dosyayı sil')
+            self.rows.remove_dialog.go.click()
+        recycle.assert_called_once_with(str(path))
+        self.app.processEvents()
+        self.assertFalse(gone(did))  # the bin refused: nothing removed
+        with patch('ui.row_link.to_recycle_bin', return_value=True) as recycle:
+            self.window.queue.row_action.emit(did, 'remove')
+            self.rows.remove_dialog.with_file.setChecked(True)
+            self.rows.remove_dialog.go.click()
+        self.spin(lambda: gone(did))
 
 
 if __name__ == '__main__':
