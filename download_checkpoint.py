@@ -1,11 +1,13 @@
 """Atomic resume metadata: v1 segment files and v2 sparse interval layouts.
 
 The caller must fsync the corresponding data before publishing a snapshot.
-Only segment positions are stored here; URLs and request credentials are not.
+Segment positions and source validators/digests are stored; URLs and request
+credentials are never stored here. Older records without source remain readable.
 """
 import json
 import os
 from pathlib import Path
+from download_integrity import IntegrityError, stored_source
 
 
 class ResumeStateError(ValueError):
@@ -17,16 +19,37 @@ def checkpoint_path(target, download_id):
     return target.with_name(f'{target.name}.sdm-{int(download_id)}.checkpoint')
 
 
-def write_checkpoint(path, filesize, segments, version=1):
+def write_checkpoint(path, filesize, segments, version=1, source=None):
     temporary = path.with_name(path.name + '.tmp')
     try:
         with open(temporary, 'w', encoding='utf-8') as handle:
-            json.dump({'version': version, 'filesize': filesize, 'segments': segments}, handle)
+            record = {'version': version, 'filesize': filesize, 'segments': segments}
+            if source is not None:
+                record['source'] = source
+            json.dump(record, handle)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def resume_source(path):
+    """Old records need size/overlap checks even without identity metadata."""
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if not any(row['downloaded_bytes'] for row in data['segments']):
+            return {}
+        source = data.get('source') or {}
+        if not isinstance(source, dict) or type(data['filesize']) is not int:
+            raise ValueError()
+        return stored_source(dict(source, size=data['filesize']))
+    except IntegrityError:
+        raise
+    except (ValueError, KeyError, TypeError, UnicodeError):
+        raise ResumeStateError('Devam kaydı geçersiz; dosyalar korunuyor.') from None
 
 
 def read_checkpoint(path, filesize, segments):

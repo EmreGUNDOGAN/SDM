@@ -240,7 +240,8 @@ class CheckpointHTTPTests(unittest.TestCase):
             write_checkpoint(path, len(self.data), [segment.to_dict()])
             path.with_name(path.name + '.tmp').write_text('incomplete', encoding='utf-8')
             self.assert_complete(task)
-            self.assertEqual(self.ranges, [(65536, len(self.data) - 1)])
+            # A2 verifies the durable prefix before appending new data.
+            self.assertEqual(self.ranges, [(0, 65535), (65536, len(self.data) - 1)])
 
     def test_legacy_parts_are_adopted_and_synced_before_progress(self):
         with tempfile.TemporaryDirectory() as folder:

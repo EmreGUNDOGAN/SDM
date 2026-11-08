@@ -76,6 +76,9 @@ class DownloadDatabase:
                 if 'options_json' not in columns:
                     cursor.execute("ALTER TABLE downloads ADD COLUMN options_json TEXT NOT NULL DEFAULT '{}'")
                     conn.commit()
+                if 'source_json' not in columns:
+                    cursor.execute("ALTER TABLE downloads ADD COLUMN source_json TEXT NOT NULL DEFAULT '{}'")
+                    conn.commit()
             finally:
                 conn.close()
 
@@ -155,6 +158,13 @@ class DownloadDatabase:
             with closing(self._get_connection()) as conn, conn:
                 conn.execute('UPDATE downloads SET options_json = ? WHERE id = ?',
                              (json.dumps(options,ensure_ascii=False),download_id))
+
+    def set_source_metadata(self, download_id, source):
+        """Representation identity only: no URL, headers, cookies or errors."""
+        with self._db_lock:
+            with closing(self._get_connection()) as conn, conn:
+                conn.execute('UPDATE downloads SET source_json=? WHERE id=?',
+                             (json.dumps(source), download_id))
 
     def set_queue(self,download_id,name):
         if not isinstance(name,str) or not name or len(name)>60:raise ValueError('Geçersiz kuyruk.')
