@@ -1,5 +1,15 @@
 # Claude ilerleme — SDM
 
+## ⭐ F1b canlı iş listesi (8 Kas, dal `claude/2.0.0-f1b`, klasör `SDM-2.0.0-f1b`)
+Dilimler (her biri ayrı PR; eski Tk arayüz son dilime kadar varsayılan kalır, video bozulmasın):
+- [x] 1. `ui/engine_link.py` (adaptör ↔ kuyruk sayfası: Ekle/Başlat/Duraklat/Kaldır/klasör) + `ui/app.py`
+  (`python -m ui.app`) + `test_ui_qt_engine.py` (gerçek HTTP, SHA). Yerelde geçti. PySide6 CI'da yok → dilim 2.
+- [x] 2. CI: `PySide6-Essentials==6.12.0` (kullanıcı onayı 8 Kas) + windows-ui adımı `test_ui_qt_*`. Yerelde geçti.
+- [ ] 3. Video/müzik/akış görevleri Qt'ye (adaptör yalnız `direct`; `gui.py` VideoDownloadTask yolu taşınır).
+- [ ] 4. Köprü (`browser_bridge` kuyruğu, `headers_ref` → `Add`), tepsi (`ui/tray.py`), tek örnek, pano izleyici,
+  ayarlar/ geçmiş/ istatistik gerçek veri, hata kartında `Failed.message`.
+- [ ] 5. `main.py` Qt'ye geçer; eski Tk 33 dosya + 37 test + CI önizleme adımları silinir; paket boyutu ölçülür.
+
 ## 1.1.0 — Genel sitelerden video indirme (başladı 7 Kasım 2026)
 
 Dal: `claude/1.1.0-genel-site` (taban `origin/main` = v1.0.2 `10100ed`), klasör `SDM-1.0.0-claude`.

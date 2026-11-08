@@ -5,3 +5,4 @@ Pillow>=10.0.0
 plyer>=2.1.0
 yt-dlp[default]>=2026.8.19
 tkinterdnd2==0.6.4
+PySide6-Essentials==6.12.0
