@@ -1,6 +1,8 @@
 """Budget the actual requests transport, including each redirect hop."""
 import requests
 import threading
+import weakref
+import time
 from requests.adapters import HTTPAdapter
 from urllib.parse import urlsplit
 import origin_budget
@@ -35,9 +37,16 @@ class BudgetRaw:
             self.close()
 
     def close(self):
+        abandoned = (not self.lease.closed and self.successful
+                     and (getattr(self.raw, 'length_remaining', 0) or 0) > 0)
         try:
             self.raw.close()
         finally:
+            if abandoned:
+                # A split/cancel closes a body before EOF. Give the peer a short
+                # FIN processing interval before reusing that socket's credit.
+                # Complete bodies (including small HLS fragments) never wait.
+                time.sleep(.05)
             self.lease.close()
 
     def release_conn(self):
@@ -53,6 +62,9 @@ def attach_response(response, lease, capacity, authenticated=False):
                                       and not (authenticated and response.status_code == 403)
                                       and lease.budget.reject(lease))
     response.raw = BudgetRaw(response.raw, lease, 200 <= response.status_code < 300)
+    # Dropping a streamed response without reading/closing it must not hold a
+    # global origin credit forever. The finalizer owns only raw+lease, not response.
+    response._sdm_release = weakref.finalize(response, response.raw.close)
     if response.status_code >= 300 or response.status_code == 204:
         # Error/redirect response bodies are never download progress. Closing
         # them also prevents rejected sockets from occupying the learned budget.
@@ -97,6 +109,8 @@ class BudgetAdapter(HTTPAdapter):
         self.headers_ref = headers_ref
         self.secret_names = {'Cookie', 'Authorization'}
         self.header_lock = threading.Lock()
+        from connection_race import install_racing_pools
+        install_racing_pools(self.poolmanager, stopped)
 
     def send(self, request, **kwargs):
         original_send = super().send

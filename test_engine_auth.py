@@ -12,6 +12,7 @@ from unittest.mock import patch
 import requests
 import browser_bridge
 import engine_contract as c
+from download_storage import data_path
 from download_engine import DownloadTask, DownloadEngine
 from budget_http import budget_session
 import secret_headers
@@ -398,7 +399,7 @@ class EngineAuthTests(unittest.TestCase):
                 self.until(lambda: any(isinstance(event, c.Progress) and event.env.download_id == did
                                        and event.done_bytes for event in self.events))
                 task = self.adapter.records[did].task
-                parts = [task.get_part_file(index) for index in range(2)]
+                parts = [data_path(task.dest_path)]
                 self.assertTrue(self.adapter.submit(c.Remove(did, delete_files=delete_files)).ok)
                 self.until(lambda: any(isinstance(event, c.Removed) and event.download_id == did for event in self.events))
                 self.assertFalse(task._worker.is_alive())

@@ -30,6 +30,8 @@ class OriginBudget:
         self.clock = clock
         self.condition = threading.Condition()
         self.states = {}
+        self.load_lock = threading.RLock()
+        self.save_lock = threading.Lock()
 
     def _connect(self):
         if self.path is None:
@@ -42,34 +44,49 @@ class OriginBudget:
         return conn
 
     def _state(self, origin, initial):
-        if origin not in self.states:
-            conn = self._connect()
-            try:
-                row = conn.execute('SELECT capacity,checked FROM origin_limits '
-                                   'WHERE scheme=? AND host=? AND port=?', origin).fetchone()
-            finally:
-                conn.close()
-            self.states[origin] = dict(limit=max(1, min(32, row[0] if row else initial)),
-                checked=row[1] if row else self.clock(), learned=bool(row), charged=0,
-                inflight=0, responding=set(), progressed=False, probing=False, ready_at=0.)
-        state = self.states[origin]
-        if not state['learned']:
-            state['limit'] = max(state['limit'], max(1, min(32, initial)))
+        with self.condition:
+            state = self.states.get(origin)
+            if state is not None:
+                if not state['learned']:
+                    state['limit'] = max(state['limit'], max(1, min(32, initial)))
+                return state
+        with self.load_lock:
+            with self.condition:
+                state = self.states.get(origin)
+            if state is None:
+                conn = self._connect()
+                try:
+                    row = conn.execute('SELECT capacity,checked FROM origin_limits '
+                                       'WHERE scheme=? AND host=? AND port=?', origin).fetchone()
+                finally:
+                    conn.close()
+                loaded = dict(limit=max(1, min(32, row[0] if row else initial)),
+                    checked=row[1] if row else self.clock(), learned=bool(row), charged=0,
+                    inflight=0, responding=set(), progressed=False, probing=False, ready_at=0.)
+                with self.condition:
+                    state = self.states.setdefault(origin, loaded)
+        with self.condition:
+            if not state['learned']:
+                state['limit'] = max(state['limit'], max(1, min(32, initial)))
         return state
 
     def _save(self, origin, state):
-        conn = self._connect()
-        try:
-            conn.execute('INSERT OR REPLACE INTO origin_limits VALUES (?,?,?,?,?)',
-                         (*origin, state['limit'], state['checked']))
-            conn.commit()
-        finally:
-            conn.close()
+        # Serialized persistence snapshots the latest state only after acquiring
+        # its own lock: an older delayed writer cannot overwrite a newer limit.
+        with self.save_lock:
+            with self.condition:
+                values = (*origin, state['limit'], state['checked'])
+            conn = self._connect()
+            try:
+                conn.execute('INSERT OR REPLACE INTO origin_limits VALUES (?,?,?,?,?)', values)
+                conn.commit()
+            finally:
+                conn.close()
 
     def reserve(self, url, requested=1, initial=8, stopped=lambda: False):
         origin = origin_key(url)
+        state = self._state(origin, initial)
         with self.condition:
-            state = self._state(origin, initial)
             while True:
                 if stopped():
                     raise BudgetCancelled('Bağlantı izni bekleme iptal edildi')
@@ -83,9 +100,16 @@ class OriginBudget:
                     if probe:
                         state['probing'] = True
                         state['checked'] = self.clock()
-                        self._save(origin, state)
-                    return Reservation(self, origin, count, probe)
+                    reservation = Reservation(self, origin, count, probe)
+                    break
                 self.condition.wait(.1)
+        if probe:
+            try:
+                self._save(origin, state)
+            except BaseException:
+                reservation.close()
+                raise
+        return reservation
 
     @contextmanager
     def reserve_streams(self, urls, initial=8, stopped=lambda: False):
@@ -97,9 +121,9 @@ class OriginBudget:
         """
         counts = Counter(origin_key(url) for url in urls)
         reservations = []
+        states = {origin: self._state(origin, max(initial, count))
+                  for origin, count in counts.items()}
         with self.condition:
-            states = {origin: self._state(origin, max(initial, count))
-                      for origin, count in counts.items()}
             while True:
                 if stopped():
                     raise BudgetCancelled('Bağlantı izni bekleme iptal edildi')
@@ -155,6 +179,7 @@ class OriginBudget:
                 self.states[lease.origin]['responding'].add(lease)
 
     def progress(self, lease):
+        save = False
         with self.condition:
             state = self.states[lease.origin]
             state['progressed'] = True
@@ -163,8 +188,10 @@ class OriginBudget:
                 state['probing'] = False
                 lease.reservation.probe = False
                 lease.probe = False
-                self._save(lease.origin, state)
+                save = True
                 self.condition.notify_all()
+        if save:
+            self._save(lease.origin, state)
 
     def reject(self, lease):
         with self.condition:
@@ -177,9 +204,10 @@ class OriginBudget:
             state['checked'] = self.clock()
             state['probing'] = False
             lease.reservation.probe = False
-            self._save(lease.origin, state)
+            state["ready_at"] = time.monotonic() + .5
             self.condition.notify_all()
-            return True
+        self._save(lease.origin, state)
+        return True
 
 
 class Reservation(AbstractContextManager):
@@ -216,11 +244,6 @@ class Connection(AbstractContextManager):
             state = self.budget.states[self.origin]
             state['responding'].discard(self)
             state['inflight'] -= 1
-            if state['learned']:
-                # A capacity-limited server can finish closing a connection
-                # after Content-Length was received. Use the retry policy's
-                # minimum backoff before recycling its credits, not a busy loop.
-                state['ready_at'] = time.monotonic() + .5
             self.reservation.used -= 1
             if self.reservation.closed:
                 state['charged'] -= 1

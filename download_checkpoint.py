@@ -1,4 +1,4 @@
-"""Atomic resume metadata for the existing per-segment HTTP files.
+"""Atomic resume metadata: v1 segment files and v2 sparse interval layouts.
 
 The caller must fsync the corresponding data before publishing a snapshot.
 Only segment positions are stored here; URLs and request credentials are not.
@@ -17,11 +17,11 @@ def checkpoint_path(target, download_id):
     return target.with_name(f'{target.name}.sdm-{int(download_id)}.checkpoint')
 
 
-def write_checkpoint(path, filesize, segments):
+def write_checkpoint(path, filesize, segments, version=1):
     temporary = path.with_name(path.name + '.tmp')
     try:
         with open(temporary, 'w', encoding='utf-8') as handle:
-            json.dump({'version': 1, 'filesize': filesize, 'segments': segments}, handle)
+            json.dump({'version': version, 'filesize': filesize, 'segments': segments}, handle)
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(temporary, path)
@@ -58,3 +58,37 @@ def read_checkpoint(path, filesize, segments):
     except (ValueError, KeyError, TypeError, UnicodeError) as error:
         raise ResumeStateError('İndirme devam kaydı geçersiz veya parça düzeni değişmiş; '
                          'dosyalar korunuyor.') from error
+
+
+def read_sparse_checkpoint(path, filesize):
+    """Return validated v2 dynamic layout, None for v1/missing metadata.
+
+    Cover the file exactly once, preserve IDs, and reject bools/overlaps/gaps.
+    Unknown-sized single streams have one [0, unknown) interval.
+    """
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if data.get('version') == 1:
+            return None
+        if data['version'] != 2 or type(data['filesize']) is not int or data['filesize'] < 0 or data['filesize'] != filesize:
+            raise ValueError('size/version')
+        rows = data['segments']
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 65536:
+            raise ValueError('layout')
+        ids, position = set(), 0
+        for row in sorted(rows, key=lambda row: row['start_byte']):
+            index, start, end, done = (row[key] for key in ('index', 'start_byte', 'end_byte', 'downloaded_bytes'))
+            if (any(type(v) is not int for v in (index, start, end, done)) or index < 0
+                    or index in ids or start != position or done < 0 or end < start):
+                raise ValueError('layout/position')
+            if filesize and done > end - start + 1:
+                raise ValueError('position')
+            ids.add(index)
+            position = end + 1
+        if filesize and position != filesize or not filesize and (len(rows) != 1 or rows[0]['start_byte'] != 0):
+            raise ValueError('coverage')
+        return rows
+    except (ValueError, KeyError, TypeError, UnicodeError) as error:
+        raise ResumeStateError('Devam kaydı geçersiz; dosyalar korunuyor.') from error
