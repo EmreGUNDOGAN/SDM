@@ -51,6 +51,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "hud_text_size": "normal",
     "duplicate_warning": True,
     "preserve_server_date": False,
+    "sponsorblock_mode": "off",
+    "embed_chapters": True,
     "torrent_port": 0,
     "disk_check": True,
     "shutdown_after_queue": False,
@@ -78,6 +80,8 @@ def normalize_download_settings(data):
     if not isinstance(data, dict):
         raise ValueError('Ayar dosyası geçersiz.')
     result = copy.deepcopy(data)
+    from media_postprocess import validate_settings
+    validate_settings(result)
     if 'auto_extract' in result and type(result['auto_extract']) is not bool:
         raise ValueError('Geçersiz otomatik arşiv ayarı.')
     if 'extract_dir' in result and (not isinstance(result['extract_dir'], str) or '\0' in result['extract_dir']):

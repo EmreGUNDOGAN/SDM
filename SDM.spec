@@ -14,6 +14,7 @@ datas += [(str(path),'tools') for path in Path('tools').iterdir()
 binaries = []
 hiddenimports = ['plyer.platforms.win.notification']
 hiddenimports += ['torrent_engine', 'site_scan', 'curl_import', 'download_destination']
+hiddenimports += ['media_postprocess']
 tmp_ret = collect_all('yt_dlp')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 tmp_ret = collect_all('ttkbootstrap')
