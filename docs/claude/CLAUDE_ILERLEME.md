@@ -1,14 +1,51 @@
 # Claude ilerleme — SDM
 
+## ⏸ KALDIĞIM YER (8 Kas, kota bitti; GPT komutan)
+Dal `claude/2.0.0-f1b-3`, klasör `SDM-2.0.0-f1b`, hiçbir şey commit'li değil (3a-4d + 5 başı yerelde, testler geçti).
+Son adım: `ui/row_link.py` (satır menüsü/çekmece/hash/tamamlandı/sürükle-bırak/kısayol) + `test_ui_qt_rows.py`.
+Yarım: `RowLink.restart` direkt indirmede `c.Add(file_name=...)` aynı adda INVALID veriyor → `utils.get_unique_filepath(folder, name).name`
+kullan (düzenleme reddedildi, uygulanmadı). Sonra test_ui_qt_rows'u çalıştır; `done_window.py` singleShot'lara `self` bağlamı eklendi.
+Sonra: E maddeleri devam (HUD, araçlar, zamanlama, güncelleme, ilk açılış) → Y tasarımları N6+ → main.py → Tk silme → boyut.
+
 ## ⭐ F1b canlı iş listesi (8 Kas, dal `claude/2.0.0-f1b`, klasör `SDM-2.0.0-f1b`)
 Dilimler (her biri ayrı PR; eski Tk arayüz son dilime kadar varsayılan kalır, video bozulmasın):
 - [x] 1. `ui/engine_link.py` (adaptör ↔ kuyruk sayfası: Ekle/Başlat/Duraklat/Kaldır/klasör) + `ui/app.py`
   (`python -m ui.app`) + `test_ui_qt_engine.py` (gerçek HTTP, SHA). Yerelde geçti. PySide6 CI'da yok → dilim 2.
 - [x] 2. CI: `PySide6-Essentials==6.12.0` (kullanıcı onayı 8 Kas) + windows-ui adımı `test_ui_qt_*`. Yerelde geçti.
+- [x] 1-2 main'de (#50, `2577f45`). 3-5 tek PR (kullanıcı 8 Kas: az Verify), dal `claude/2.0.0-f1b-3`.
 - [ ] 3. Video/müzik/akış görevleri Qt'ye (adaptör yalnız `direct`; `gui.py` VideoDownloadTask yolu taşınır).
+  Yol: `media_adapter.py` (Claude) aynı arayüz (submit/drain/snapshot) + `engine_contract.AddMedia`; kimlikler
+  motor adaptörünün sayacından (çakışmasın); `EngineLink` adrese göre yönlendirir (`is_video_site`).
+  - [x] 3a. `media_adapter.py` + `AddMedia` + yönlendirme; `test_media_adapter` (gerçek yt-dlp, yerel HTTP: bitti/
+    duraklat-sürdür/yeniden açılış/kaldır) + `test_ui_qt_engine` yönlendirme. Yerelde geçti, commit yok.
+  - [x] 3c. M4A/OPUS motorda (kullanıcı 8 Kas "motora ekle"): `music.AUDIO_CODECS`, sitenin sesi dönüştürülmeden
+    (FFmpegExtractAudio kopyalar), bölümde aac/libopus 160k; etiket MP4 atom / Vorbis + kapak. Gerçek ffmpeg testi geçti.
+  - [x] 3b. Ekle penceresi gerçek biçimler: bağlantı yazılınca 450 ms sonra `dialog_inspection.inspect_url` arka
+    iş parçacığında; bu sırada N4 iskelet kartlar (onay 8 Kas, tuval `YeniBicim.dc.html`), düğmeler bekler; eski
+    yanıt atılır; alınamazsa tek "En iyi" kartı. Testli. Açık: kapak resmi hâlâ yer tutucu, liste (playlist) indirme yok,
+    pencere boş açılınca örnek veri duruyor → 4. dilimde (pano/köprü ile bağlantı gelince).
 - [ ] 4. Köprü (`browser_bridge` kuyruğu, `headers_ref` → `Add`), tepsi (`ui/tray.py`), tek örnek, pano izleyici,
   ayarlar/ geçmiş/ istatistik gerçek veri, hata kartında `Failed.message`.
-- [ ] 5. `main.py` Qt'ye geçer; eski Tk 33 dosya + 37 test + CI önizleme adımları silinir; paket boyutu ölçülür.
+  - [x] 4a. `ui/app_shell.py`: tepsi (durum/aç/duraklat-sürdür/hız sınırı/çıkış), kapatınca tepsiye, pano
+    (`clipboard_monitor.is_downloadable_url` ortak), köprü: tek şarkı müzik → AddMedia, `/download` videosu → Ekle
+    penceresi + tek karar (start/queue/cancel). Ekle seçimden sonra kapanır. `test_ui_qt_shell` geçti.
+  - [x] 4b. N5 dosya modu (onay 8 Kas, `YeniDosya.dc.html`): köprü `kind=file` → Ekle dosya kartı, ad düzenlenir,
+    `headers_ref` Add'e geçer; "Tarayıcıda indir" → karar `browser`. Yazılan dosya bağlantısı `prepare_transfer` ile
+    incelenir. Klasör satırı gerçek klasör + Değiştir. Testli.
+  - [x] 4c. AddMedia `stream_kind/page_url` (Referer/Origin her başlatmada sayfadan yeniden türetilir, saklanmaz),
+    `entries/numbered/title` (müzik listesi tek satır, AlbumDownloadTask); köprü akış isteği → `probe_stream` + Ekle,
+    müzik listesi → arka planda liste + tek satır, toplu tarama → Tarayıcı sayfası gerçek kartlar (`scan_item`) →
+    seçilenler eklenir; Ekle önizlemesinde gerçek kapak (`music.fetch_cover`). Testli.
+  - [x] 4d. `ui/page_data.py` (saf: satır → sayfa değeri) + `ui/page_link.py`: E1 ayarlar gerçek dosyadan, kaydedince
+    motora uygulanır (eşzamanlı, bağlantı, hız sınırı, animasyon, pano; tepsi sınırı aynı ayar; Tk anahtarları
+    dokunulmaz), E3 gerçek dönem + önceki döneme göre değişim (hız kaydedilmiyor → "—"), E15 gerçek geçmiş (silme
+    4 sn geri al, dosyaya dokunmaz, CSV, temizle, saklama süresi), kuyruk yan paneli + alt çubuk gerçek, hata
+    çipi kısa neden + ipucunda `Failed.message`. Boş veritabanında istatistik çökmesi düzeltildi. `test_page_data`,
+    `test_ui_qt_pages` geçti; `python -m ui.app` geçici profilde açılıp kapandı. Tek örnek: 5. dilimde main.py'de.
+- [ ] 5. **Başladı 8 Kas.** Eşleştirme listesi: `docs/claude/F1B_ISLEV_ESLESTIRME.md` (B bağlı / E bağlanacak / Y karar gerekir / S silinir).
+  Sıra: E maddeleri → Y kararları (yeni görünüm önce tuvalde) → `main.py` Qt → Tk silme → boyut ölçümü.
+  Kararlar (8 Kas): Y4 rahatlat, Y7 arşiv çıkarma arayüzü, Y8 hız grafiği penceresi çıkar; Y1-3, Y5 (uyut+kapat), Y6, Y9-10 taşınır.
+  `main.py` Qt'ye geçer; eski Tk 33 dosya + 37 test + CI önizleme adımları silinir; paket boyutu ölçülür.
 
 ## 1.1.0 — Genel sitelerden video indirme (başladı 7 Kasım 2026)
 

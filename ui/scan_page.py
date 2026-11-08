@@ -33,6 +33,8 @@ MINS = [(0, 'Hepsi'), (1, '≥ 1 MB'), (50, '≥ 50 MB')]
 
 
 def fmt_size(mb):
+    if not mb:
+        return '—'  # a scanned link: size unknown until download
     return f'{mb / 1000:.2f} GB' if mb >= 1000 else f'{mb:.0f} MB' if mb >= 1 else f'{max(1, round(mb * 1000))} KB'
 
 
@@ -197,10 +199,24 @@ class ScanPage(QWidget):
         self.bar = self._sel_bar()
         body.addWidget(self.bar)
         self.bar.hide()
-        self.cards = [Card(i, it) for i, it in enumerate(FOUND)]
+        self.items, self.urls = FOUND, []
+        self.set_items(FOUND, reveal=False)  # the board's sample until a page scan arrives
+
+    def set_items(self, items, urls=(), reveal=True):
+        """Real links from the browser's page scan (F1b): `items` as FOUND rows, `urls` in the same order."""
+        self.items, self.urls, self.selected = list(items), list(urls), set()
+        for c in getattr(self, 'cards', []):
+            c.setParent(None)
+        self.cards = [Card(i, it) for i, it in enumerate(self.items)]
         for c in self.cards:
             c.toggled_by_user.connect(self.toggle)
-        self.relist()
+        if urls:  # sizes are unknown until download; a size filter would hide every link
+            self.min = 0
+            self.min_buttons[0].setChecked(True)
+        if reveal:
+            self.set_found(len(self.items))
+        else:
+            self.relist()
 
     def _header(self):
         from ui.main_window import icon_button
@@ -290,19 +306,19 @@ class ScanPage(QWidget):
     # ---- data / state ----
     def set_found(self, n):
         self.found = n
-        scanning = n < len(FOUND)
+        scanning = n < len(self.items)
         self.radar.set_scanning(scanning)
-        hidden = sum(1 for it in FOUND[:n] if it[3] < self.min)
+        hidden = sum(1 for it in self.items[:n] if it[3] < self.min)
         self.status.setText(f'Taranıyor… {n} dosya bulundu' if scanning
-                            else f'{len(FOUND)} dosya bulundu · {hidden} küçük dosya gizlendi')
-        self.progress.set_progress(n / len(FOUND), 'down' if scanning else 'done', 6.0)
+                            else f'{len(self.items)} dosya bulundu · {hidden} küçük dosya gizlendi')
+        self.progress.set_progress(n / max(1, len(self.items)), 'down' if scanning else 'done', 6.0)
         self.relist()
 
     def _visible(self):
         q = self.q.lower()
         return [i for i in range(self.found)
-                if (self.filter == 'all' or FOUND[i][0] == self.filter) and FOUND[i][3] >= self.min
-                and q in FOUND[i][1].lower()]
+                if (self.filter == 'all' or self.items[i][0] == self.filter) and self.items[i][3] >= self.min
+                and q in self.items[i][1].lower()]
 
     def relist(self):
         vis = self._visible()
@@ -310,7 +326,7 @@ class ScanPage(QWidget):
             c.set_on(i in self.selected)
         self.grid.set_cards([self.cards[i] for i in vis])
         for key, b in self.tabs.items():
-            n = sum(1 for i in range(self.found) if key == 'all' or FOUND[i][0] == key)
+            n = sum(1 for i in range(self.found) if key == 'all' or self.items[i][0] == key)
             b.setText(f'{dict(TYPES)[key]}  {n}')
         all_on = bool(vis) and all(i in self.selected for i in vis)
         self.sel_all.setText('Görünenleri bırak' if all_on else 'Görünenleri seç')
@@ -320,7 +336,7 @@ class ScanPage(QWidget):
         sel = [i for i in self.selected if i < self.found]
         self.bar.setVisible(bool(sel))
         if sel:
-            self.sel_text.setText(f"{len(sel)} dosya seçildi · {fmt_size(sum(FOUND[i][3] for i in sel))}")
+            self.sel_text.setText(f"{len(sel)} dosya seçildi · {fmt_size(sum(self.items[i][3] for i in sel))}")
             motion.rise_in([self.bar])
 
     def set_filter(self, key):

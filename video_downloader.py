@@ -10,6 +10,7 @@ import threading
 import sys
 import time
 from progress_meter import ProgressMeter
+from music import AUDIO_CODECS
 from typing import Any, Callable, Dict, List, Optional
 
 logger = logging.getLogger("SDM.Video")
@@ -355,12 +356,15 @@ class VideoDownloadTask:
         }
 
         if self.is_audio_only:
-            ydl_opts["format"] = "bestaudio/best"
+            codec = self.audio["codec"]
+            # m4a/opus: prefer the site's own stream so FFmpegExtractAudio only copies it (no quality loss).
+            ydl_opts["format"] = {"m4a": "bestaudio[ext=m4a]/bestaudio/best",
+                                  "opus": "bestaudio[acodec=opus]/bestaudio/best"}.get(codec, "bestaudio/best")
             ydl_opts["postprocessors"] = [
                 {
                     "key": "FFmpegExtractAudio",
-                    "preferredcodec": "mp3",
-                    "preferredquality": str(self.audio["bitrate"]),
+                    "preferredcodec": codec,
+                    **({"preferredquality": str(self.audio["bitrate"])} if codec == "mp3" else {}),
                 }
             ]
 
@@ -397,7 +401,7 @@ class VideoDownloadTask:
                     ensure_space(self.dest_folder/'output',exact_total,1)
                 if self.metadata_callback:
                     preview=Path(ydl.prepare_filename(info))
-                    name=(Path(self.output_name).stem if self.output_name else preview.stem)+('.mp3' if self.is_audio_only else '.mkv' if len(formats)>1 else preview.suffix)
+                    name=(Path(self.output_name).stem if self.output_name else preview.stem)+(AUDIO_CODECS[self.audio['codec']] if self.is_audio_only else '.mkv' if len(formats)>1 else preview.suffix)
                     self.metadata_callback(self.download_id,name,str(self.dest_folder/name),self._expected_total,'Müzik' if self.is_audio_only else 'Video')
                 self.meter.reset(self.downloaded_bytes)
                 if self.section:
@@ -420,7 +424,7 @@ class VideoDownloadTask:
                         if processed.get('filepath'):
                             final_path = Path(processed['filepath'])
                     if self.is_audio_only:
-                        final_path = final_path.with_suffix('.mp3')
+                        final_path = final_path.with_suffix(AUDIO_CODECS[self.audio['codec']])
                     if not final_path.exists():
                         final_path = final_path.with_suffix('.mkv')
                     if not final_path.exists():
@@ -430,7 +434,7 @@ class VideoDownloadTask:
                     from utils import get_unique_filepath
                     if self.is_audio_only and self.audio['album']:
                         from music import album_path
-                        target=album_path(self.dest_folder,info,self.audio['track'],self.audio['collection']);target.parent.mkdir(parents=True,exist_ok=True)
+                        target=album_path(self.dest_folder,info,self.audio['track'],self.audio['collection'],AUDIO_CODECS[self.audio['codec']]);target.parent.mkdir(parents=True,exist_ok=True)
                         destination=get_unique_filepath(target.parent,target.name)
                     else:destination = get_unique_filepath(self.dest_folder,
                         (Path(self.output_name).stem + final_path.suffix) if self.output_name else final_path.name)

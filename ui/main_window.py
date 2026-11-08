@@ -199,7 +199,8 @@ class QueueRow(QFrame):
         self.speed.setText(f'{speed:.1f} MB/sn' if st == 'down' else '—')
         self.eta.setText(fmt_time((it['size'] - it['done']) / speed) if st == 'down' and speed else '—')
         col = theme.C[CHIP_COLOR[st]]
-        self.chip.setText(CHIP[st])
+        self.chip.setText(it.get('chip') or CHIP[st])  # err: the engine's short reason, full sentence as tooltip
+        self.chip.setToolTip(it.get('msg', ''))
         self.chip.setStyleSheet(f'color: {col}; border: 1px solid {col}; border-radius: 10px; padding: 1px 8px;'
                                 'font-size: 10.5px; font-weight: 700;')
         if st != self.state:
@@ -705,6 +706,8 @@ class MainWindow(QWidget):
         self.add_dialog = AddDialog(self)
         self.drawer = DetailDrawer(self)
         self.details = {}  # id -> full item dict for the drawer (segments, history, info, log)
+        self.details_provider = None  # F1b: callable(id) -> that dict from real data
+        self.hash_handler = None      # F1b: callable(id) shows the real SHA-256 card
         self.queue.opened.connect(self.open_details)
         self.queue.row_action.connect(self._row_action)
         self.queue.schedule_btn.clicked.connect(self.open_schedule)
@@ -719,7 +722,7 @@ class MainWindow(QWidget):
         self.queue.side.show()
 
     def open_details(self, item_id):
-        it = self.details.get(item_id)
+        it = self.details_provider(item_id) if self.details_provider else self.details.get(item_id)
         if it is None:
             return
         for rid, row in self.queue.rows.items():
@@ -730,7 +733,9 @@ class MainWindow(QWidget):
         self.drawer.open_over(self, it)
 
     def _row_action(self, item_id, key):
-        if key == 'hash':
+        if key == 'hash' and self.hash_handler:
+            self.hash_handler(item_id)
+        elif key == 'hash':
             it = self.details.get(item_id, {})
             self.hash_card = HashCard(it.get('name', ''), it.get('sha256', '—'))
             self.hash_card.open_over(self)

@@ -59,7 +59,8 @@ def download_section(task,info,staging):
     if info.get('is_live') or not info.get('duration'):raise ValueError('Bölüm indirme için süresi bilinen, tamamlanmış bir video seçin.')
     streams=info.get('requested_formats') or [info]
     start,end=section['start'],section['end'];duration=end-start
-    ext='.mp3' if task.is_audio_only else '.mkv'
+    from music import AUDIO_CODECS
+    ext=AUDIO_CODECS[task.audio['codec']] if task.is_audio_only else '.mkv'
     target=staging/(clean_filename(info.get('title','Video'))+'-bolum'+ext)
     ffmpeg=Path(tool_options().get('ffmpeg_location','tools'))/'ffmpeg.exe'
     ffprobe=ffmpeg.with_name('ffprobe.exe')
@@ -109,7 +110,9 @@ def download_section(task,info,staging):
     _join_parts(ffmpeg,staging,parts,joined)
     task.status='Dönüştürülüyor';task._notify_status(task.status)
     args=[str(ffmpeg),'-hide_banner','-loglevel','error','-y','-ss',f'{start-parts[0]["head"]:.6f}','-i',str(joined),'-t',str(duration)]
-    args+=['-vn','-c:a','libmp3lame','-b:a',f"{task.audio['bitrate']}k"] if task.is_audio_only else ['-map','0','-c:v','libx264','-preset','fast','-crf','20','-c:a','aac']
+    from music import SECTION_ENCODER
+    codec=task.audio['codec']
+    args+=['-vn','-c:a',SECTION_ENCODER[codec],'-b:a',f"{task.audio['bitrate'] if codec=='mp3' else 160}k"] if task.is_audio_only else ['-map','0','-c:v','libx264','-preset','fast','-crf','20','-c:a','aac']
     args+=['-progress','pipe:1',str(target)]
     stopped=_run_part(task,args,staging,target,parts,0,duration,0,0,converting=True)
     joined.unlink(missing_ok=True)

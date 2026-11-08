@@ -82,7 +82,7 @@ class AlbumDownloadTask(VideoDownloadTask):
                 return
             song = VideoDownloadTask(self.download_id, self.entries[index], self.dest_folder, quality=self.quality,
                                      connections=self.connections,
-                                     audio=dict(bitrate=self.audio['bitrate'], album=True, track=index + 1 if self.numbered else None,
+                                     audio=dict(codec=self.audio['codec'], bitrate=self.audio['bitrate'], album=True, track=index + 1 if self.numbered else None,
                                                 collection=self.collection),
                                      progress_callback=lambda did, got, total, speed, eta, status, i=index, f=finished:
                                          self._song_progress(i, f, got, total, speed, eta),

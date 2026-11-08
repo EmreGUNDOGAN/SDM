@@ -1,0 +1,213 @@
+"""F1b: the Qt shell around the window: closing hides to the tray, clipboard links open the add dialog, bridge
+requests get one decision each, tray state follows the queue. Temp database, no network (lookups patched)."""
+import os
+import queue
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+os.environ.setdefault('SDM_DATA_DIR', tempfile.mkdtemp(prefix='sdm-ui-shell-'))
+from PySide6.QtGui import QGuiApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+import engine_adapter as a  # noqa: E402
+import engine_contract as c  # noqa: E402
+from database import DownloadDatabase  # noqa: E402
+from media_adapter import MediaAdapter, shared_ids  # noqa: E402
+from origin_budget import OriginBudget  # noqa: E402
+from ui import theme  # noqa: E402
+from ui.app_shell import Shell  # noqa: E402
+from ui.engine_link import EngineLink  # noqa: E402
+from ui.main_window import MainWindow  # noqa: E402
+
+
+class FakeBridge:
+    def __init__(self):
+        self.pending, self.decisions = queue.Queue(), []
+
+    def put(self, **request):
+        request['ticket'] = f't{self.pending.qsize() + len(self.decisions)}'
+        self.pending.put(request)
+        return request['ticket']
+
+    def decide(self, ticket, action):
+        self.decisions.append((ticket, action))
+
+
+class ShellTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+        theme.use('dark')
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        root = Path(self.temp.name)
+
+        class IsolatedDatabase(DownloadDatabase):
+            _instance = None
+        self.budget = patch('origin_budget.GLOBAL_BUDGET', OriginBudget(root / 'origins.db'))
+        self.budget.start()
+        self.lookup = patch('dialog_inspection.inspect_url', side_effect=OSError('offline'))
+        self.lookup.start()
+        self.adapter = a.EngineAdapter(IsolatedDatabase(root / 'test.db'))
+        self.media = MediaAdapter(self.adapter.database, shared_ids(self.adapter))
+        self.window = MainWindow()
+        self.link = EngineLink(self.window, self.adapter, str(root), interval_ms=20, media=self.media)
+        self.bridge = FakeBridge()
+        self.settings = {'clipboard_monitoring': True, 'monitored_extensions': ['.zip']}
+        self.shell = Shell(self.app, self.window, self.link, self.settings, self.bridge)
+        self.window.show()
+
+    def tearDown(self):
+        self.shell.timer.stop()
+        self.shell.tray.hide()
+        self.link.timer.stop()
+        self.media.close()
+        self.adapter.close()
+        self.window.removeEventFilter(self.shell)
+        self.window.close()
+        self.window.deleteLater()
+        self.lookup.stop()
+        self.budget.stop()
+        self.temp.cleanup()
+
+    def spin(self, until, limit=5):
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            self.app.processEvents()
+            if until():
+                return
+            time.sleep(0.02)
+        self.fail('condition never met')
+
+    def test_close_hides_to_the_tray_and_quit_really_quits(self):
+        self.window.close()
+        self.assertFalse(self.window.isVisible())
+        self.shell.tray.open_main.emit()
+        self.assertTrue(self.window.isVisible())
+        with patch.object(self.app, 'quit') as quit_app:
+            self.shell.tray.quit_requested.emit()
+        quit_app.assert_called_once()
+
+    def test_clipboard_link_opens_the_dialog_once_and_plain_text_does_not(self):
+        dialog = self.window.add_dialog
+        QGuiApplication.clipboard().setText('merhaba')
+        self.app.processEvents()
+        self.assertFalse(dialog.isVisible())
+        QGuiApplication.clipboard().setText('https://files.example.org/a.zip')
+        self.spin(dialog.isVisible)
+        self.assertEqual(dialog.url.text(), 'https://files.example.org/a.zip')
+        self.assertFalse(dialog.chip.isVisible())
+        self.settings['clipboard_monitoring'] = False
+        dialog.close_dialog()
+        QGuiApplication.clipboard().setText('https://files.example.org/b.zip')
+        self.app.processEvents()
+        self.assertFalse(dialog.isVisible())
+
+    def test_browser_video_waits_on_the_dialog_and_gets_one_decision(self):
+        dialog = self.window.add_dialog
+        first = self.bridge.put(kind='video', url='https://www.youtube.com/watch?v=a', height=720, audio=False)
+        second = self.bridge.put(kind='video', url='https://www.youtube.com/watch?v=b', height=720, audio=False)
+        self.spin(dialog.isVisible)
+        self.assertTrue(dialog.chip.isVisible())
+        self.spin(lambda: not dialog.loading)  # lookup fails offline -> "En iyi" card
+        with patch.object(self.media, 'submit', return_value=c.Reply(True, 99)) as submit:
+            dialog.now.click()
+        self.assertIsInstance(submit.call_args_list[0].args[0], c.AddMedia)
+        self.assertEqual(self.bridge.decisions, [(first, 'start')])
+        self.spin(lambda: dialog.isVisible() and dialog.url.text().endswith('v=b'))
+        dialog.close_dialog()
+        self.assertEqual(self.bridge.decisions, [(first, 'start'), (second, 'cancel')])
+
+    def test_music_goes_straight_to_the_queue(self):
+        with patch.object(self.media, 'submit', return_value=c.Reply(True, 7)) as submit:
+            self.bridge.put(kind='music', url='https://music.youtube.com/watch?v=s', bitrate=256, list=False)
+            self.spin(self.bridge.pending.empty)
+        command = submit.call_args_list[0].args[0]
+        self.assertEqual((command.audio_codec, command.audio_bitrate), ('mp3', 256))
+        self.assertIsInstance(submit.call_args_list[1].args[0], c.Start)
+        self.assertEqual(self.bridge.decisions, [])
+
+    def test_browser_file_opens_n5_and_carries_its_cookie_handle_to_add(self):
+        dialog = self.window.add_dialog
+        first = self.bridge.put(kind='file', url='https://files.example.org/big.iso', filename='big.iso',
+                                filesize=2_410_000_000, supports_ranges=True, headers_ref='ref-1')
+        self.spin(dialog.isVisible)
+        self.assertEqual((dialog.mode, dialog.preview.currentIndex()), ('file', 2))
+        self.assertTrue(dialog.browser_btn.isVisible() and dialog.file_box.isVisible())
+        self.assertFalse(dialog.media_box.isVisible())
+        self.assertEqual((dialog.name_edit.text(), dialog.tile_ext.text()), ('big.iso', 'ISO'))
+        self.assertEqual((dialog.facts['size'].text(), dialog.facts['resume'].text()), ('2.41 GB', 'Destekleniyor'))
+        dialog.name_edit.setText('yeni ad.iso')
+        with patch.object(self.adapter, 'submit', return_value=c.Reply(True, 5)) as submit:
+            dialog.queue.click()
+        add = submit.call_args_list[0].args[0]
+        self.assertEqual((type(add), add.file_name, add.headers_ref), (c.Add, 'yeni ad.iso', 'ref-1'))
+        self.assertEqual(len(submit.call_args_list), 1)  # queued, not started
+        second = self.bridge.put(kind='file', url='https://files.example.org/b.zip', filename='b.zip')
+        self.spin(lambda: dialog.isVisible() and dialog.name_edit.text() == 'b.zip')
+        self.assertEqual(dialog.facts['size'].text(), 'Bilinmiyor')
+        dialog.browser_btn.click()
+        self.assertEqual(self.bridge.decisions, [(first, 'queue'), (second, 'browser')])
+        # a typed video link afterwards brings the media part back
+        dialog.open_with(self.window, 'https://www.youtube.com/watch?v=z')
+        self.spin(lambda: not dialog.loading)
+        self.assertTrue(dialog.media_box.isVisible() and not dialog.file_box.isVisible())
+        self.assertFalse(dialog.browser_btn.isVisible())
+
+    def test_page_stream_uses_its_page_and_goes_to_yt_dlp(self):
+        dialog = self.window.add_dialog
+        formats = dict(title='Akış', qualities=[dict(height=720, label='720p', filesize=50e6, extension='mp4')])
+        with patch('stream_media.fetch_stream_formats', return_value=formats) as fetch:
+            ticket = self.bridge.put(kind='video', url='https://cdn.example.org/v/master.m3u8',
+                                     stream={'kind': 'hls', 'page_url': 'https://site.example.org/watch'},
+                                     headers={'Referer': 'https://site.example.org/watch'}, filename='Akış')
+            self.spin(lambda: dialog.isVisible() and not dialog.loading)
+        self.assertEqual(fetch.call_args.args[1:3], ('https://site.example.org/watch', 'hls'))
+        self.assertEqual([card.title.text() for card in dialog.cards], ['720p'])
+        with patch.object(self.media, 'submit', return_value=c.Reply(True, 3)) as submit:
+            dialog.now.click()
+        add = submit.call_args_list[0].args[0]
+        self.assertEqual((add.stream_kind, add.page_url, add.height), ('hls', 'https://site.example.org/watch', 720))
+        self.assertEqual(self.bridge.decisions, [(ticket, 'start')])
+
+    def test_music_list_becomes_one_numbered_row_for_an_album(self):
+        playlist = dict(kind='playlist', title='Albüm', entries=[('https://music.youtube.com/watch?v=1', 'a'),
+                                                                 ('https://music.youtube.com/watch?v=2', 'b')])
+        self.lookup.stop()
+        with patch('dialog_inspection.inspect_url', return_value=playlist),                 patch.object(self.media, 'submit', return_value=c.Reply(True, 4)) as submit:
+            self.bridge.put(kind='music', url='https://music.youtube.com/playlist?list=OLAK5uy_x', bitrate=320, list=True)
+            self.spin(lambda: submit.call_count >= 2)
+        self.lookup.start()
+        add = submit.call_args_list[0].args[0]
+        self.assertEqual((len(add.entries), add.numbered, add.title, add.audio_bitrate), (2, True, 'Albüm', 320))
+
+    def test_page_scan_fills_the_scan_page_and_adds_the_chosen_links(self):
+        urls = ['https://files.example.org/a/rapor%20son.pdf', 'https://files.example.org/klip.mp4',
+                'https://www.youtube.com/watch?v=q']
+        self.bridge.put(kind='batch', urls=urls)
+        scan = self.window.scan
+        self.spin(lambda: scan.urls == urls)
+        self.assertEqual([i[:3] for i in scan.items], [('doc', 'rapor son', 'PDF'), ('video', 'klip', 'MP4'),
+                                                      ('video', 'youtube.com', 'VIDE')])
+        self.assertEqual(scan.found, 3)
+        with patch.object(self.link, 'add', return_value=c.Reply(True, 1)) as add:
+            scan.add_selected.emit([0, 2])
+        self.assertEqual([call.args[0]['url'] for call in add.call_args_list], [urls[0], urls[2]])
+
+    def test_tray_state_follows_the_queue(self):
+        self.link.items = [dict(state='down', speed=2.5), dict(state='wait', speed=0)]
+        self.assertEqual(self.link.summary()[0:2], ('down', '1 indiriliyor · 2.5 MB/sn'))
+        self.link.items = [dict(state='paused', speed=0)]
+        self.assertEqual(self.link.summary()[0], 'paused')
+        self.link.items = [dict(state='err', speed=0), dict(state='down', speed=1)]
+        self.assertEqual(self.link.summary()[0], 'err')
+        self.link.items = []
+        self.assertEqual(self.link.summary()[1], 'Kuyruk boş')
+
+
+if __name__ == '__main__':
+    unittest.main()

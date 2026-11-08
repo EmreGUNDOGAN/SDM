@@ -47,9 +47,9 @@ class Tile(QWidget):
     def play(self):
         self.c = self.pop = self.tick = 0.0
         motion.animate(self, 0.0, 1.0, 450, lambda v: self._set('c', v))
-        QTimer.singleShot(300, lambda: motion.animate(self, 0.0, 1.0, 320, lambda v: self._set('pop', v),
+        QTimer.singleShot(300, self, lambda: motion.animate(self, 0.0, 1.0, 320, lambda v: self._set('pop', v),
                                                       easing=QEasingCurve.Type.OutBack))
-        QTimer.singleShot(500, lambda: motion.animate(self, 0.0, 1.0, 400, lambda v: self._set('tick', v)))
+        QTimer.singleShot(500, self, lambda: motion.animate(self, 0.0, 1.0, 400, lambda v: self._set('tick', v)))
 
     def _set(self, k, v):
         setattr(self, k, v)
@@ -151,7 +151,7 @@ class Stripe(QWidget):
         self.x = None
 
     def play(self):
-        QTimer.singleShot(350, lambda: motion.animate(self, -0.3, 1.2, 1100, self._x, lambda: self._x(None)))
+        QTimer.singleShot(350, self, lambda: motion.animate(self, -0.3, 1.2, 1100, self._x, lambda: self._x(None)))
 
     def _x(self, v):
         self.x = v
@@ -182,8 +182,8 @@ class Spark(QWidget):
 
     def play(self):
         self.draw = self.area = 0.0
-        QTimer.singleShot(300, lambda: motion.animate(self, 0.0, 1.0, 900, self._d))
-        QTimer.singleShot(900, lambda: motion.animate(self, 0.0, 1.0, 400, self._a))
+        QTimer.singleShot(300, self, lambda: motion.animate(self, 0.0, 1.0, 900, self._d))
+        QTimer.singleShot(900, self, lambda: motion.animate(self, 0.0, 1.0, 400, self._a))
 
     def _d(self, v):
         self.draw = v
@@ -406,6 +406,10 @@ class DoneWindow(QFrame):
         self._tick.setInterval(100)
         self._tick.timeout.connect(self._step)
         self.set_scan('idle')
+
+    def hide_scan(self):
+        """No scanner behind the button yet (E5): the scan card stays out instead of promising it."""
+        self.card.hide()
 
     # ---- countdown ----
     def held(self):

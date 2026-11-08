@@ -90,7 +90,7 @@ class LineChart(QWidget):
 
     def _points(self):
         n = len(self.data)
-        top = max(self.data) * 1.1 if self.data else 1
+        top = (max(self.data) * 1.1 if self.data else 0) or 1
         return [QPointF(i / max(1, n - 1) * self.width(), self.height() - v / top * self.height())
                 for i, v in enumerate(self.data)]
 
@@ -492,7 +492,7 @@ class StatsPage(QWidget):
         self.legend.addStretch(1)
         self.heat.set_rows(d['heat'])
         self._clear(self.sites)
-        top = max(gb for _, gb in d['sites']) or 1
+        top = max((gb for _, gb in d['sites']), default=0) or 1  # no downloads yet: empty list
         for name, gb in d['sites']:
             box = QFrame()
             box.setObjectName('siteRow')

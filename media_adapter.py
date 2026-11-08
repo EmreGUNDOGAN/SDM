@@ -1,0 +1,260 @@
+"""F1b · video and MP3 (yt-dlp) downloads behind engine_contract, beside engine_adapter (direct files only).
+
+Each Start is a new run of today's VideoDownloadTask. Its callbacks arrive on worker threads and become contract
+events in one queue; drain() hands them to the UI thread. Rows are download_type 'video' in the shared database.
+Ids come from the engine adapter's counter, so a video row never takes an id a direct download already holds.
+A terminal PAUSED/CANCELLED is published only from the worker thread itself, i.e. after yt-dlp stopped."""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from collections import deque
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import engine_contract as c
+from database import DownloadDatabase
+from engine_adapter import MESSAGES
+from file_tools import AUDIO_BITRATES
+from music import AUDIO_CODECS
+from music_album import video_task
+
+STATUS = {'Bekliyor': c.State.QUEUED, 'Kuyrukta': c.State.QUEUED, 'İndiriliyor': c.State.DOWNLOADING,
+          'Dönüştürülüyor': c.State.VERIFYING, 'Duraklatıldı': c.State.PAUSED, 'İptal Edildi': c.State.CANCELLED,
+          'Tamamlandı': c.State.FINISHED, 'Hata': c.State.FAILED}
+LEGACY = {c.State.QUEUED: 'Kuyrukta', c.State.PAUSED: 'Duraklatıldı', c.State.CANCELLED: 'İptal Edildi',
+          c.State.FINISHED: 'Tamamlandı', c.State.FAILED: 'Hata'}
+TERMINAL = (c.State.PAUSED, c.State.CANCELLED, c.State.FINISHED, c.State.FAILED)
+PROGRESS_GAP = 0.25  # contract: at most one Progress per download every 250 ms
+
+
+def shared_ids(engine):
+    """engine_adapter keeps its next id in memory and inserts rows later; take ids from the same counter."""
+    def reserve():
+        with engine.condition:
+            did = engine.next_id
+            engine.next_id += 1
+            return did
+    return reserve
+
+
+class _Media:
+    def __init__(self, did, url, path, size, done, state, queue, options, connections):
+        self.did, self.url, self.path, self.size, self.done = did, url, Path(path), size, done
+        self.state, self.queue, self.options, self.connections = state, queue, options, connections
+        self.run_id = self.seq = 0
+        self.task = None
+        self.started = 0.0
+
+
+class MediaAdapter:
+    def __init__(self, database=None, reserve_id=None, clock=time.monotonic):
+        self.database = database or DownloadDatabase()
+        self.clock = clock
+        if reserve_id is None:
+            counter = [self.database.last_download_id()]
+
+            def reserve_id():
+                counter[0] += 1
+                return counter[0]
+        self.reserve_id = reserve_id
+        self.lock = threading.RLock()  # task.start() reports synchronously while submit() holds it
+        self.records = {}
+        self.events = deque()
+        self.pending = {}  # download id -> newest Progress not yet handed out
+        self.last_progress = {}
+        for row in self.database.get_all_downloads():
+            if row.get('download_type') != 'video':
+                continue
+            state = STATUS.get(row['status'], c.State.PAUSED)
+            if state not in (c.State.FINISHED, c.State.CANCELLED, c.State.FAILED):
+                state = c.State.PAUSED
+            self.records[row['id']] = _Media(row['id'], row['url'], row['filepath'], row['filesize'] or None,
+                                             row['downloaded_bytes'], state, row.get('queue_name', 'Ana kuyruk'),
+                                             json.loads(row.get('options_json') or '{}'), row['num_connections'])
+
+    # ---- commands ----
+    def submit(self, command):
+        with self.lock:
+            try:
+                return self._command(command)
+            except ValueError:
+                return c.Reply(False, error_code=c.ErrorCode.INVALID_ARGUMENT)
+
+    def _command(self, command):
+        if isinstance(command, c.AddMedia):
+            return self._add(command)
+        record = self.records.get(getattr(command, 'download_id', None))
+        if record is None:
+            return c.Reply(False, error_code=c.ErrorCode.UNKNOWN_DOWNLOAD)
+        active = record.task is not None and record.state not in TERMINAL
+        if isinstance(command, c.Start):
+            if record.state == c.State.FINISHED or active:
+                return c.Reply(False, record.did, error_code=c.ErrorCode.UNSUPPORTED)
+            record.run_id += 1
+            record.seq, record.started, record.state = 0, self.clock(), c.State.QUEUED
+            record.task = self._task(record)
+            record.task.start()
+            return c.Reply(True, record.did, run_id=record.run_id)
+        if isinstance(command, (c.Pause, c.Cancel)):
+            if not active:
+                return c.Reply(False, record.did, error_code=c.ErrorCode.UNSUPPORTED)
+            record.task.pause() if isinstance(command, c.Pause) else record.task.cancel()
+            return c.Reply(True, record.did)
+        if isinstance(command, c.Remove):
+            return self._remove(record, command.delete_files, active)
+        return c.Reply(False, record.did, error_code=c.ErrorCode.UNSUPPORTED)
+
+    def _add(self, command):
+        if urlsplit(command.url).scheme not in ('http', 'https') or not os.path.isdir(command.folder):
+            raise ValueError('url/folder')
+        if command.audio_codec not in (None, *AUDIO_CODECS) or (command.audio_codec == 'mp3') != (
+                command.audio_bitrate in AUDIO_BITRATES):
+            raise ValueError('audio')
+        if (command.start_s is None) != (command.end_s is None):
+            raise ValueError('section')
+        if command.entries:
+            from music_album import validate_entries
+            validate_entries(list(command.entries))
+            if command.audio_codec is None or command.stream_kind:
+                raise ValueError('list')
+        audio = command.audio_codec is not None
+        options = {'quality': 'Yalnızca Ses (MP3)' if audio else 'En İyi', 'height': command.height,
+                   'audio': {'codec': command.audio_codec, 'bitrate': command.audio_bitrate} if audio else None,
+                   'section': None if command.start_s is None else
+                   {'start': float(command.start_s), 'end': float(command.end_s), 'exact': False}}
+        from video_section import validate_section
+        validate_section(options['section'])
+        if command.entries:
+            options['audio'].update(album=True, entries=list(command.entries), numbered=command.numbered,
+                                    folder=command.folder, title=command.title)
+        if command.stream_kind:
+            from stream_media import stream_spec
+            if options['section']:
+                raise ValueError('Genel akışta bölüm indirme desteklenmiyor.')
+            options['stream'], _ = stream_spec(command.url, command.page_url, command.stream_kind)
+        did = self.reserve_id()
+        from utils import clean_filename
+        name = (f'{clean_filename(command.title or "Liste")} · {len(command.entries)} parça' if command.entries
+                else 'Ses' + AUDIO_CODECS[command.audio_codec] if audio else 'Video.mp4')  # until yt-dlp names it
+        path = Path(command.folder) / name
+        self.database.add_download(command.url, path.name, str(path), category='Müzik' if audio else 'Video',
+                                   num_connections=command.connections, headers={}, download_type='video',
+                                   status='Kuyrukta', download_id=did)
+        self.database.set_options(did, options)
+        self.database.set_queue(did, command.queue)
+        self.records[did] = _Media(did, command.url, path, None, 0, c.State.QUEUED, command.queue, options,
+                                   command.connections)
+        return c.Reply(True, did)
+
+    def _task(self, record):
+        o, run = record.options, record.run_id
+        stream = {}
+        if o.get('stream'):  # Referer/Origin are derived again from the page, never stored
+            from stream_media import stream_spec
+            spec, headers = stream_spec(record.url, o['stream']['page_url'], o['stream']['kind'])
+            stream = dict(stream=spec, http_headers=headers)
+        # Callbacks carry their run: a stopped run's late reports never land on the next one.
+        return video_task(record.did, record.url, record.path.parent, quality=o.get('quality', 'En İyi'),
+                          selected_height=o.get('height'), section=o.get('section'), audio=o.get('audio'),
+                          connections=record.connections, **stream,
+                          progress_callback=lambda *a: self._progress(run, *a),
+                          status_callback=lambda *a: self._status(run, *a),
+                          metadata_callback=lambda *a: self._metadata(run, *a))
+
+    def _remove(self, record, delete_files, active):
+        if active:
+            record.task.cancel()
+        deleted = False
+        if delete_files and record.state == c.State.FINISHED and record.path.is_file():
+            try:
+                record.path.unlink()
+                deleted = True
+            except OSError:
+                self.events.append(c.RemoveFailed(record.did, c.ErrorCode.DISK_ERROR, MESSAGES[c.ErrorCode.DISK_ERROR]))
+                return c.Reply(True, record.did)
+        self.records.pop(record.did)
+        self.pending.pop(record.did, None)
+        record.state = c.State.CANCELLED  # late callbacks of the cancelled run find no record and are dropped
+        self.database.delete_download(record.did)
+        self.events.append(c.Removed(record.did, deleted))
+        return c.Reply(True, record.did)
+
+    # ---- task callbacks (worker threads) ----
+    def _live(self, run, did):
+        record = self.records.get(did)
+        return record if record and record.run_id == run and record.state not in TERMINAL else None
+
+    def _env(self, record):
+        record.seq += 1
+        return c.Envelope(record.did, record.run_id, record.seq)
+
+    def _progress(self, run, did, done, total, speed, eta, _status):
+        with self.lock:
+            record = self._live(run, did)
+            if record:
+                record.done, record.size = done, total or record.size
+                self.pending[did] = (record, done, total or None, speed, eta or None)
+
+    def _metadata(self, run, did, name, path, size, _category):
+        with self.lock:
+            record = self._live(run, did)
+            if record:
+                record.path, record.size = Path(path), size or record.size
+                self.database.update_download_metadata(did, name, path, size, _category)
+                self.events.append(c.Probed(self._env(record), name, record.size, True))
+
+    def _status(self, run, did, status, _error):
+        state = STATUS.get(status)
+        with self.lock:
+            record = self._live(run, did)
+            if not record or state is None or state == record.state:
+                return
+            worker = getattr(record.task, '_thread', None)
+            if state in (c.State.PAUSED, c.State.CANCELLED) and threading.current_thread() is not worker:
+                return  # pause()/cancel() report at once on the caller's thread; wait for yt-dlp to stop
+            self.pending.pop(did, None)
+            record.state = state
+            if state == c.State.FINISHED:
+                size = record.path.stat().st_size if record.path.is_file() else record.done
+                record.done = record.size = size
+                event = c.Finished(self._env(record), str(record.path), size, self.clock() - record.started, False)
+            elif state == c.State.FAILED:
+                code = c.ErrorCode.PROTOCOL_ERROR  # yt-dlp text may carry signed URLs; show the table text only
+                event = c.Failed(self._env(record), code, MESSAGES[code], c.NextAction.RETRY)
+            else:
+                event = c.StateChanged(self._env(record), state, *((record.done, record.size) if state in TERMINAL else ()))
+            self.events.append(event)
+            if state in LEGACY:
+                self.database.update_download_status(did, LEGACY[state], completed=state == c.State.FINISHED)
+                self.database.update_download_progress(did, record.done, record.size)
+
+    # ---- UI side ----
+    def drain(self):
+        now = self.clock()
+        with self.lock:
+            out = list(self.events)
+            self.events.clear()
+            for did, (record, done, total, speed, eta) in list(self.pending.items()):
+                if now - self.last_progress.get(did, -PROGRESS_GAP) < PROGRESS_GAP:
+                    continue
+                del self.pending[did]
+                self.last_progress[did] = now
+                out.append(c.Progress(self._env(record), done, total, speed, eta, 1, record.connections))
+        return out
+
+    def snapshot(self):
+        with self.lock:
+            return [c.DownloadView(r.did, r.run_id, r.seq, r.state, r.path.name, str(r.path.parent),
+                                   urlsplit(r.url).hostname or '', r.size, r.done, r.queue,
+                                   c.ErrorCode.PROTOCOL_ERROR if r.state == c.State.FAILED else None,
+                                   c.NextAction.RETRY if r.state == c.State.FAILED else c.NextAction.NONE)
+                    for r in self.records.values()]
+
+    def close(self):
+        with self.lock:
+            tasks = [r.task for r in self.records.values() if r.task and r.state not in TERMINAL]
+        for task in tasks:
+            task.pause()

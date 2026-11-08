@@ -288,6 +288,11 @@ class SettingsPage(QWidget):
         elif not n:
             self.bar.hide()
 
+    def load(self, values):
+        """The saved app settings (F1b), replacing the defaults; nothing counts as changed."""
+        self.saved_values, self.cur = dict(values), dict(values)
+        self._sync_controls()
+
     def revert(self):
         look_changed = self.cur['look'] != self.saved_values['look']
         self.cur = dict(self.saved_values)

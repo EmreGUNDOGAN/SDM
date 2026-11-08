@@ -103,6 +103,26 @@ class Add:
 
 
 @dataclass(frozen=True)
+class AddMedia:
+    """A yt-dlp video or audio download; media_adapter.py takes it, engine_adapter.py stays for direct files.
+    Start/Pause/Cancel/Remove and every event work as for Add."""
+    url: str
+    folder: str
+    height: Optional[int] = None      # video: exact height from the site's format list; None = best
+    audio_codec: Optional[str] = None  # set = audio only: 'mp3' (converted), 'm4a' / 'opus' (the site's own audio)
+    audio_bitrate: Optional[int] = None  # mp3 only, in kb/s (128/192/256/320)
+    start_s: Optional[float] = None   # section start/end in seconds; both or neither
+    end_s: Optional[float] = None
+    connections: int = 8
+    queue: str = 'Ana kuyruk'
+    stream_kind: Optional[str] = None  # a stream found on a web page: 'hls' / 'dash' / 'file'; needs page_url
+    page_url: Optional[str] = None     # the page it played on: its Referer/Origin go with every request
+    entries: tuple = ()                # an audio list (YouTube Music album/playlist): one row, songs in turn
+    numbered: bool = False             # album: "NN - Title" files in one folder
+    title: Optional[str] = None        # the list's name for its folder and row
+
+
+@dataclass(frozen=True)
 class Start:
     download_id: int
 
@@ -150,7 +170,7 @@ class ConfirmRestart:
     run_id: int                       # the run that ended with SOURCE_CHANGED; start over from 0
 
 
-Command = Union[Add, Start, Pause, Cancel, Remove, SetConnections, SetSpeedLimit, ChangeUrl, ConfirmRestart]
+Command = Union[Add, AddMedia, Start, Pause, Cancel, Remove, SetConnections, SetSpeedLimit, ChangeUrl, ConfirmRestart]
 
 
 @dataclass(frozen=True)
