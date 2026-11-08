@@ -1,4 +1,5 @@
-"""Authenticated, loopback-only browser bridge. No browser cookie access."""
+"""Authenticated, loopback-only browser bridge. No cookie store access: a file download may carry
+only the Cookie header the browser sent for it (A13), kept in memory behind an opaque headers_ref."""
 import hmac
 import json
 import os
@@ -15,6 +16,7 @@ from utils import ensure_config_dir, load_settings, save_settings
 from capture_policy import should_capture, capture_enabled, normalize_domain
 from app_version import VERSION
 from stream_media import StreamDRMError, stream_spec, fetch_stream_formats
+from secret_headers import STORE as SECRET_HEADERS
 
 PORT = int(os.environ.get('SDM_BRIDGE_PORT', '49282'))
 BATCH_LIMIT = 200  # page-scan links per request; the batch window inspects each one
@@ -52,6 +54,15 @@ def validate_batch(urls):
         if not local and url not in clean:clean.append(url)
     if not clean:raise ValueError('Gönderilecek bağlantı yok')
     return clean
+
+
+def validate_cookie(cookie):
+    """The browser's Cookie header for one request, or None. No line breaks or control characters."""
+    if cookie is None:return None
+    if (not isinstance(cookie,str) or not 0 < len(cookie) <= 8192
+            or any(ord(c) < 32 or ord(c) == 127 for c in cookie)):
+        raise ValueError('Geçersiz çerez')
+    return cookie
 
 
 def validate_url(url):
@@ -113,7 +124,7 @@ class BrowserBridge:
                     return self.send_json(403, {'error': 'Erişim reddedildi'})
                 try:
                     size = int(self.headers.get('Content-Length', '0'))
-                    if not 0 < size <= (262144 if self.path == '/batch' else 16384):
+                    if not 0 < size <= {'/batch':262144,'/file':32768}.get(self.path,16384):  # /file may carry a Cookie
                         raise ValueError('Geçersiz istek boyutu')
                     self.connection.settimeout(10)
                     data = json.loads(self.rfile.read(size))
@@ -151,7 +162,10 @@ class BrowserBridge:
                         if not should_capture(data.get('url'),data.get('source_url'),load_settings(),data.get('filename','')):
                             return self.send_json(409,{'error':'Tarayıcıdan yakalama kapalı'})
                         from browser_files import prepare_transfer
-                        request=prepare_transfer(data.get('url'))
+                        cookie=validate_cookie(data.get('cookie'))
+                        request=prepare_transfer(data.get('url'),cookie)
+                        if cookie:
+                            request['headers_ref']=SECRET_HEADERS.put(urlparse(data['url']).hostname,{'Cookie':cookie})
                         ticket = bridge.enqueue(request)
                         return self.send_json(202,{'ok':True,'ticket':ticket})
                     if self.path == '/batch':
@@ -242,7 +256,7 @@ class BrowserBridge:
             ticket = uuid.uuid4().hex
             request['ticket'] = ticket
             self.pending.put_nowait(request)
-            self.decisions[ticket] = {'action':'pending','created':now}
+            self.decisions[ticket] = {'action':'pending','created':now,'headers_ref':request.get('headers_ref')}
             return ticket
 
     def decide(self, ticket, action):
@@ -251,6 +265,9 @@ class BrowserBridge:
         with self.decision_lock:
             if ticket in self.decisions:
                 self.decisions[ticket]['action'] = action
+                # Not downloaded by SDM: the cookie has no further use.
+                if action in ('cancel','browser') and self.decisions[ticket]['headers_ref']:
+                    SECRET_HEADERS.drop(self.decisions[ticket]['headers_ref'])
 
     def start(self):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
