@@ -35,6 +35,21 @@ def animate(owner, start, end, ms, on_value, on_done=None, easing=QEasingCurve.T
     return anim
 
 
+def retarget(owner, key, start, end, ms, on_value, easing=QEasingCurve.Type.OutCubic):
+    """Like animate(), but a running animation under the same `key` on `owner` is stopped first, so a hover or
+    state change interrupted halfway turns back from where it is."""
+    runs = owner.__dict__.setdefault('_motion_runs', {})
+    old = runs.pop(key, None)
+    if old is not None:
+        try:
+            old.stop()
+        except RuntimeError:  # already finished and deleted
+            pass
+    anim = animate(owner, start, end, ms, on_value, easing=easing)
+    if anim:
+        runs[key] = anim
+
+
 def loop(owner, ms, on_value):
     """Endless 0→1 phase (chevron flow). Caller stops it when hidden or paused."""
     anim = QVariantAnimation(owner, startValue=0.0, endValue=1.0, duration=ms)

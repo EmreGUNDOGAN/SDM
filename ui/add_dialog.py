@@ -348,9 +348,6 @@ class AddDialog(QWidget):
         self.show()
         self.raise_()
         self.setFocus()
-        motion.animate(self.modal, 0.0, 1.0, 260, lambda v: self.modal.move(self.modal.x(),
-                                                                          self.modal.y() + round(8 * (1 - v)))
-                       if False else None)
         motion.rise_in([self.modal])
 
     def close_dialog(self):

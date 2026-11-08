@@ -79,7 +79,7 @@ class Card(QFrame):
         self.cb.move(8, 8)
         self.tag = QLabel(ext, self)
         self.tag.setObjectName('scanTag')
-        self.tag.setFont(theme.mono(9.5 if False else 10, True))
+        self.tag.setFont(theme.mono(10, True))
         self.tag.adjustSize()
         for c in (self.thumb, self.name, m, s, self.cb, self.tag):
             c.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)

@@ -57,7 +57,8 @@ def main():
     clicked = []
     for row in q.rows.values():
         row.action.connect(lambda i, k: clicked.append((i, k)))
-    assert [b.toolTip() for b in q.rows[3].acts.findChildren(QToolButton)] == ['Devam et', 'Listeden kaldır']
+    assert [b.toolTip() for b in q.rows[3].acts.findChildren(QToolButton)] == ['Devam et', 'Listeden kaldır',
+                                                                                   'Satır menüsü']  # N1 row menu
     q.rows[4].acts.findChildren(QToolButton)[0].click()
     assert clicked == [(4, 'retry')]
     q.set_filter('Hatalar')

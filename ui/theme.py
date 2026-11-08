@@ -174,6 +174,12 @@ def qss() -> str:
         padding: 0; }}
     QPushButton#ibPush:hover {{ background: {c['card2']}; border-color: {c['line']}; }}
     QPushButton#dangerBtn {{ color: {c['coral_tx']}; border-color: {c['coral']}; }}
+    QLabel#whyLine {{ color: {c['tx3']}; background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 8px;
+        padding: 6px 8px; }}
+    QFrame#offBanner {{ border: 1px solid rgba(242,184,75,0.55); border-radius: 12px; background: rgba(242,184,75,0.08); }}
+    QFrame#diskBar {{ background: {c['track']}; border-radius: 4px; }}
+    QFrame#diskFill {{ background: {c['amber']}; border-radius: 4px; }}
+    QFrame#dropZone {{ background: transparent; border: 0; }}
     QPushButton#pathLink {{ background: transparent; border: 0; min-height: 0; padding: 0; color: {c['tx3']};
         text-align: left; }}
     QPushButton#pathLink:hover {{ color: {c['acc_tx']}; }}
@@ -195,4 +201,32 @@ def qss() -> str:
     QFrame#qrow[sel="true"] {{ background: rgba(106,168,255,0.10); border-left-color: {c['acc']}; }}
     QToolButton#rowAct {{ background: transparent; border: 1px solid transparent; border-radius: 9px; }}
     QToolButton#rowAct:hover {{ background: {c['card']}; border-color: {c['line']}; }}
+    QFrame#histRow {{ background: transparent; border-top: 1px solid {c['line']}; }}
+    QFrame#histRow[first="true"] {{ border-top: 0; }}
+    QFrame#histRow:hover {{ background: {c['card2']}; }}
+    QLabel#histName {{ font-size: 13px; font-weight: 600; }}
+    QFrame#histRow[gone="true"] QLabel#histName {{ color: {c['tx3']}; text-decoration: line-through; }}
+    QPushButton#smallBtn {{ min-height: 28px; border-radius: 14px; padding: 0 12px; font-size: 12px; }}
+    QToolButton#ib[danger="true"]:hover {{ border-color: {c['coral']}; }}
+    QLabel#noneTile {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 12px;
+        color: {c['tx3']}; }}
+    QFrame#toast {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 12px; }}
+    QLabel#okc {{ background: rgba(95,195,149,0.20); border-radius: 12px; }}
+    QFrame#welcomeWin {{ background: {c['card']}; }}
+    QFrame#welcomeWin QLabel {{ background: transparent; }}
+    QFrame#welcomeLeft {{ background: {c['rail']}; border-right: 1px solid {c['line']}; }}
+    QLabel#paneTitle {{ font-size: 22px; font-weight: 700; }}
+    QFrame#plainRow {{ border: 0; background: transparent; }}
+    QPushButton#dayPill {{ min-width: 44px; min-height: 34px; border-radius: 17px; padding: 0 8px; color: {c['tx2']};
+        background: transparent; }}
+    QPushButton#dayPill:checked {{ background: {c['acc']}; border-color: {c['acc']}; color: {c['on_acc']}; }}
+    QLineEdit#timeInp {{ background: {c['card2']}; color: {c['tx']}; border: 1px solid {c['line']}; border-radius: 10px;
+        padding: 6px 12px; selection-background-color: {c['acc']}; }}
+    QLineEdit#timeInp:focus {{ border-color: {c['acc']}; }}
+    QFrame#toolBtn {{ background: transparent; border: 1px solid transparent; border-radius: 12px; }}
+    QFrame#toolBtn:hover, QFrame#toolBtn:focus {{ background: {c['card']}; }}
+    QFrame#toolBtn[on="true"] {{ background: {c['card']}; border-color: {c['acc']}; }}
+    QFrame#toolBtn QLabel {{ background: transparent; }}
+    QPlainTextEdit#linksBox {{ background: {c['card2']}; color: {c['tx']}; border: 1px solid {c['line']};
+        border-radius: 10px; padding: 8px; font-family: '{MONO}'; font-size: 12px; }}
     """

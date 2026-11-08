@@ -86,7 +86,7 @@ class SegmentBars(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         n = len(self.parts)
         w = (self.width() - 4 * (n - 1)) / n
-        f = theme.mono(9.5 if False else 10, True)
+        f = theme.mono(10, True)
         for i, frac in enumerate(self.parts):
             box = QRectF(i * (w + 4), 0, w, self.height())
             path = QPainterPath()
@@ -229,7 +229,7 @@ class DetailDrawer(QFrame):
         l.addWidget(self.bar)
         l.addSpacing(6)
         self.eta = QLabel()
-        self.eta.setFont(theme.mono(11.5 if False else 11))
+        self.eta.setFont(theme.mono(11))
         self.eta.setStyleSheet(f"color: {theme.C['tx3']};")
         l.addWidget(self.eta)
         bl.addWidget(s)

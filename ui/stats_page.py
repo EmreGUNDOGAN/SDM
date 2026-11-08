@@ -137,7 +137,7 @@ class LineChart(QWidget):
             n = len(self.data)
             when = 'Bugün' if self.hover == n - 1 else f'{n - 1 - self.hover} {self.unit} önce'
             tip = f'{when} · {self.data[self.hover]:.1f} GB'
-            p.setFont(theme.mono(10.5 if False else 11, True))
+            p.setFont(theme.mono(11, True))
             w = p.fontMetrics().horizontalAdvance(tip) + 14
             box = QRectF(min(max(0, x - w / 2), self.width() - w), -30, w, 22)
             p.setPen(Qt.PenStyle.NoPen)
@@ -481,7 +481,7 @@ class StatsPage(QWidget):
             t = QLabel(name)
             t.setStyleSheet('font-size: 12.5px;')
             v = QLabel(f'{count:,}'.replace(',', '.'))
-            v.setFont(theme.mono(12.5 if False else 13, True))
+            v.setFont(theme.mono(13, True))
             row.addWidget(dot)
             row.addWidget(t, 1)
             row.addWidget(v)

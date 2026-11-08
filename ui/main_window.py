@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QFrame, QGridLayout, 
 from ui import motion, theme
 from ui.add_dialog import AddDialog
 from ui.detail_drawer import DetailDrawer
+from ui.history_page import HistoryPage
+from ui.row_menu import COLUMNS, HashCard, column_menu, row_menu
 from ui.settings_page import SettingsPage, segmented
 from ui.music_page import MusicPage, board_demo as music_demo
 from ui.scan_page import ScanPage
@@ -155,7 +157,8 @@ class QueueRow(QFrame):
         self.acts_layout = QHBoxLayout(self.acts)
         self.acts_layout.setContentsMargins(0, 0, 0, 0)
         self.acts_layout.setSpacing(1)
-        grid_row([self.kind, name_box, prog, self.size, self.speed, self.eta, chip_box, self.acts], self)
+        self.cells = [self.kind, name_box, prog, self.size, self.speed, self.eta, chip_box, self.acts]
+        grid_row(self.cells, self)
         self._shown_actions = None
         self.state = None
         self.update_item(item)
@@ -175,6 +178,13 @@ class QueueRow(QFrame):
             b.setObjectName('rowAct')
             b.clicked.connect(lambda _=False, k=key: self.action.emit(self.id, k))
             self.acts_layout.addWidget(b)
+        more = icon_button('more', 'Satır menüsü', 30, 14)
+        more.setObjectName('rowAct')
+        more.clicked.connect(lambda: self.action.emit(self.id, 'menu'))
+        self.acts_layout.addWidget(more)
+
+    def contextMenuEvent(self, e):
+        self.action.emit(self.id, 'menu')
 
     def update_item(self, it: dict):
         st = it['state']
@@ -205,13 +215,20 @@ class HeaderRow(QFrame):
         super().__init__()
         self.setObjectName('hrow')
         self.setFixedHeight(32)
-        cells = [QWidget()] + [lbl(t) for t in ('Dosya', 'İlerleme', 'Boyut', 'Hız', 'Kalan', 'Durum')] + [QWidget()]
-        grid_row(cells, self)
+        tail = QWidget()
+        tl = QHBoxLayout(tail)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.addStretch(1)
+        self.columns_btn = icon_button('columns', 'Sütunları seç', 28, 14)  # N1 column chooser
+        tl.addWidget(self.columns_btn)
+        self.cells = [QWidget()] + [lbl(t) for t in ('Dosya', 'İlerleme', 'Boyut', 'Hız', 'Kalan', 'Durum')] + [tail]
+        grid_row(self.cells, self)
 
 
 class QueuePage(QWidget):
     clear_done = Signal()
     opened = Signal(int)
+    row_action = Signal(int, str)  # restart / top / up / down / hash / remove / pause / play / retry / folder
 
     def __init__(self):
         super().__init__()
@@ -232,8 +249,11 @@ class QueuePage(QWidget):
         self.rows_layout = QVBoxLayout(table)
         self.rows_layout.setContentsMargins(0, 0, 0, 0)
         self.rows_layout.setSpacing(0)
-        self.rows_layout.addWidget(HeaderRow())
+        self.header = HeaderRow()
+        self.header.columns_btn.clicked.connect(self._column_menu)
+        self.rows_layout.addWidget(self.header)
         self.rows_layout.addStretch(1)
+        self.visible_columns = set(COLUMNS)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(table)
@@ -307,6 +327,10 @@ class QueuePage(QWidget):
             self.tab_buttons[label] = b
             head.addWidget(b)
         head.addStretch(1)
+        self.schedule_btn = icon_button('clock', 'Kuyruğu zamanla')  # N2
+        self.tools_btn = icon_button('tools', 'Araçlar')  # N3
+        head.addWidget(self.schedule_btn)
+        head.addWidget(self.tools_btn)
         clear = QPushButton('Bitenleri temizle')
         clear.clicked.connect(self.clear_done.emit)
         head.addWidget(clear)
@@ -511,10 +535,41 @@ class QueuePage(QWidget):
             if row is None:
                 row = self.rows[it['id']] = QueueRow(it)
                 row.opened.connect(self.opened.emit)
+                row.action.connect(self._row_action)
                 self.rows_layout.insertWidget(self.rows_layout.count() - 1, row)
+                self._apply_columns(row)
             else:
                 row.update_item(it)
         self.set_filter(self.filter)
+
+    # ---- N1: row menu, priority order, column chooser ----
+    def _row_action(self, item_id, key):
+        if key != 'menu':
+            self.row_action.emit(item_id, key)
+            return
+        from PySide6.QtGui import QCursor
+        row_menu(self, lambda k: self._picked(item_id, k)).popup(QCursor.pos())
+
+    def _picked(self, item_id, key):
+        if key in ('top', 'up', 'down'):
+            row = self.rows[item_id]
+            i = self.rows_layout.indexOf(row)
+            j = 1 if key == 'top' else max(1, min(self.rows_layout.count() - 2, i + (-1 if key == 'up' else 1)))
+            self.rows_layout.insertWidget(j, row)
+        self.row_action.emit(item_id, key)
+
+    def _column_menu(self):
+        btn = self.header.columns_btn
+        column_menu(self, self.visible_columns, self._toggle_column).popup(btn.mapToGlobal(btn.rect().bottomLeft()))
+
+    def _toggle_column(self, name, on):
+        (self.visible_columns.add if on else self.visible_columns.discard)(name)
+        for w in [self.header, *self.rows.values()]:
+            self._apply_columns(w)
+
+    def _apply_columns(self, w):
+        for i, name in enumerate(COLUMNS, start=2):
+            w.cells[i].setVisible(name in self.visible_columns)
 
     def show_footer(self, ext_connected, conns, parallel, folder, version):
         ok = theme.C['mint_tx'] if ext_connected else theme.C['coral_tx']
@@ -633,8 +688,11 @@ class MainWindow(QWidget):
         self.scan = ScanPage()
         self.scan.toggle_theme.connect(flip)
         self.stack.addWidget(self.scan)
+        self.history = HistoryPage()
+        self.history.toggle_theme.connect(flip)
+        self.stack.addWidget(self.history)
         self.placeholders = {}
-        for key, label in [p for p in PAGES[1:-1] if p[0] not in ('stats', 'music', 'scan')]:
+        for key, label in [p for p in PAGES[1:-1] if p[0] not in ('history', 'stats', 'music', 'scan')]:
             ph = QLabel(f'{label} — sonraki dilimde')
             ph.setAlignment(Qt.AlignmentFlag.AlignCenter)
             ph.setProperty('role', 'muted')
@@ -648,6 +706,10 @@ class MainWindow(QWidget):
         self.drawer = DetailDrawer(self)
         self.details = {}  # id -> full item dict for the drawer (segments, history, info, log)
         self.queue.opened.connect(self.open_details)
+        self.queue.row_action.connect(self._row_action)
+        self.queue.schedule_btn.clicked.connect(self.open_schedule)
+        self.queue.tools_btn.clicked.connect(self.open_tools)
+        self.schedule = self.tools = self.hash_card = None
         self.drawer.closed.connect(self._drawer_closed)
 
     def _drawer_closed(self):
@@ -666,6 +728,26 @@ class MainWindow(QWidget):
         self.queue.side.hide()
         self.queue.layout().setContentsMargins(16, 12, 16 + self.drawer.width(), 16)
         self.drawer.open_over(self, it)
+
+    def _row_action(self, item_id, key):
+        if key == 'hash':
+            it = self.details.get(item_id, {})
+            self.hash_card = HashCard(it.get('name', ''), it.get('sha256', '—'))
+            self.hash_card.open_over(self)
+
+    def open_schedule(self):
+        from ui.schedule_dialog import ScheduleDialog
+        files = sum(1 for r in self.queue.rows.values() if r.state in ('wait', 'paused'))
+        self.schedule = ScheduleDialog(files=files)
+        self.schedule.open_over(self)
+
+    def open_tools(self):
+        from ui.tools_window import ToolsWindow
+        self.tools = ToolsWindow()
+        self.tools.show()
+        # top-level window: fade only, never moved per frame
+        self.tools.setWindowOpacity(0.0)
+        motion.animate(self.tools, 0.0, 1.0, 200, self.tools.setWindowOpacity)
 
     def show_add_dialog(self):
         self.add_dialog.open_over(self)
@@ -690,6 +772,6 @@ class MainWindow(QWidget):
 
     def go(self, key):
         w = {'queue': self.queue_page, 'settings': self.settings, 'stats': self.stats, 'music': self.music,
-             'scan': self.scan}.get(key) or self.placeholders[key]
+             'scan': self.scan, 'history': self.history}.get(key) or self.placeholders[key]
         self.stack.setCurrentWidget(w)
         motion.slide_in(w)

@@ -452,6 +452,12 @@ ICONS = {
     'chev': 'M6 9 L12 15 L18 9',
     'moon': 'M21 12.8 L18 16 L13 18 L8 16 L5 12 L5 7 L8 4 L11 3 L10 8 L12 12 L16 13 L21 12.8',
     'check': 'M5 12.5 L9.5 17 L19 7.5',
+    'wifi_off': 'M2 8.5 A15 15 0 0 1 22 8.5 M5 12 A10 10 0 0 1 19 12 M8.5 15.5 A5 5 0 0 1 15.5 15.5 M12 19 L12 19.01 M3 3 L21 21',
+    'unlink': 'M9 15 L15 9 M10 6 L11 5 A5 5 0 0 1 18 12 L17 13 M14 18 L13 19 A5 5 0 0 1 6 12 L7 11',
+    'drive': 'M4 7 L20 7 L20 17 L4 17 L4 7 M8 11 L8 11.01 M12 11 L16 11',
+    'plug': 'M10 3 L14 3 L14 7 L18 7 L18 11 L14 11 L14 15 L10 15 L10 11 L6 11 L6 7 L10 7 L10 3',
+    'lock': 'M6 11 L6 8 A6 6 0 0 1 18 8 L18 11 M5 11 L19 11 L19 21 L5 21 L5 11',
+    'spin': 'M21 12 A9 9 0 1 1 14.8 3.4',
     'pin': 'M12 17 L12 22 M9 3 L15 3 L14 9 L17 12 L17 14 L7 14 L7 12 L10 9 L9 3',
     'shield': 'M12 3 L19 6 L19 12 L17.5 16.5 L12 21 L6.5 16.5 L5 12 L5 6 L12 3',
     'shield_ok': 'M12 3 L19 6 L19 12 L17.5 16.5 L12 21 L6.5 16.5 L5 12 L5 6 L12 3 M8.5 12.5 L11 15 L15.5 10',
@@ -461,6 +467,10 @@ ICONS = {
     'bolt': 'M13 2 L4 14 L11 14 L10 22 L19 10 L12 10 L13 2',
     'search': 'M16 16 L21 21',
     'sun': 'M12 2 L12 4 M12 20 L12 22 M2 12 L4 12 M20 12 L22 12 M5 5 L6.5 6.5 M17.5 17.5 L19 19 M5 19 L6.5 17.5 M17.5 6.5 L19 5',
+    'more': 'M5 12 L5.01 12 M12 12 L12.01 12 M19 12 L19.01 12',
+    'columns': 'M4 5 L20 5 M4 12 L20 12 M4 19 L20 19 M9 5 L9 19 M15 5 L15 19',
+    'clock': 'M12 7 L12 12 L15 14 M21 12 A9 9 0 1 1 12 3 A9 9 0 0 1 21 12',
+    'tools': 'M14 7 L17 4 L20 7 L17 10 L14 7 M15.5 8.5 L5 19 M4 15 L9 20',
 }
 ICON_ARCS = {'retry': (4, 4, 16, 16, 30, 300)}
 ICON_CIRCLES = {'music': [(6, 18, 3), (18, 16, 3)], 'scan': [(11, 11, 7)], 'settings': [(12, 12, 3)],
@@ -468,7 +478,31 @@ ICON_CIRCLES = {'music': [(6, 18, 3), (18, 16, 3)], 'scan': [(11, 11, 7)], 'sett
 
 
 def stroke_width(key):
+    if key == 'more':
+        return 3.4  # three round dots
     return 2.6 if key in ('chev', 'queue') else 2.2 if key in ('pause', 'play', 'retry', 'folder', 'remove') else 2.0
+
+
+def _svg_arc(path, r, large, sweep, x1, y1):
+    """SVG endpoint arc (rx = ry, no rotation) appended to `path` (SVG 1.1 F.6.5, y axis down)."""
+    import math
+    p0 = path.currentPosition()
+    x0, y0 = p0.x(), p0.y()
+    hx, hy = (x0 - x1) / 2, (y0 - y1) / 2
+    d2 = hx * hx + hy * hy
+    if d2 == 0:
+        return
+    r = max(r, math.sqrt(d2))
+    k = math.sqrt(max(0.0, (r * r - d2) / d2)) * (-1 if large == sweep else 1)
+    cx, cy = k * hy + (x0 + x1) / 2, -k * hx + (y0 + y1) / 2
+    a0 = math.atan2(y0 - cy, x0 - cx)
+    a1 = math.atan2(y1 - cy, x1 - cx)
+    delta = a1 - a0
+    if sweep and delta < 0:
+        delta += 2 * math.pi
+    elif not sweep and delta > 0:
+        delta -= 2 * math.pi
+    path.arcTo(QRectF(cx - r, cy - r, 2 * r, 2 * r), -math.degrees(a0), -math.degrees(delta))
 
 
 def icon_pixmap(key: str, color: str, size: int = 19, dpr: float = 2.0):
@@ -487,8 +521,10 @@ def icon_pixmap(key: str, color: str, size: int = 19, dpr: float = 2.0):
     i = 0
     while i < len(tokens):
         t = tokens[i]
-        if t.startswith('A'):  # arc (7 numbers) — only the history clock's 3/4 circle
-            path.arcTo(QRectF(3, 3, 18, 18), 0, 270)
+        if t.startswith('A'):  # circular SVG arc: A r r rot large sweep x y
+            r = float(t[1:])
+            large, sweep = tokens[i + 3] == '1', tokens[i + 4] == '1'
+            _svg_arc(path, r, large, sweep, float(tokens[i + 5]), float(tokens[i + 6]))
             i += 7
             continue
         cmd, x = t[0], float(t[1:])
