@@ -38,11 +38,10 @@ class PageLink(QObject):
         page.install_extension.connect(self.install_extension)
         page.torrent_default.connect(self.make_torrent_default)
         page.check_update.connect(self.check_update)
-        from PySide6.QtCore import Qt
         from PySide6.QtGui import QGuiApplication
-        # Re-read on coming back to SDM: the user may have just picked an app in Windows Default apps.
-        QGuiApplication.instance().applicationStateChanged.connect(
-            lambda state: self.refresh_torrent_state() if state == Qt.ApplicationState.ApplicationActive else None)
+        # Re-read on coming back to SDM: the user may have just picked an app in Windows Default apps. A bound slot
+        # (not a lambda) so Qt drops the connection when this link and its window are destroyed.
+        QGuiApplication.instance().applicationStateChanged.connect(self._app_state)
         self.refresh_torrent_state()
         page.export_requested.connect(self.export_backup)
         page.import_requested.connect(self.import_backup)
@@ -112,6 +111,11 @@ class PageLink(QObject):
             self._update_wired = True
         page.set_update_status('GitHub denetleniyor…', busy=True)
         updates.check(manual=True)
+
+    def _app_state(self, state):
+        from PySide6.QtCore import Qt
+        if state == Qt.ApplicationState.ApplicationActive:
+            self.refresh_torrent_state()
 
     def refresh_torrent_state(self):
         import file_association
