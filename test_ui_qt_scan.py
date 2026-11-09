@@ -7,7 +7,7 @@ import sys
 import tempfile
 import threading
 import time
-from types import SimpleNamespace
+from types import SimpleNamespace,MethodType
 os.environ.setdefault('SDM_DATA_DIR',tempfile.mkdtemp(prefix='sdm-qt-scan-'))
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 from PySide6.QtCore import QCoreApplication,QEvent
@@ -67,6 +67,7 @@ def main():
         link=EngineLink(window,engine,folder)
         scanner=ScanLink(window)
         owner=SimpleNamespace(window=window,link=link)
+        owner.auto_start=MethodType(Shell.auto_start,owner)  # use the real current shell policy.
         window.scan.add_selected.connect(lambda ids:Shell._scan_selected(owner,ids))
         try:
             window.rail.select('scan')
@@ -82,6 +83,7 @@ def main():
             wait(lambda:len(engine.snapshot())==1 and engine.snapshot()[0].state==c.State.FINISHED)
             row=engine.snapshot()[0];path=Path(row.folder)/row.file_name
             assert hashlib.sha256(path.read_bytes()).digest()==hashlib.sha256(BODY).digest()
+            assert window.rail.buttons['queue'].isChecked(), 'selected downloads must reveal the queue'
             print('Site scan -> actual Qt cards and selection -> native HTTP download/SHA OK; outside/deeper links absent.')
         finally:
             scanner.close();link.timer.stop();engine.close();window.close();window.deleteLater()

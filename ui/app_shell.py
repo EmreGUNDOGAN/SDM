@@ -217,11 +217,11 @@ class Shell(QObject):
             if i < len(urls):
                 self.link.add(dict(url=urls[i], mode='video', quality='En iyi'), start=self.auto_start())
         self.window.scan.clear_selection()
+        self.window.rail.select('queue')
 
     def auto_start(self):
         """N6 "Eklenenleri hemen başlat": downloads added without a start/queue choice (browser, page scan)."""
         return bool(self.link.adapter.settings.get('auto_start_downloads', True))
-        self.window.rail.select('queue')
 
     def _decide(self, action):
         ticket, self.ticket = self.ticket, None

@@ -276,10 +276,12 @@ class ShellTests(unittest.TestCase):
 
     def test_auto_start_and_hud_text_size_follow_the_settings(self):
         self.link.adapter.settings['auto_start_downloads'] = False
+        self.window.rail.select('scan')
         self.window.scan.urls = ['https://files.example.org/a.zip']
         with patch.object(self.link, 'add', return_value=c.Reply(True, 1)) as add:
             self.shell._scan_selected([0])
         self.assertEqual(add.call_args.kwargs, {'start': False})
+        self.assertTrue(self.window.rail.buttons['queue'].isChecked())
         self.settings['hud_text_size'] = 'large'
         self.shell.show_hud()
         self.assertEqual((self.shell.hud.k, self.shell.hud.width()), (1.2, 300))
