@@ -15,6 +15,32 @@ from ui.tray import Tray
 from utils import save_settings
 
 MB = 1_000_000  # tray limits are MB/s
+
+
+def activate(hwnd):
+    """Bring the window in front of the browser that asked for it (ported from the Tk app_dialogs.activate).
+
+    Windows refuses SetForegroundWindow to a process that is not in front; joining the foreground thread's
+    input for this call is the documented way for an app the user just acted on to answer."""
+    import sys
+    if sys.platform != 'win32':
+        return
+    import ctypes
+    from ctypes import wintypes
+    user32, kernel32 = ctypes.windll.user32, ctypes.windll.kernel32
+    user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+    user32.AttachThreadInput.argtypes = (wintypes.DWORD, wintypes.DWORD, wintypes.BOOL)
+    for name in ('SetForegroundWindow', 'BringWindowToTop'):
+        getattr(user32, name).argtypes = (wintypes.HWND,)
+    current = kernel32.GetCurrentThreadId()
+    other = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
+    attached = bool(other and other != current and user32.AttachThreadInput(other, current, True))
+    try:
+        user32.BringWindowToTop(hwnd)
+        user32.SetForegroundWindow(hwnd)
+    finally:
+        if attached:
+            user32.AttachThreadInput(other, current, False)
 KINDS = {'video': ('mp4', 'webm', 'mkv', 'mov', 'avi'), 'stream': ('m3u8', 'mpd'),
          'audio': ('mp3', 'm4a', 'ogg', 'opus', 'flac', 'wav'),
          'img': ('jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'ico'), 'arc': ('zip', 'rar', '7z', 'tar', 'gz')}
@@ -107,6 +133,7 @@ class Shell(QObject):
         self.window.showNormal()
         self.window.raise_()
         self.window.activateWindow()
+        activate(int(self.window.winId()))
 
     def quit(self):
         self.quitting = True

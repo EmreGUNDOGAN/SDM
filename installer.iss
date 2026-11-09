@@ -161,10 +161,28 @@ begin
   end;
 end;
 
+procedure RemoveTorrentAssociation;
+var
+  Command, Kind: String;
+begin
+  { 2.0.1: undo file_association.register; keys another torrent app owns are left alone. }
+  if RegQueryStringValue(HKCU, 'Software\Classes\magnet\shell\open\command', '', Command) and
+     (Pos(Lowercase(ExpandConstant('{app}\SDM.exe')), Lowercase(Command)) > 0) then
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\magnet');
+  if RegQueryStringValue(HKCU, 'Software\Classes\.torrent', '', Kind) and (Kind = 'SDM.Torrent') then
+    RegDeleteValue(HKCU, 'Software\Classes\.torrent', '');
+  RegDeleteValue(HKCU, 'Software\Classes\.torrent\OpenWithProgids', 'SDM.Torrent');
+  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\SDM.Torrent');
+  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\SDM\Capabilities');
+  RegDeleteValue(HKCU, 'Software\RegisteredApplications', 'SDM');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Enabled: Cardinal;
 begin
+  if CurUninstallStep = usUninstall then
+    RemoveTorrentAssociation;
   #ifndef SDM_TEST_BUILD
   if (CurUninstallStep = usUninstall) and (not UninstallSilent) then begin
     if RegQueryDWordValue(HKCU, 'Software\SDM\TorrentFirewall', TorrentFirewallKey, Enabled) and (Enabled = 1) then begin

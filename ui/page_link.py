@@ -36,7 +36,13 @@ class PageLink(QObject):
         page.pick_dir.connect(self.pick_dir)
         page.manage_queues.connect(self.open_queues)
         page.install_extension.connect(self.install_extension)
+        page.torrent_default.connect(self.make_torrent_default)
         page.check_update.connect(self.check_update)
+        from PySide6.QtGui import QGuiApplication
+        # Re-read on coming back to SDM: the user may have just picked an app in Windows Default apps. A bound slot
+        # (not a lambda) so Qt drops the connection when this link and its window are destroyed.
+        QGuiApplication.instance().applicationStateChanged.connect(self._app_state)
+        self.refresh_torrent_state()
         page.export_requested.connect(self.export_backup)
         page.import_requested.connect(self.import_backup)
         window.schedule_link = self
@@ -105,6 +111,31 @@ class PageLink(QObject):
             self._update_wired = True
         page.set_update_status('GitHub denetleniyor…', busy=True)
         updates.check(manual=True)
+
+    def _app_state(self, state):
+        from PySide6.QtCore import Qt
+        if state == Qt.ApplicationState.ApplicationActive:
+            self.refresh_torrent_state()
+
+    def refresh_torrent_state(self):
+        import file_association
+        available = file_association.available()
+        self.window.settings.set_torrent_state(available and file_association.is_default(), available)
+
+    def make_torrent_default(self):
+        """Already SDM: open Windows Default apps so the user can switch away; otherwise register SDM (which opens
+        that page itself when another app keeps the user's choice)."""
+        import file_association
+        if not file_association.available():
+            return
+        try:
+            if file_association.is_default():
+                os.startfile('ms-settings:defaultapps?registeredAppUser=SDM')
+            else:
+                file_association.register()
+        except OSError:
+            self.window.shell._say('Torrent ayarı yazılamadı', 'Windows kaydı değiştirilemedi; yeniden deneyin.')
+        self.refresh_torrent_state()
 
     def install_extension(self):
         from ui.welcome_link import open_extension_setup

@@ -112,6 +112,8 @@ import main
 assert main.main(['--smoke-test']) == 0
 import sys
 assert 'tkinter' not in sys.modules
+from PySide6.QtWidgets import QApplication
+assert not QApplication.instance().windowIcon().isNull()  # 2.0.1: taskbar/window frame show the SDM logo
 assert db.get_download(did)['status'] == 'Duraklatıldı'
 print('QT_SMOKE_OK')
 """
