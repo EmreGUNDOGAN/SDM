@@ -26,7 +26,7 @@ def validate_settings(data):
         result['excluded_sites']=sorted(set(normalize_domain(d) for d in result['excluded_sites']))
     for key in ('capture_extensions','monitored_extensions','visible_columns','yorunge_visible_columns'):
         if key in result and any(not isinstance(v,str) or len(v)>80 for v in result[key]):raise ValueError('Geçersiz liste.')
-    for key,minimum,maximum in [('default_connections',1,32),('max_simultaneous_downloads',1,10),('speed_limit_kbs',0,1000000)]:
+    for key,minimum,maximum in [('default_connections',1,32),('max_simultaneous_downloads',1,10),('speed_limit_kbs',0,1000000),('torrent_upload_kbs',0,1000000)]:
         if key in result and not minimum<=result[key]<=maximum:raise ValueError(f'Geçersiz ayar: {key}')
     if 'design' in result and result['design'] not in DESIGNS:raise ValueError('Geçersiz tasarım.')
     if 'color_mode' in result and result['color_mode'] not in COLOR_MODES:raise ValueError('Geçersiz renk modu.')

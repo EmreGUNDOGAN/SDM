@@ -1,5 +1,14 @@
 # Claude ilerleme — SDM
 
+## ▶ 2.0.2 (9 Kas, kullanıcı onayı; dal `claude/2.0.2-torrent`, klasör `SDM-2.0.2`; tasarımlar artifact YME2HiqJyEZjYBK1nSHurE + G7cyVSFsuymkdgMWLypFWn onaylı)
+- [x] Torrent gönderme sınırı: `torrent_engine.py` sabit 16 KB/s kalktı, `torrent_upload_kbs` (varsayılan 0 = sınırsız, `utils`/`preferences` doğrular).
+  Ölçüm (GPT, 153 eş): 0,24 → 35,26 MiB/s. Bu işte yerelde libtorrent yok → motor testi atlanır, CI'da koşar.
+- [x] Sağ tık: tepsi "İndirme hızı ›" + "Gönderme hızı ›"; satır menüsü Başlat/Durdur, Klasörü aç, İndirme hızı ›, Gönderme hızı › (yalnız torrent), Kaldır…
+  (mevcut kaldırma penceresi "Dosyayı da sil" kutusu). `engine_contract.SetUploadLimit`, `torrent_adapter` işler.
+- [x] Torrent sayfası (`ui/torrent_page.py`): sol menüde Kuyruk'un altında; Kuyruk yalnız normal indirmeleri gösterir.
+- [ ] Eksik/sonra: Ayarlar › İndirme'de aynı iki genel sınır satırı; sol menü rozet sayısı. Gerçek torrentle elle deneme (setup sonrası).
+- [ ] Kullanıcı commit/push → PR → Verify → GPT 2.0.2 sürüm (app_version GPT'de).
+
 ## ▶ 2.0.1 (9 Kas, kullanıcı onayı; dal `claude/2.0.1-icon`, klasör `SDM-2.0.1`)
 - [x] Görev çubuğu/pencere logosu boştu: `ui/app.py` `app.setWindowIcon(assets/sdm.ico)`; `test_ui_qt_startup` (eski kodda kırmızı).
 - [x] Tarayıcıdan indirme ekranı öne gelmiyordu: Tk'deki `activate` (AttachThreadInput + SetForegroundWindow) Qt'ye taşındı,

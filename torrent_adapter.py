@@ -100,6 +100,10 @@ class TorrentAdapter:
 
     def _command(self,command):
         if self.closed:return c.Reply(False,error_code=c.ErrorCode.BUSY)
+        if isinstance(command,c.SetUploadLimit) and command.download_id is None:
+            # 2.0.2 tray "Gönderme hızı": every torrent; kept in settings by the caller.
+            if type(command.bytes_per_sec) is not int or command.bytes_per_sec<0:raise ValueError()
+            self.native.set_upload_rate(command.bytes_per_sec);return c.Reply(True)
         if isinstance(command,c.AddTorrent):
             if not isinstance(command.source,str) or not command.folder or command.queue not in self.native.queues:raise ValueError()
             did=self.reserve_id();job=self.native.add(did,command.source,command.folder,command.queue)
@@ -139,6 +143,12 @@ class TorrentAdapter:
             if job.handle is not None and job.state not in ('paused','selecting','finished','failed','cancelled'):
                 job.pause()
             else:self._pending(record)
+        elif isinstance(command,(c.SetSpeedLimit,c.SetUploadLimit)):
+            # 2.0.2 row menu: this torrent only; the native loop applies it on its next pass.
+            if type(command.bytes_per_sec) is not int or command.bytes_per_sec<0:raise ValueError()
+            if isinstance(command,c.SetSpeedLimit):job.speed_limit=command.bytes_per_sec
+            else:job.upload_limit=command.bytes_per_sec
+            self.native.changed.set()
         elif isinstance(command,c.SetQueue):
             if command.queue not in self.native.queues:raise ValueError()
             job.queue=command.queue;self.database.set_queue(did,command.queue)
@@ -226,7 +236,9 @@ class TorrentAdapter:
         with self.lock:
             return tuple(c.DownloadView(r.job.download_id,r.run,r.seq,r.state,r.name,str(r.job.folder),'Torrent',
                                         r.job.total or None,r.job.done,r.job.queue,
-                                        c.ErrorCode.PROTOCOL_ERROR if r.state==c.State.FAILED else None) for r in self.records.values())
+                                        c.ErrorCode.PROTOCOL_ERROR if r.state==c.State.FAILED else None,
+                                        torrent=True,upload_bps=r.job.upload_rate,peers=r.job.peers,
+                                        peers_known=r.job.peers_known) for r in self.records.values())
 
     def _emit(self,event):
         with self.event_lock:self.events.append(event)

@@ -20,9 +20,10 @@ from ui.settings_page import SettingsPage, segmented
 from ui.music_page import MusicPage, board_demo as music_demo
 from ui.scan_page import ScanPage
 from ui.stats_page import StatsPage, board_demo
+from ui.torrent_page import TorrentPage
 from ui.widgets import ChevronBar, ElideLabel, Rail, Ring, Sparkline, StackBar, WeekBars, icon_pixmap, tile
 
-PAGES = [('queue', 'Kuyruk'), ('history', 'Geçmiş'), ('music', 'Müzik'), ('scan', 'Tarayıcı'),
+PAGES = [('queue', 'Kuyruk'), ('torrent', 'Torrent'), ('history', 'Geçmiş'), ('music', 'Müzik'), ('scan', 'Tarayıcı'),
          ('stats', 'İstatistik'), ('settings', 'Ayarlar')]
 CHIP = {'down': 'İndiriliyor', 'paused': 'Duraklatıldı', 'err': 'Bağlantı koptu', 'done': 'Tamamlandı',
         'wait': 'Sırada'}
@@ -351,6 +352,7 @@ class QueuePage(QWidget):
         row = QHBoxLayout()
         row.setSpacing(8)
         self.queue_names, self.queue = ['Ana kuyruk'], ALL_QUEUES
+        self.row_limits = {}  # 2.0.2 row menu: id -> {'dl': bytes/s, 'ul': bytes/s}, shared with the Torrent page
         self.queue_btn = QPushButton(ALL_QUEUES)
         self.queue_btn.setObjectName('smallBtn')
         self.queue_btn.setAccessibleName('Kuyruk seç')
@@ -635,7 +637,9 @@ class QueuePage(QWidget):
             self.row_action.emit(item_id, key)
             return
         from PySide6.QtGui import QCursor
-        row_menu(self, lambda k: self._picked(item_id, k)).popup(QCursor.pos())
+        row = self.rows.get(item_id)
+        row_menu(self, lambda k: self._picked(item_id, k), item=row.item if row else None,
+                 limits=self.row_limits).popup(QCursor.pos())
 
     def _picked(self, item_id, key):
         if key in ('top', 'up', 'down'):
@@ -765,6 +769,11 @@ class MainWindow(QWidget):
         ql.addWidget(self.top)
         ql.addWidget(self.queue, 1)
         self.stack.addWidget(self.queue_page)
+        self.torrent = TorrentPage()  # 2.0.2: torrents have their own page; Kuyruk keeps ordinary downloads
+        self.torrent.toggle_theme.connect(flip)
+        self.torrent.row_limits = self.queue.row_limits
+        self.torrent.row_action.connect(self._row_action)
+        self.stack.addWidget(self.torrent)
         self.settings = SettingsPage(dict(DEFAULT_SETTINGS))
         self.stack.addWidget(self.settings)
         self.settings.look_changed.connect(self.apply_look)
@@ -783,7 +792,7 @@ class MainWindow(QWidget):
         self.history.toggle_theme.connect(flip)
         self.stack.addWidget(self.history)
         self.placeholders = {}
-        for key, label in [p for p in PAGES[1:-1] if p[0] not in ('history', 'stats', 'music', 'scan')]:
+        for key, label in [p for p in PAGES[1:-1] if p[0] not in ('history', 'stats', 'music', 'scan', 'torrent')]:
             ph = QLabel(f'{label} — sonraki dilimde')
             ph.setAlignment(Qt.AlignmentFlag.AlignCenter)
             ph.setProperty('role', 'muted')
@@ -877,7 +886,7 @@ class MainWindow(QWidget):
         self.update()
 
     def go(self, key):
-        w = {'queue': self.queue_page, 'settings': self.settings, 'stats': self.stats, 'music': self.music,
+        w = {'queue': self.queue_page, 'torrent': self.torrent, 'settings': self.settings, 'stats': self.stats, 'music': self.music,
              'scan': self.scan, 'history': self.history}.get(key) or self.placeholders[key]
         self.stack.setCurrentWidget(w)
         motion.slide_in(w)
