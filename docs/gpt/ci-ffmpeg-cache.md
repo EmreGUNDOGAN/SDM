@@ -77,9 +77,14 @@ Sonrasında yalnız bu belge/manifest güncellendi; uygulama/test/CI tekrar değ
 HEAD için `git merge-tree --write-tree origin/main HEAD` çalıştırıldı. Henüz
 commit edilmemiş staged değişiklikler ayrıca gerçek Git üç-yollu text merge ile
 karşılaştırıldı; yalnız SOURCE-MANIFEST.sha256 çakışıyor. Kod ve workflow'da
-çakışma yok. Main merge öncesi kullanıcı yerel checkpoint commit'i çalıştırır;
-yardımcı commit oluşturmaz. Ardından main merge edilir,manifest yeniden üretilir,
-kaynak kapısı geçer ve tek push/PR komutu verilir. Henüz push/PR/Verify yok.
+çakışma yok. Kullanıcı yerel checkpoint2ff0c91312d0fc7839de9dc39c1c20d5008d7575
+commit'ini ve main merge'i başlattı. Yalnız üretilen manifest çözüldü; main'deki
+test_file_association test listesi ve iki cache akışı birlikte korundu.
+Merge sonrası kaynak kapısı geçti:193Python/12JS,400dosya sır/artifact taraması,
+399exact index blob;whitespace/unstaged drift yok. Paket helper'ı ve21testin
+dosyası main merge ile değişmediğinden bu grup yeniden çalıştırılmadı.
+Son kanıt belgesi/manifest güncellemesi ürün/test/CI değişikliği içermez.
+Kullanıcı merge commit'i ve tek push/PR komutunu çalıştıracak. Henüz push/PR/Verify yok.
 
 Commit/push/PR/merge kullanıcıda. Kullanıcı gönderdikten sonra Verify URL/head'i
 verilip durulur; sonuç kullanıcı bitişi bildirmeden izlenmez. Setup/yayın yok.

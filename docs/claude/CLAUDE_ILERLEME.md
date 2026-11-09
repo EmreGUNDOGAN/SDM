@@ -1,5 +1,19 @@
 # Claude ilerleme — SDM
 
+## ▶ 2.0.1 (9 Kas, kullanıcı onayı; dal `claude/2.0.1-icon`, klasör `SDM-2.0.1`)
+- [x] Görev çubuğu/pencere logosu boştu: `ui/app.py` `app.setWindowIcon(assets/sdm.ico)`; `test_ui_qt_startup` (eski kodda kırmızı).
+- [x] Tarayıcıdan indirme ekranı öne gelmiyordu: Tk'deki `activate` (AttachThreadInput + SetForegroundWindow) Qt'ye taşındı,
+  `Shell.show_window` çağırır. Gerçek tarayıcıyla elle denenmedi (offscreen test bunu kanıtlayamaz) → kullanıcı denemesi.
+- [x] YouTube video düğmesi turuncuydu: eski Tk `design=pano` ayarı eklentiye gidiyordu; köprü artık hep `atlas` (nötr koyu) gönderir.
+  `test_browser_bridge` güncellendi. Eklenti dosyası değişmedi.
+- [x] Torrent varsayılan uygulama (kullanıcı onayı, tasarım artifact JFQNYV5f45wckULpgA1utT onaylı): `file_association.py`
+  (HKCU ProgID `SDM.Torrent`, `.torrent`, `magnet:`, Capabilities/RegisteredApplications; UserChoice varsa
+  `ms-settings:defaultapps?registeredAppUser=SDM`), `main.py` tek .torrent/magnet argümanı, `app_instance` `open <link>`
+  (sınır 17 KiB), `ui/app.py` `open_link`, Ayarlar › İndirme satırı (`set_torrent_state`, `PageLink.make_torrent_default`),
+  `installer.iss` kaldırmada yalnız SDM'ye ait anahtarlar silinir. Test `test_file_association`. Gerçek kayıt defterine
+  yazan yol testte çalıştırılmadı (gerçek profil kuralı) → setup sonrası kullanıcı denemesi.
+- [ ] Kullanıcı commit/push → PR → Verify → GPT setup/yayın 2.0.1 (app_version GPT'de).
+
 ## ▶ GÜNCEL (8 Kas, Claude döndü)
 - [x] `restart` benzersiz ad zaten uygulanmıştı. `test_ui_qt_rows` öncelik hatası: dal eskiydi (`set_priority` -1/0/1);
   origin/main `860c231` (#51–#54) commit'siz merge edildi, tek çakışma verify.yml test listesi → iki liste birleşti.

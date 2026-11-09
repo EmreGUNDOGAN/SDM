@@ -6,8 +6,12 @@ from PySide6.QtCore import QLockFile, QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 
+LINE_LIMIT = 17 * 1024  # 'open ' + a magnet link (file_association.MAX_LINK) + newline
+
+
 class SingleInstance(QObject):
     activated = Signal()
+    opened = Signal(str)
 
     def __init__(self, folder, port='49281'):
         super().__init__()
@@ -23,7 +27,9 @@ class SingleInstance(QObject):
         self.peers = set()
         self.owned = False
 
-    def acquire(self):
+    def acquire(self, link=None):
+        """`link`: a .torrent path or magnet link this start was opened with; a running SDM receives it."""
+        message = b'show\n' if link is None else b'open ' + link.encode('utf-8') + b'\n'
         import time
         deadline = time.monotonic() + 3
         while not self.lock.tryLock(0):
@@ -31,8 +37,8 @@ class SingleInstance(QObject):
             peer.connectToServer(self.name)
             acknowledged = False
             if peer.waitForConnected(100):
-                peer.write(b'show\n')
-                peer.waitForBytesWritten(100)
+                peer.write(message)
+                peer.waitForBytesWritten(300)
                 if peer.bytesAvailable() or peer.waitForReadyRead(300):
                     acknowledged = bytes(peer.readAll()).startswith(b'ok\n')
             peer.abort()
@@ -56,12 +62,22 @@ class SingleInstance(QObject):
             self._read(peer)
 
     def _read(self, peer):
-        if peer.bytesAvailable() > 64:
+        if peer.bytesAvailable() > LINE_LIMIT:
             peer.abort()
         elif peer.canReadLine():
-            if bytes(peer.readLine(64)) == b'show\n':
+            line = bytes(peer.readLine(LINE_LIMIT + 1))
+            link = None
+            if line.startswith(b'open ') and line.endswith(b'\n'):
+                from file_association import launch_target
+                try:
+                    link = launch_target([line[5:-1].decode('utf-8')])  # same rule as the command line
+                except UnicodeDecodeError:
+                    link = None
+            if line == b'show\n' or link is not None:
                 peer.write(b'ok\n')
                 self.activated.emit()
+                if link is not None:
+                    self.opened.emit(link)
             peer.disconnectFromServer()
 
     def _discard(self, peer):
