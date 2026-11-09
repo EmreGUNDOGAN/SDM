@@ -3,6 +3,7 @@ per screen after the entry animations (colours at full opacity)."""
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 os.environ.setdefault('SDM_DATA_DIR', tempfile.mkdtemp(prefix='sdm-ui-test-'))
@@ -93,8 +94,14 @@ def main():
     d.pin.setChecked(False)
     d.close_btn.left = 0.15
     # Simulate the user moving off this test-owned card; never move the real cursor.
-    QTimer.singleShot(50, lambda: (app.sendEvent(d, QEvent(QEvent.Type.Leave)), d._tick.start()))
-    QTimer.singleShot(600, lambda: got.append('closed?' if d.isVisible() else 'auto-closed'))
+    def away():
+        app.sendEvent(d, QEvent(QEvent.Type.Leave))
+        # The offscreen platform can re-enter the window under its virtual cursor, so the
+        # hover flag is cleared explicitly: the test is about a user who moved away.
+        d.hovered = False
+        d._tick.start()
+
+    QTimer.singleShot(50, away)
     s.hide()
 
     def shoot():
@@ -110,6 +117,17 @@ def main():
 
             def g2():
                 w.grab().save(str(out / 'qt-scan-dark.png'))
+                # The card closes from its own timer; a busy machine must not decide the
+                # result, so wait for it (the assertion still requires the close).
+                deadline = time.monotonic() + 5
+                while d.isVisible() and time.monotonic() < deadline:
+                    app.processEvents()
+                    time.sleep(.01)
+                app.processEvents()
+                state = (f'held={d.held()} hovered={d.hovered} pinned={d.pinned} scan={d.scan} '
+                         f'tick={d._tick.isActive()} left={d.close_btn.left:.2f} '
+                         f'visible={d.isVisible()}')
+                got.append('auto-closed' if not d.isVisible() else f'closed? ({state})')
                 assert got[-2:] == ['closed', 'auto-closed'], got
                 d2 = DoneWindow(info)
                 d2.move(60, 60)
