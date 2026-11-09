@@ -1,5 +1,7 @@
 import types
 import hashlib
+import json
+import re
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -8,6 +10,41 @@ from contextlib import nullcontext
 from tools.check_package import compare_code,normalized
 from tools import check_package
 import prepare_ci_tools
+
+
+class ReleasePreparationTests(unittest.TestCase):
+    root = Path(__file__).resolve().parent
+
+    def test_release_metadata_versions_agree(self):
+        from app_version import VERSION
+        manifest = json.loads((self.root / 'extension/manifest.json').read_text(encoding='utf-8'))
+        package = json.loads((self.root / 'package.json').read_text(encoding='utf-8'))
+        lock = json.loads((self.root / 'package-lock.json').read_text(encoding='utf-8'))
+        self.assertEqual(manifest['version'], VERSION)
+        self.assertEqual(package['version'], VERSION)
+        self.assertEqual(lock['version'], VERSION)
+        self.assertEqual(lock['packages']['']['version'], VERSION)
+
+    def test_build_requires_manual_dispatch_and_publication_defaults_off(self):
+        workflow = (self.root / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        events = workflow.split('\non:\n', 1)[1].split('\npermissions:', 1)[0]
+        self.assertEqual(re.findall(r'^  ([a-z_]+):', events, re.MULTILINE), ['workflow_dispatch'])
+        publish = events.split('      publish:\n', 1)[1]
+        self.assertRegex(publish, r'(?m)^        type: boolean$')
+        self.assertRegex(publish, r'(?m)^        default: false$')
+        publication = workflow.split('      - name: Publish private source repository release\n', 1)[1]
+        guard = re.search(r'^        if: (.+)$', publication, re.MULTILINE)
+        self.assertIsNotNone(guard)
+        self.assertEqual(guard.group(1), "github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == 'refs/heads/main'")
+        self.assertEqual(workflow.count('gh release create '), 1)
+        self.assertIn('gh release create ', publication)
+
+    def test_release_notes_disclose_missing_extra_review(self):
+        from app_version import VERSION
+        notes = (self.root / f'RELEASE-NOTES-{VERSION}.md').read_text(encoding='utf-8')
+        self.assertTrue(notes.splitlines()[0].startswith(f'# SDM {VERSION} — '))
+        notes_200 = (self.root / 'RELEASE-NOTES-2.0.0.md').read_text(encoding='utf-8')
+        self.assertIn('ek Claude incelemesi yapılmadı', notes_200)
 
 
 class VendorCacheTests(unittest.TestCase):

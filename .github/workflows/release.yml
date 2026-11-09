@@ -1,9 +1,12 @@
 name: Build and release SDM for Windows
 on:
-  push:
-    branches: [main]
-    paths: ['app_version.py']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish a private release after package verification (explicit approval required)'
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: write
 concurrency:
@@ -93,7 +96,7 @@ jobs:
           Compress-Archive -Path extension/* -DestinationPath "dist/SDM-Extension-$env:SDM_VERSION.zip"
           .venv/Scripts/python.exe -c "import json,os; from pathlib import Path; v=os.environ['SDM_VERSION']; p=Path('dist/SDM-Setup-'+v+'.exe'); import hashlib; Path('dist/latest.json').write_text(json.dumps({'version':v,'url':'https://github.com/EmreGUNDOGAN/SDM-Updates/releases/download/v'+v+'/'+p.name,'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'size':p.stat().st_size},indent=2),encoding='utf-8')"
       - name: Publish private source repository release
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: '${{ github.token }}'
