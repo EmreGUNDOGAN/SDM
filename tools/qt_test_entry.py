@@ -3,6 +3,20 @@ import runpy
 import sys
 from pathlib import Path
 
+def close_qt_windows():
+    """Windows left alive are torn down by Qt during interpreter exit, and that order
+    faults (0xC0000005) on Windows/offscreen. Close and delete them while the app runs."""
+    core = sys.modules.get('PySide6.QtCore')
+    app = core.QCoreApplication.instance() if core else None
+    if app is None:
+        return
+    for widget in app.topLevelWidgets():
+        widget.close()
+        widget.deleteLater()
+    core.QCoreApplication.sendPostedEvents(None, core.QEvent.Type.DeferredDelete)
+    app.processEvents()
+
+
 def main():
     script = Path(sys.argv[1]).resolve()
     sys.path.insert(0, str(script.parent))
@@ -23,6 +37,7 @@ def main():
         result = error.code or 0
     finally:
         sys.excepthook = original
+        close_qt_windows()
     if errors:
         raise RuntimeError('Qt test failed inside an event callback') from errors[0]
     return result
