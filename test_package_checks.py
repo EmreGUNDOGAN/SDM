@@ -49,6 +49,24 @@ class ReleasePreparationTests(unittest.TestCase):
 
 
 class VendorCacheTests(unittest.TestCase):
+    def test_actions_restored_zip_is_rehashed_and_needs_no_network(self):
+        payload=b'verified restored archive';digest=hashlib.sha256(payload).hexdigest()
+        with tempfile.TemporaryDirectory() as folder:
+            cache=Path(folder);(cache/'ffmpeg.zip').write_bytes(payload)
+            with patch.object(prepare_ci_tools,'CACHE',cache),patch.object(prepare_ci_tools.requests,'get') as get:
+                self.assertEqual(prepare_ci_tools.fetch('https://example.invalid/vendor','ffmpeg.zip',digest).read_bytes(),payload)
+                get.assert_not_called()
+
+    def test_corrupt_actions_restored_zip_is_not_used_when_source_is_unavailable(self):
+        import requests
+        with tempfile.TemporaryDirectory() as folder:
+            cache=Path(folder);(cache/'ffmpeg.zip').write_bytes(b'corrupt archive')
+            digest=hashlib.sha256(b'expected').hexdigest()
+            with patch.object(prepare_ci_tools,'CACHE',cache),patch.dict('os.environ',RUNNER_TOOL_CACHE=''),patch.object(prepare_ci_tools.requests,'get',side_effect=requests.HTTPError('503 source unavailable')) as get:
+                with self.assertRaises(requests.HTTPError):
+                    prepare_ci_tools.fetch('https://example.invalid/vendor','ffmpeg.zip',digest)
+                get.assert_called_once()
+
     def test_verified_runner_cache_survives_a_fresh_checkout_without_network(self):
         payload=b'verified vendor fixture';digest=hashlib.sha256(payload).hexdigest()
         with tempfile.TemporaryDirectory() as folder:
