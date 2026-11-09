@@ -76,6 +76,70 @@ class ShellTests(unittest.TestCase):
         self.budget.stop()
         self.temp.cleanup()
 
+    def test_torrent_native_setup_is_off_gui_thread_and_closes_on_shutdown(self):
+        import threading
+        from unittest.mock import MagicMock
+        entered,release=threading.Event(),threading.Event();threads=[]
+        native=MagicMock();native.native.port=51000;native.snapshot.return_value=[]
+        native.submit.return_value=c.Reply(True,999)
+        def slow(engine):
+            threads.append(threading.current_thread());entered.set();release.wait(3);return native
+        with patch('torrent_adapter.TorrentAdapter',side_effect=slow):
+            try:
+                start=time.monotonic()
+                self.assertTrue(self.link.torrents.probe('magnet:?xt=urn:btih:'+'0'*40))
+                self.assertLess(time.monotonic()-start,.2)
+                self.assertTrue(entered.wait(1))
+                self.assertTrue(all(t is not threading.main_thread() for t in threads))
+                release.set();self.spin(lambda:self.link.torrents.adapter is native)
+            finally:
+                release.set();self.link.torrents.close()
+        native.close.assert_called_once()
+
+    def test_destroying_unaccepted_torrent_dialog_removes_selection_job(self):
+        from unittest.mock import MagicMock
+        from PySide6.QtCore import QCoreApplication,QEvent
+        native=MagicMock();self.link.torrents.adapter=native
+        self.link.torrents.files(c.TorrentFiles(c.Envelope(99,1,1),((0,'file.bin',1),)))
+        dialog=self.link.torrents.dialogs[99]
+        dialog.deleteLater();QCoreApplication.sendPostedEvents(None,QEvent.Type.DeferredDelete)
+        self.app.processEvents()
+        self.assertNotIn(99,self.link.torrents.dialogs)
+        self.assertTrue(any(isinstance(call.args[0],c.Remove) and call.args[0].download_id==99
+                            for call in native.submit.call_args_list))
+        self.link.torrents.adapter=None
+
+    def test_top_bar_opens_add_dialog_pauses_jobs_and_sets_limit(self):
+        url='https://example.invalid/file.zip'
+        self.window.top.paste.setText(url);self.window.top.go.click()
+        self.assertTrue(self.window.add_dialog.isVisible())
+        self.assertEqual(self.window.add_dialog.url.text(),url)
+        self.window.add_dialog.close_dialog()
+        import threading
+        from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+        entered,release=threading.Event(),threading.Event()
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self,*_):pass
+            def do_GET(self):
+                entered.set();release.wait(3)
+                self.send_response(200);self.send_header('Content-Length','1');self.end_headers()
+                try:self.wfile.write(b'x')
+                except OSError:pass
+        server=ThreadingHTTPServer(('127.0.0.1',0),Handler);server.daemon_threads=True
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        try:
+            reply=self.adapter.submit(c.Add(f'http://127.0.0.1:{server.server_port}/file',self.link.folder,'queued.zip'))
+            self.assertTrue(reply.ok);self.adapter.submit(c.Start(reply.download_id))
+            self.assertTrue(entered.wait(3))
+            self.window.top.pause_btn.click();release.set()
+            self.spin(lambda:any(v.download_id==reply.download_id and v.state==c.State.PAUSED for v in self.adapter.snapshot()))
+            self.link.poll();self.shell._tick()
+            self.assertEqual(self.window.top.pause_btn.accessibleName(),'Hepsini sürdür')
+        finally:release.set();server.shutdown();server.server_close()
+        self.window.top.limit_buttons[2].click()
+        from transfer_control import GLOBAL_LIMITER
+        self.assertEqual(GLOBAL_LIMITER.rate,2_000_000)
+
     def spin(self, until, limit=5):
         end = time.monotonic() + limit
         while time.monotonic() < end:
@@ -209,6 +273,17 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(self.link.summary()[0], 'err')
         self.link.items = []
         self.assertEqual(self.link.summary()[1], 'Kuyruk boş')
+
+    def test_auto_start_and_hud_text_size_follow_the_settings(self):
+        self.link.adapter.settings['auto_start_downloads'] = False
+        self.window.scan.urls = ['https://files.example.org/a.zip']
+        with patch.object(self.link, 'add', return_value=c.Reply(True, 1)) as add:
+            self.shell._scan_selected([0])
+        self.assertEqual(add.call_args.kwargs, {'start': False})
+        self.settings['hud_text_size'] = 'large'
+        self.shell.show_hud()
+        self.assertEqual((self.shell.hud.k, self.shell.hud.width()), (1.2, 300))
+        self.shell.hud.close()
 
     def test_hud_follows_the_queue_and_remembers_where_it_was_dragged(self):
         rows = [dict(state='down', speed=2.0, size=10.0, done=4.0), dict(state='wait', speed=0, size=0, done=0),

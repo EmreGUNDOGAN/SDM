@@ -32,7 +32,7 @@ class QueueEndTests(unittest.TestCase):
         self.end.timer.stop()  # the test drives the ticks
 
     def states(self, *states):
-        self.link.items = [dict(state=s) for s in states]
+        self.link.items = [dict(id=i, state=s) for i,s in enumerate(states)]
         self.end._tick()
 
     def test_counts_down_and_runs_once(self):
@@ -67,6 +67,24 @@ class QueueEndTests(unittest.TestCase):
         self.settings['queue_end_action'] = 'none'
         self.states('done')
         self.assertIsNone(self.end.card)
+
+    def test_old_finished_file_does_not_arm_action_after_cancel_or_error(self):
+        for ending in ('paused','err','cancelled'):
+            with self.subTest(ending=ending):
+                self.states('done','down')
+                self.states('done',ending)
+                self.assertIsNone(self.end.card)
+                self.assertIsNone(self.countdown.remaining())
+                self.assertEqual(self.ran,[])
+
+    def test_completion_earlier_in_same_busy_cycle_counts_once(self):
+        self.states('down','down','done')
+        self.states('done','down','done')
+        self.assertIsNone(self.end.card)
+        self.states('done','done','done')
+        self.assertIsNotNone(self.end.card)
+        self.now=61;self.end._tick()
+        self.assertEqual(self.ran,['shutdown'])
 
     def test_now_and_refused(self):
         self.settings['queue_end_action'] = 'lock'

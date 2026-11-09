@@ -39,8 +39,8 @@ LINE_MIBS = 25.0  # board 3b: ring = total / 25 MB/s (line capacity; a setting l
 DEFAULT_SETTINGS = dict(par=2, conn=16, limit=0, clip=True, done_toast=True, verify=True,
                         look='dark', anim=True, minimized=False, autostart=True, details=True, donewin=True, dup=True,
                         disk=True, lang='tr', dir='', cats=False, cat_dirs={}, idle_limit=False, idle_min=2, end='none',
-                        cap=True, pause='none', exts=[], sites=[], hud=False, hud_size='normal', sound=False,
-                        auto_update=False)  # N6 page keys; page_data.settings_values gives the real ones
+                        cap=True, pause='none', exts=[], sites=[], hud=False, hud_size='normal', sound=False, sound_name='droplet',
+                        auto_update=False, sponsorblock='off', chapters=True, server_date=False, extract=False, extract_dir='')  # N6 page keys; page_data.settings_values gives the real ones
 ACTION_TIPS = {'pause': 'Duraklat', 'play': 'Devam et', 'retry': 'Tekrar dene', 'folder': 'Klasörde göster',
                'remove': 'Listeden kaldır'}
 
@@ -802,7 +802,7 @@ class MainWindow(QWidget):
         self.schedule_link = None     # F1b: .plan() / .save_schedule(plan) on the real queue settings
         self.queue.opened.connect(self.open_details)
         self.queue.row_action.connect(self._row_action)
-        self.queue.schedule_btn.clicked.connect(self.open_schedule)
+        self.queue.schedule_btn.clicked.connect(lambda: self.open_schedule())  # clicked(bool) must not become the queue
         self.queue.tools_btn.clicked.connect(self.open_tools)
         self.schedule = self.tools = self.hash_card = None
         self.drawer.closed.connect(self._drawer_closed)
@@ -863,7 +863,10 @@ class MainWindow(QWidget):
             self.drawer.setGeometry(self.width() - self.drawer.width(), 0, self.drawer.width(), self.height())
 
     def apply_look(self, look):
-        theme.use('dark' if look == 'system' else look)  # 'system' follows Windows later (registry watch)
+        if look == 'system':
+            from theme_catalog import system_color_mode
+            look = system_color_mode()
+        theme.use(look)
         QApplication.instance().setStyleSheet(theme.qss())
         for row in self.queue.rows.values():
             row._shown_actions = None

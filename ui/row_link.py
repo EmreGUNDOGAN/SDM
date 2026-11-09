@@ -205,6 +205,8 @@ class RowLink(QObject):
 
     # ---- completion ----
     def on_finished(self, event):
+        from sounds import play_completion
+        play_completion(self.settings)
         did = event.env.download_id
         row = self.db.get_download(did) or {}
         name = row.get('filename') or Path(event.path).name

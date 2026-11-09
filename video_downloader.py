@@ -91,10 +91,15 @@ def is_video_site(url: str) -> bool:
     video_domains = [
         "youtube.com", "youtu.be", "vimeo.com", "dailymotion.com",
         "tiktok.com", "facebook.com", "instagram.com", "twitter.com",
-        "x.com", "twitch.tv", "bilibili.com", "soundcloud.com"
+        "x.com", "twitch.tv", "bilibili.com", "soundcloud.com", "reddit.com", "linkedin.com"
     ]
-    url_lower = url.lower()
-    return any(domain in url_lower for domain in video_domains)
+    from urllib.parse import urlsplit
+    try:
+        parsed = urlsplit(url)
+        host = (parsed.hostname or '').lower()
+        return parsed.scheme in ('http', 'https') and any(host == domain or host.endswith('.' + domain) for domain in video_domains)
+    except ValueError:
+        return False
 
 
 def fetch_video_info(url: str) -> Optional[Dict[str, Any]]:
@@ -149,8 +154,12 @@ class VideoDownloadTask:
         audio=None,
         http_headers=None,
         stream=None,
+        queue_consumer=None,
+        settings=None,
     ):
         self.download_id = download_id
+        self.queue_consumer = queue_consumer
+        self.settings = dict(settings or {})
         self.url = url
         self.dest_folder = Path(dest_folder)
         self.quality = quality
@@ -242,6 +251,15 @@ class VideoDownloadTask:
         try:write_tags(path,info,self.audio['track'],cover)
         except Exception as error:logger.warning("Ses etiketleri yazılamadı: %s", error)
 
+    def _consume_queue(self, size):
+        if self.queue_consumer:
+            self.queue_consumer(size, self._cancel_flag.is_set)
+
+    def _consume_limits(self, size):
+        self._consume_queue(size)
+        from transfer_control import GLOBAL_LIMITER
+        GLOBAL_LIMITER.consume(size, self._cancel_flag.is_set)
+
     def _progress_hook(self, d: Dict[str, Any]) -> None:
         if self._cancel_flag.is_set():
             raise Exception("İndirme kullanıcı tarafından iptal edildi.")
@@ -260,9 +278,6 @@ class VideoDownloadTask:
                                           d.get('total_bytes') or d.get('total_bytes_estimate') or 0)
             self.downloaded_bytes = sum(v[0] for v in self._streams.values())
             self.total_bytes = max(self._expected_total, sum(v[1] for v in self._streams.values()))
-            if not self._range_active:
-                from transfer_control import GLOBAL_LIMITER
-                GLOBAL_LIMITER.consume(max(0,self.downloaded_bytes-previous),self._cancel_flag.is_set)
 
             # --- YÜZDE HESAPLAMA EKLENTİSİ ---
             if self.total_bytes > 0:
@@ -322,53 +337,59 @@ class VideoDownloadTask:
             self._notify_status("Hata", self.error_message)
             return
 
-        fmt = QUALITY_FORMAT_MAP.get(self.quality, "bestvideo+bestaudio/best")
-        if self.selected_height:
-            h = int(self.selected_height)
-            fmt = f'bestvideo[height={h}]+bestaudio/best[height={h}]'
-        self.dest_folder.mkdir(parents=True, exist_ok=True)
+        staging = None
         from download_cleanup import video_staging, remove_staging
-        staging = video_staging(self.dest_folder, self.download_id)
-        staging.mkdir(parents=True, exist_ok=True)
-        outtmpl = str(staging / "%(title)s [%(id)s].%(ext)s")
-
-        ydl_opts: Dict[str, Any] = {
-            "sdm_task": self,
-            "concurrent_fragment_downloads": self.connections,
-            "format": fmt,
-            "outtmpl": outtmpl,
-            "progress_hooks": [self._progress_hook],
-            "quiet": True,
-            "no_warnings": True,
-            "noplaylist": True,
-            "ignoreerrors": False,
-            "windowsfilenames": True,
-            "merge_output_format": "mkv",
-            **tool_options(),
-
-            # --- ALTYAZI DÜZELTMESİ ---
-            "writesubtitles": False,
-            "writeautomaticsub": False,
-            "subtitleslangs": ["tr", "en", "tr-TR", "en-US", "tr.*", "en.*"],
-            "convertsubtitles": "srt",  # Otomatik VTT altyazıları SRT'ye dönüştürür
-            "postprocessors": [],
-            "encoding": "utf-8",
-        }
-
-        if self.is_audio_only:
-            codec = self.audio["codec"]
-            # m4a/opus: prefer the site's own stream so FFmpegExtractAudio only copies it (no quality loss).
-            ydl_opts["format"] = {"m4a": "bestaudio[ext=m4a]/bestaudio/best",
-                                  "opus": "bestaudio[acodec=opus]/bestaudio/best"}.get(codec, "bestaudio/best")
-            ydl_opts["postprocessors"] = [
-                {
-                    "key": "FFmpegExtractAudio",
-                    "preferredcodec": codec,
-                    **({"preferredquality": str(self.audio["bitrate"])} if codec == "mp3" else {}),
-                }
-            ]
-
         try:
+            fmt = QUALITY_FORMAT_MAP.get(self.quality, "bestvideo+bestaudio/best")
+            if self.selected_height:
+                h = int(self.selected_height)
+                fmt = f'bestvideo[height={h}]+bestaudio/best[height={h}]'
+            self.dest_folder.mkdir(parents=True, exist_ok=True)
+            staging = video_staging(self.dest_folder, self.download_id)
+            staging.mkdir(parents=True, exist_ok=True)
+            outtmpl = str(staging / "%(title)s [%(id)s].%(ext)s")
+
+            ydl_opts: Dict[str, Any] = {
+                "sdm_task": self,
+                "concurrent_fragment_downloads": self.connections,
+                "format": fmt,
+                "outtmpl": outtmpl,
+                "progress_hooks": [self._progress_hook],
+                "quiet": True,
+                "no_warnings": True,
+                "noplaylist": True,
+                "ignoreerrors": False,
+                "windowsfilenames": True,
+                "merge_output_format": "mkv",
+                **tool_options(),
+
+                # --- ALTYAZI DÜZELTMESİ ---
+                "writesubtitles": False,
+                "writeautomaticsub": False,
+                "subtitleslangs": ["tr", "en", "tr-TR", "en-US", "tr.*", "en.*"],
+                "convertsubtitles": "srt",  # Otomatik VTT altyazıları SRT'ye dönüştürür
+                "postprocessors": [],
+                "encoding": "utf-8",
+            }
+
+            if self.is_audio_only:
+                codec = self.audio["codec"]
+                # m4a/opus: prefer the site's own stream so FFmpegExtractAudio only copies it (no quality loss).
+                ydl_opts["format"] = {"m4a": "bestaudio[ext=m4a]/bestaudio/best",
+                                      "opus": "bestaudio[acodec=opus]/bestaudio/best"}.get(codec, "bestaudio/best")
+                ydl_opts["postprocessors"] = [
+                    {
+                        "key": "FFmpegExtractAudio",
+                        "preferredcodec": codec,
+                        **({"preferredquality": str(self.audio["bitrate"])} if codec == "mp3" else {}),
+                    }
+                ]
+
+            if not self.section:
+                from media_postprocess import postprocessors
+                ydl_opts['postprocessors'].extend(postprocessors(self.settings))
+            ydl_opts['updatetime'] = bool(self.settings.get('preserve_server_date', False))
+
             from video_http import install_video_http_downloader
             install_video_http_downloader()
             if self.stream is not None:
@@ -438,10 +459,9 @@ class VideoDownloadTask:
                         destination=get_unique_filepath(target.parent,target.name)
                     else:destination = get_unique_filepath(self.dest_folder,
                         (Path(self.output_name).stem + final_path.suffix) if self.output_name else final_path.name)
-                    import shutil
-                    shutil.move(str(final_path),str(destination))  # the work folder may be on another drive
-                    final_path = destination
                     if self.is_audio_only:self._tag_audio(final_path,info)
+                    from download_destination import publish_video
+                    final_path = publish_video(final_path,destination,self._cancel_flag.is_set)
                     self.target_filepath=str(final_path)
                     final_name = final_path.name
                     if self.metadata_callback:
@@ -480,7 +500,10 @@ class VideoDownloadTask:
                     self.unobserved_method='Erişim bağlantısı bir kez yenileniyor'
                     logger.warning('Video access was denied; re-extracting the page once before reporting failure.')
                     self._run();return
-                logger.error(f"yt-dlp execution error: {e}")
+                logger.error('Video indirme tamamlanamadı.')
                 self.status = "Hata"
-                self.error_message = str(e)
-                self._notify_status("Hata", str(e))
+                self.error_message = 'Video indirme tamamlanamadı.'
+                self._notify_status("Hata", self.error_message)
+            if staging is not None and not self._paused:
+                try:remove_staging(staging,self.dest_folder,self.download_id)
+                except (OSError,RuntimeError):logger.warning('Video geçici klasörü kaldırılamadı.')

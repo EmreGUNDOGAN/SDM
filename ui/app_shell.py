@@ -43,6 +43,7 @@ class Shell(QObject):
         self.quitting = False
         self.ticket = None  # the bridge request the add dialog is answering
         self.tray = Tray(window)
+        link.notice = self._say  # N6 "Aynı bağlantıyı uyar"
         self.tray.open_main.connect(self.show_window)
         self.tray.paste_link.connect(self.paste)
         self.tray.toggle_pause.connect(lambda: self.link.resume_all() if self.tray.state == 'paused'
@@ -50,6 +51,10 @@ class Shell(QObject):
         self.tray.limit_changed.connect(lambda mb: self.link.adapter.submit(c.SetSpeedLimit(None, mb * MB)))
         self.tray.quit_requested.connect(self.quit)
         self.tray.show()
+        window.top.add.connect(self.open_link)
+        window.top.pause_all.connect(lambda: self.link.resume_all() if self.tray.state == 'paused'
+                                     else self.link.pause_all())
+        window.top.limit_changed.connect(self.tray.limit_changed.emit)
         window.installEventFilter(self)
         dialog = window.add_dialog
         dialog.started.connect(lambda _: self._decide('start'))
@@ -70,6 +75,7 @@ class Shell(QObject):
     def show_hud(self):
         """Open at the saved spot when it is still on a screen, otherwise the primary screen's bottom-right."""
         self.hud = Hud()
+        self.hud.set_scale(self.settings.get('hud_text_size', 'normal'))
         self.hud.toggle_pause.connect(self.tray.toggle_pause.emit)
         self.hud.moved.connect(self._hud_moved)
         self.hud.show_state(*hud_state(self.link.items))
@@ -83,8 +89,11 @@ class Shell(QObject):
         self.hud.show()
 
     def _hud_moved(self, x, y):
-        self.settings['hud_position'] = [x, y]
-        save_settings(self.settings)
+        updated = dict(self.settings, hud_position=[x, y])
+        if save_settings(updated):
+            self.settings.update(updated)
+        else:
+            self._say('Ayarlar kaydedilmedi', 'HUD konumu diske yazılamadı.')
 
     # ---- window ----
     def eventFilter(self, obj, e):
@@ -126,8 +135,12 @@ class Shell(QObject):
     # ---- browser bridge ----
     def _tick(self):
         self.tray.set_state(*self.link.summary())
+        self.window.top.set_any_paused(self.tray.state == 'paused')
         if self.hud is not None:
             self.hud.show_state(*hud_state(self.link.items))
+        if (getattr(self.window, 'integration_test', False) and self.ticket is not None
+                and self.window.add_dialog.isVisible() and self.window.add_dialog.now.isEnabled()):
+            self.window.add_dialog.now.click()  # explicit isolated installer test mode only.
         if self.bridge is None or self.ticket is not None:
             return  # one browser request at a time in the dialog; the rest wait in the bridge queue
         while not self.bridge.pending.empty():
@@ -139,7 +152,7 @@ class Shell(QObject):
         kind = request['kind']
         if kind == 'music' and not request['list']:
             reply = self.link.add_command(c.AddMedia(url=request['url'], folder=self.link.folder, audio_codec='mp3',
-                                                     audio_bitrate=request['bitrate']), start=True)
+                                                     audio_bitrate=request['bitrate']), start=self.auto_start())
             self._say('Müzik eklendi' if reply.ok else 'Müzik eklenemedi', f"MP3 · {request['bitrate']} kb/sn")
             return False
         if kind == 'music':
@@ -194,7 +207,7 @@ class Shell(QObject):
         album = parse_qs(urlsplit(request['url']).query).get('list', [''])[0].startswith('OLAK5uy_')
         reply = self.link.add_command(c.AddMedia(
             url=request['url'], folder=self.link.folder, audio_codec='mp3', audio_bitrate=request['bitrate'],
-            entries=tuple(entries), numbered=album, title=title), start=True)
+            entries=tuple(entries), numbered=album, title=title), start=self.auto_start())
         self._say('Müzik eklendi' if reply.ok else 'Müzik eklenemedi',
                   f"{len(entries)} parça tek indirmede · MP3 · {request['bitrate']} kb/sn")
 
@@ -202,8 +215,12 @@ class Shell(QObject):
         urls = self.window.scan.urls
         for i in indices:
             if i < len(urls):
-                self.link.add(dict(url=urls[i], mode='video', quality='En iyi'), start=True)
+                self.link.add(dict(url=urls[i], mode='video', quality='En iyi'), start=self.auto_start())
         self.window.scan.clear_selection()
+
+    def auto_start(self):
+        """N6 "Eklenenleri hemen başlat": downloads added without a start/queue choice (browser, page scan)."""
+        return bool(self.link.adapter.settings.get('auto_start_downloads', True))
         self.window.rail.select('queue')
 
     def _decide(self, action):

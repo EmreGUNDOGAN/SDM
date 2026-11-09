@@ -26,6 +26,8 @@ class WelcomeTests(unittest.TestCase):
 
     def setUp(self):
         self.window = QWidget()
+        from ui.add_dialog import AddDialog
+        self.window.add_dialog = AddDialog(self.window)
         self.window.link = MagicMock(folder='')
         self.window.link.adapter.database.get_all_downloads.return_value = []
         self.window.apply_look = MagicMock()
@@ -74,6 +76,7 @@ class WelcomeTests(unittest.TestCase):
         saved.assert_called_once_with(s)
         self.window.link.adapter.apply_settings.assert_called_once_with(s)
         self.assertEqual(self.window.link.folder, 'E:\\İndirilenler')
+        self.assertEqual(self.window.add_dialog.folder,self.window.link.folder)
 
     def test_not_shown_when_done(self):
         self.settings['welcome_done'] = True

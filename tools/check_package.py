@@ -15,10 +15,13 @@ from tools.source_manifest import git,index_files
 from app_version import VERSION
 from tools.check_source import SIGNATURES
 
-REQUIRED=('gui','utils','database','download_engine','video_downloader','browser_bridge',
- 'theme_layouts','layout_atlas','layout_odak','modern_settings','queue_ui','download_window',
- 'odak_cards','odak_drawer','batch_dialog','capture_dialog','completion_dialog','feature_ui',
- 'feature_windows','ui_dialog','ui_controls','ui_indicators','ui_overlays','ui_surface','ui_thumbnail','package_smoke')
+REQUIRED=('utils','database','download_engine','video_downloader','browser_bridge',
+ 'app_instance','engine_adapter','media_adapter','torrent_adapter','torrent_engine','sounds',
+ 'package_smoke','ui.app','ui.app_shell','ui.scan_link','ui.curl_link','ui.destination_link',
+ 'ui.destination_dialog','ui.torrent_link','ui.torrent_dialog',
+ 'ui.main_window','ui.engine_link','ui.page_link','ui.row_link','ui.tools_link',
+ 'ui.settings_page','ui.add_dialog','ui.detail_drawer','ui.done_window','ui.hud',
+ 'ui.tray','ui.queue_end','ui.queues_dialog','ui.remove_dialog','ui.theme','ui.widgets')
 
 # Derived from the independently SHA-pinned ffmpeg.zip in prepare_ci_tools.
 # These exact vendor blobs contain NUL-terminated PEM delimiter strings, not
@@ -104,7 +107,7 @@ def main():
             (profile/'config.json').write_text(json.dumps(dict(download_dir=str(downloads),clipboard_monitoring=False,notifications_enabled=False,update_check_on_start=False,mini_hud=False)),encoding='utf-8')
             env=dict(os.environ,SDM_DATA_DIR=str(profile));subprocess.run([str(executable),'--package-self-test'],cwd=ROOT,env=env,check=True,timeout=90)
             result=json.loads((profile/'package-result.json').read_text(encoding='utf-8'))
-            if result['views']!=['atlas_light','atlas_dark','odak_light','odak_dark'] or not result['tray_visible']:raise ValueError('Frozen desktop matrix failed')
+            if result['views']!=['qt_light','qt_dark'] or not result['tray_visible']:raise ValueError('Frozen desktop matrix failed')
     subprocess.run([sys.executable,str(ROOT/'test_update_handoff_live.py')],cwd=ROOT,env=dict(os.environ,SDM_DATA_DIR=str(ROOT/'build/package-handoff-data')),check=True)
     report=dict(version=VERSION,modules=checked,assets=static,desktop_runs=2,setup=setup.name,sha256=digest)
     (ROOT/'build/package-verification.json').write_text(json.dumps(report,indent=2),encoding='utf-8')

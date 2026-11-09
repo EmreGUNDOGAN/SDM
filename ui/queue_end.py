@@ -98,17 +98,26 @@ class QueueEndLink(QObject):
         self.countdown = countdown or Countdown()
         self.card = None
         self.busy = False
+        self.previous_states = {}
+        self.completed = set()
         self.timer = QTimer(self, interval=250, timeout=self._tick)
         self.timer.start()
 
     def _tick(self):
         items = self.link.items
-        busy = any(i['state'] in BUSY for i in items)
+        states = {i['id']: i['state'] for i in items}
+        busy = any(state in BUSY for state in states.values())
+        if busy and not self.busy:
+            self.completed.clear()
+        self.completed.update(did for did,state in states.items()
+                              if state == 'done' and self.previous_states.get(did) in BUSY)
+        done = {did for did,state in states.items() if state == 'done'}
         if busy and self.card is not None:
             self.cancel()  # a new download: the end-of-queue action no longer applies
-        elif self.busy and not busy and any(i['state'] == 'done' for i in items):
-            self._arm(sum(i['state'] == 'done' for i in items))
+        elif self.busy and not busy and self.completed & done:
+            self._arm(len(self.completed & done))
         self.busy = busy
+        self.previous_states = states
         if self.card is not None:
             left = self.countdown.remaining()
             self.card.set_left(left or 0)

@@ -81,7 +81,7 @@ class AlbumDownloadTask(VideoDownloadTask):
             if self._cancel_flag.is_set():
                 return
             song = VideoDownloadTask(self.download_id, self.entries[index], self.dest_folder, quality=self.quality,
-                                     connections=self.connections,
+                                     connections=self.connections, queue_consumer=self.queue_consumer, settings=self.settings,
                                      audio=dict(codec=self.audio['codec'], bitrate=self.audio['bitrate'], album=True, track=index + 1 if self.numbered else None,
                                                 collection=self.collection),
                                      progress_callback=lambda did, got, total, speed, eta, status, i=index, f=finished:

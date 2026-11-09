@@ -106,5 +106,6 @@ class WelcomeLink(QObject):
         self.settings.update(welcome_saved(choices, self.folders, self.settings))
         save_settings(self.settings)
         self.window.link.folder = self.settings['download_dir']
+        self.window.add_dialog.set_folder(self.window.link.folder)
         self.window.link.adapter.apply_settings(self.settings)  # category folders for the next Add
         self.dialog = None

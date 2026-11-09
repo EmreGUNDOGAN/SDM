@@ -1,0 +1,24 @@
+{
+  "repository": "https://github.com/FortoGraphy/prism-download-manager",
+  "commit": "60898a726f38172559aa29836fb7940e81176eab",
+  "files": [
+    {
+      "name": "complete.wav",
+      "bytes": 132344,
+      "sha256": "91db86932ce68048a782174f8b167112446c1aaf8965bb6744fa0d7de58fb929",
+      "seconds": 1.5
+    },
+    {
+      "name": "complete-droplet.wav",
+      "bytes": 70604,
+      "sha256": "e6d18fcc6d632dad49dfb0e1ab8b424460ad569566f8d23f37811a61e9b556d0",
+      "seconds": 0.8
+    },
+    {
+      "name": "complete-pop.wav",
+      "bytes": 66194,
+      "sha256": "6e842b203ad1a2b97b4936cb6de382c3f989c25a71516026a5955ecefbd2efa5",
+      "seconds": 0.75
+    }
+  ]
+}

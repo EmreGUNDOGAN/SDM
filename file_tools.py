@@ -15,6 +15,12 @@ def tool_path(name):
     path=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))/'tools'/f'{name}.exe'
     if path.is_file():return str(path)
     found=shutil.which(name)
+    if not found and name=='7z':
+        for variable in ('ProgramFiles','ProgramFiles(x86)'):
+            base=os.environ.get(variable)
+            if not base or not Path(base).is_absolute():continue
+            candidate=Path(base)/'7-Zip'/'7z.exe'
+            if candidate.is_file():return str(candidate)
     if not found:raise ValueError(f'{name} bulunamadı. SDM kurulumu eksik olabilir.')
     return found
 

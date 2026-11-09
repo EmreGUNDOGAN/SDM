@@ -219,5 +219,3 @@ def _join_parts(ffmpeg,staging,parts,target):
     listing.write_text(''.join("file '"+p['file'].replace("'","'\\''")+f"'\ninpoint {p['head']:.6f}\nduration {p['duration']:.6f}\n" for p in parts),encoding='utf-8')
     subprocess.run([str(ffmpeg),'-hide_banner','-loglevel','error','-y','-f','concat','-safe','0','-i',str(listing),'-map','0','-c','copy',str(target)],
                    check=True,cwd=staging,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-
-from section_fields_ui import SectionFields

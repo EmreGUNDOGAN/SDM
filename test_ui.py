@@ -1,4 +1,4 @@
-"""Compatibility entry point for the SDM 0.3.1 native UI test."""
+"""Compatibility entry point for the current SDM Qt window test."""
 if __name__ == "__main__":
-    from test_ui_031 import main
+    from test_ui_qt_main import main
     main()

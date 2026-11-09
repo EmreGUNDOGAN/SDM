@@ -29,6 +29,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Masaüstü kısayolu oluştur"; Flags: unchecked
 Name: "operaextension"; Description: "Opera eklentisini hazırla ve yükleme sayfasını aç"; Flags: unchecked
 Name: "chromeextension"; Description: "Chrome eklentisini hazırla ve yükleme sayfasını aç"; Flags: unchecked
+Name: "torrentfirewall"; Description: "Torrent bağlantılarına izin ver (özel ağlar, Windows yönetici onayı)"; Flags: unchecked
 
 [Files]
 Source: "dist\SDM\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -56,6 +57,58 @@ Filename: "{app}\SDM.exe"; Description: "SDM'yi aç"; Flags: nowait postinstall 
 Filename: "{app}\SDM.exe"; Flags: nowait; Check: SilentReopen
 
 [Code]
+const
+  TorrentFirewallAddScript =
+    '$created = @(); try {' +
+    'foreach ($protocol in @(''TCP'', ''UDP'')) {' +
+    '  $name = $prefix + $protocol;' +
+    '  $rule = Get-NetFirewallRule -Name $name -ErrorAction SilentlyContinue;' +
+    '  if ($rule) {' +
+    '    $app = $rule | Get-NetFirewallApplicationFilter;' +
+    '    if ($app.Program -ne $p) { throw ''Rule owner mismatch''; }' +
+    '  } else {' +
+    '    $created += $name;' +
+    '    New-NetFirewallRule -Name $name -DisplayName (''SDM Torrent '' + $protocol)' +
+    '      -Group ''SDM Torrent'' -Direction Inbound -Action Allow -Enabled True' +
+    '      -Program $p -Protocol $protocol -LocalPort ''49152-65535'' -Profile Private | Out-Null;' +
+    '  }' +
+    '}' +
+    '} catch {' +
+    ' foreach ($name in $created) { Remove-NetFirewallRule -Name $name -ErrorAction SilentlyContinue; }' +
+    ' throw;' +
+    '}';
+
+  TorrentFirewallRemoveScript =
+    'foreach ($protocol in @(''TCP'', ''UDP'')) {' +
+    '  $rule = Get-NetFirewallRule -Name ($prefix + $protocol) -ErrorAction SilentlyContinue;' +
+    '  if ($rule) {' +
+    '    $app = $rule | Get-NetFirewallApplicationFilter;' +
+    '    if ($app.Program -eq $p) { $rule | Remove-NetFirewallRule; }' +
+    '  }' +
+    '}';
+
+function TorrentFirewallKey: String;
+begin
+  Result := GetSHA256OfUnicodeString(Lowercase(ExpandConstant('{app}\SDM.exe')));
+end;
+
+function RunTorrentFirewall(Remove: Boolean): Boolean;
+var
+  AppPath, Script, Params: String;
+  Code: Integer;
+begin
+  AppPath := ExpandConstant('{app}\SDM.exe');
+  StringChangeEx(AppPath, '''', '''''', True);
+  Script := '$ErrorActionPreference = ''Stop''; $p = ''' + AppPath + '''; ' +
+    '$prefix = ''SDM-Torrent-' + TorrentFirewallKey + '-''; ';
+  if Remove then Script := Script + TorrentFirewallRemoveScript
+  else Script := Script + TorrentFirewallAddScript;
+  Params := '-NoProfile -NonInteractive -WindowStyle Hidden -Command "' + Script + '"';
+  Result := ShellExec('runas', ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    Params, '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if Result then Result := Code = 0;
+end;
+
 function SilentReopen: Boolean;
 begin
   #ifdef SDM_TEST_BUILD
@@ -97,5 +150,29 @@ begin
     StringChangeEx(HostPath, '\', '\\', True);
     JsonText := '{"name":"com.sdm.bridge","description":"SDM browser bridge","path":"' + HostPath + '","type":"stdio","allowed_origins":["chrome-extension://eipmgfnkhpeaefhjpbgkccckcacafjkj/"]}';
     SaveStringToFile(ExpandConstant('{app}\browser-host\com.sdm.bridge.json'), JsonText, False);
+    #ifndef SDM_TEST_BUILD
+    if (not WizardSilent) and WizardIsTaskSelected('torrentfirewall') then begin
+      if RunTorrentFirewall(False) then
+        RegWriteDWordValue(HKCU, 'Software\SDM\TorrentFirewall', TorrentFirewallKey, 1)
+      else
+        MsgBox('Torrent güvenlik duvarı izni eklenmedi. İstersen kurulumu bu seçenekle yeniden çalıştırabilirsin.', mbInformation, MB_OK);
+    end;
+    #endif
   end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Enabled: Cardinal;
+begin
+  #ifndef SDM_TEST_BUILD
+  if (CurUninstallStep = usUninstall) and (not UninstallSilent) then begin
+    if RegQueryDWordValue(HKCU, 'Software\SDM\TorrentFirewall', TorrentFirewallKey, Enabled) and (Enabled = 1) then begin
+      if RunTorrentFirewall(True) then
+        RegDeleteValue(HKCU, 'Software\SDM\TorrentFirewall', TorrentFirewallKey)
+      else
+        Log('SDM torrent kuralları kaldırılamadı.');
+    end;
+  end;
+  #endif
 end;

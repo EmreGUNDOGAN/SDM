@@ -9,7 +9,7 @@ def main():
         (data/'config.json').write_text(json.dumps(dict(download_dir=str(downloads),clipboard_monitoring=False,notifications_enabled=False,update_check_on_start=False,mini_hud=False)),encoding='utf-8')
         subprocess.run([sys.executable,'main.py','--package-self-test'],env=dict(os.environ,SDM_DATA_DIR=str(data)),check=True,timeout=90)
         result=json.loads((data/'package-result.json').read_text(encoding='utf-8'))
-        assert result['views']==['atlas_light','atlas_dark','odak_light','odak_dark'] and result['tray_visible']
-    print('Real source desktop four-view checks, native system tray complete exit and second process reopen: OK')
+        assert result['views']==['qt_light','qt_dark'] and result['tray_visible']
+    print('Real source desktop Qt light/dark checks, native system tray complete exit and second process reopen: OK')
 
 if __name__=='__main__':main()

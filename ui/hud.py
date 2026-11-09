@@ -10,6 +10,7 @@ from ui import motion, theme
 BG, LINE, TX, TX2, TX3 = QColor(11, 14, 13, 219), QColor(255, 255, 255, 20), '#EEF2EF', '#C2CBC6', '#8C9892'
 ACC, AMBER = '#6AA8FF', '#F2B84B'
 NARROW, WIDE = 250, 300
+SCALES = {'normal': 1.0, 'large': 1.2, 'xlarge': 1.4}  # settings hud_text_size
 MIB = 1024 * 1024
 
 
@@ -81,6 +82,7 @@ class Hud(QWidget):
                             | Qt.WindowType.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.k = 1.0  # N6 "HUD yazı boyutu" (set_scale): text and card width grow together
         self.setFixedWidth(NARROW)
         self.pinned = self.hovered = False
         self.fraction, self.paused = 0.0, False
@@ -143,8 +145,10 @@ class Hud(QWidget):
         self.paused, self.fraction = paused, fraction
         self.chev.set_speed(mibs, paused)
         shown = 0.0 if paused else mibs
-        self.speed.setText(f"<span style='font-family:\"{theme.MONO}\"; font-size:18px; font-weight:700; color:{TX}'>"
-                           f"{shown:.1f}</span><span style='font-size:10.5px; font-weight:600; color:{TX3}'>"
+        k = self.k
+        self.speed.setText(f"<span style='font-family:\"{theme.MONO}\"; font-size:{18 * k:.0f}px; font-weight:700;"
+                           f" color:{TX}'>{shown:.1f}</span><span style='font-size:{10.5 * k:.1f}px; font-weight:600;"
+                           f" color:{TX3}'>"
                            f"&nbsp;MB/sn</span>")
         self.sub.setText(f'Duraklatıldı · {active + waiting} dosya' if paused
                          else f'{active} indiriliyor · {waiting} sırada')
@@ -153,10 +157,18 @@ class Hud(QWidget):
         self.pause_btn.setText('Devam et' if paused else 'Duraklat')
         self.update()
 
+    def set_scale(self, size):
+        self.k = SCALES.get(size, 1.0)
+        self.sub.setStyleSheet(f'color: {TX2}; font-size: {11 * self.k:.0f}px; background: transparent;')
+        self.pct.setFont(theme.mono(13 * self.k, True))
+        self.eta.setFont(theme.mono(11 * self.k))
+        self.setFixedWidth(round((WIDE if self.pinned or self.hovered else NARROW) * self.k))
+        self.adjustSize()
+
     # ---- expand / collapse ----
     def _expand(self, on):
         start_w, start_h = self.width(), self.more.maximumHeight()
-        end_w, end_h = (WIDE, self.more.sizeHint().height()) if on else (NARROW, 0)
+        end_w, end_h = (round(WIDE * self.k), self.more.sizeHint().height()) if on else (round(NARROW * self.k), 0)
         right = self.geometry().right()
 
         def step(v):

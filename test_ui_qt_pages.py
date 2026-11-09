@@ -70,6 +70,86 @@ class PageTests(unittest.TestCase):
             time.sleep(0.02)
         self.fail('condition never met')
 
+    def test_archive_setting_saves_and_extracts_an_actual_http_download(self):
+        import io,zipfile,threading,hashlib
+        from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+        from preferences import export_settings,import_settings
+        output=self.root/'unpacked';output.mkdir()
+        page=self.window.settings
+        self.assertFalse(page.cur['extract'])
+        page.switches['extract'].click()
+        with patch.object(page_link.QFileDialog,'getExistingDirectory',return_value=str(output)):
+            page.pick_dir.emit('extract_dir')
+        page.set('dir',str(self.root));page.save()
+        settings=load_settings()
+        self.assertTrue(settings['auto_extract'])
+        self.assertEqual(settings['extract_dir'],str(output))
+        self.assertTrue(self.adapter.settings['auto_extract'])
+        backup=self.root/'backup.json';export_settings(backup,settings)
+        self.assertEqual(import_settings(backup)['extract_dir'],str(output))
+        page.switches['extract'].click();page.revert()
+        self.assertTrue(page.switches['extract'].isChecked())
+        payload=b'archive payload checked by actual HTTP and ZIP'
+        stream=io.BytesIO()
+        with zipfile.ZipFile(stream,'w') as archive:archive.writestr('nested/content.bin',payload)
+        body=stream.getvalue()
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self,*_):pass
+            def do_GET(self):
+                self.send_response(200);self.send_header('Content-Length',str(len(body)))
+                self.send_header('Content-Type','application/zip');self.end_headers();self.wfile.write(body)
+        server=ThreadingHTTPServer(('127.0.0.1',0),Handler);server.daemon_threads=True
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        try:
+            reply=self.link.add_command(c.Add(f'http://127.0.0.1:{server.server_port}/archive.zip',str(self.root),
+                                              file_name='archive.zip',connections=1),True)
+            self.assertTrue(reply.ok,reply)
+            self.spin(lambda:any(v.download_id==reply.download_id and v.state==c.State.FINISHED for v in self.adapter.snapshot()))
+            files=list(output.glob('*/nested/content.bin'))
+            self.assertEqual(len(files),1)
+            self.assertEqual(hashlib.sha256(files[0].read_bytes()).digest(),hashlib.sha256(payload).digest())
+            self.assertEqual((self.root/'archive.zip').read_bytes(),body)
+        finally:server.shutdown();server.server_close()
+
+    def test_saved_download_folder_reaches_next_dialog_choice(self):
+        folder=self.root/'new-folder';folder.mkdir()
+        page=self.window.settings;page.set('dir',str(folder));page.save()
+        self.window.add_dialog.open_with(self.window,'https://example.invalid/item.zip',probe=False)
+        self.window.add_dialog.set_file('https://example.invalid/item.zip',dict(filename='item.zip',filesize=12))
+        self.assertEqual(self.window.add_dialog.choice()['folder'],str(folder))
+        self.assertEqual(self.link.folder,str(folder))
+        self.window.add_dialog.close_dialog()
+
+    def test_failed_settings_write_is_refused_and_engine_rolled_back(self):
+        page=self.window.settings;old=self.adapter.settings['max_simultaneous_downloads']
+        page.set('par',7)
+        with patch.object(page_link,'save_settings',return_value=False),patch.object(self.pages,'_refused') as refused:
+            page.save()
+        self.assertEqual(self.adapter.settings['max_simultaneous_downloads'],old)
+        self.assertEqual(self.pages.settings['max_simultaneous_downloads'],old)
+        self.assertEqual(load_settings()['max_simultaneous_downloads'],old)
+        refused.assert_called_once()
+
+    def test_settings_search_filters_rows_and_restores_after_clear(self):
+        page=self.window.settings;page.show_section('dl')
+        rows=page.pane_by_key['dl'].findChildren(__import__('PySide6.QtWidgets',fromlist=['QFrame']).QFrame,'setrow')
+        page.search.setText('SponsorBlock');self.app.processEvents()
+        visible=[row for row in rows if not row.isHidden()]
+        self.assertEqual(len(visible),1)
+        self.assertIn('SponsorBlock',' '.join(label.text() for label in visible[0].findChildren(__import__('PySide6.QtWidgets',fromlist=['QLabel']).QLabel)))
+        page.search.clear();self.app.processEvents()
+        self.assertGreater(len([row for row in rows if not row.isHidden()]),1)
+
+    def test_history_retention_is_validated_and_survives_backup(self):
+        from preferences import validate_settings,export_settings,import_settings
+        from utils import DEFAULT_SETTINGS
+        for value in (-1,36601,'30',True):
+            with self.assertRaises(ValueError):validate_settings(dict(history_keep_days=value))
+        self.assertIn('history_keep_days',DEFAULT_SETTINGS)
+        self.pages.keep(30)
+        path=self.root/'history-backup.json';export_settings(path,self.pages.settings)
+        self.assertEqual(import_settings(path)['history_keep_days'],30)
+
     def test_settings_load_save_and_apply(self):
         page = self.window.settings
         self.assertEqual(page.cur['par'], self.settings['max_simultaneous_downloads'])
@@ -80,6 +160,7 @@ class PageTests(unittest.TestCase):
         page.save()
         self.assertEqual(load_settings()['max_simultaneous_downloads'], 5)
         self.assertEqual(load_settings()['speed_limit_kbs'], 2000)
+        self.assertTrue(self.window.top.limit_buttons[2].isChecked())
         self.assertEqual(self.adapter.max_concurrent, 5)
         self.assertFalse(theme.animations_enabled())
         self.assertEqual(load_settings()['design'], self.settings['design'])  # the old Tk key is untouched
@@ -162,6 +243,26 @@ class PageTests(unittest.TestCase):
         self.spin(lambda: self.db.get_download(did) and self.db.get_download(did)['queue_name'] == 'Ana kuyruk')
         d.pick(0)
         self.assertFalse(d.delete.isEnabled())
+
+    def test_schedule_button_opens_the_main_queue_plan(self):
+        self.window.queue.schedule_btn.click()  # clicked(False) once reached plan(False) -> StopIteration
+        self.assertIsNotNone(self.window.schedule)
+        self.window.schedule.close()
+
+    def test_duplicate_notice_and_details_follow_the_settings(self):
+        notices = []
+        self.link.notice = lambda title, text: notices.append(title)
+        url = 'https://files.example.org/tekrar.zip'
+        with patch.object(self.window, 'open_details') as details:
+            self.link.add({'url': url, 'mode': 'file', 'name': 'a.zip'}, start=False)
+            self.assertEqual(notices, [])
+            self.spin(lambda: any(r['url'] == url for r in self.db.get_all_downloads()))
+            self.link.add({'url': url, 'mode': 'file', 'name': 'b.zip'}, start=True)
+            self.spin(lambda: details.called)
+        self.assertEqual(notices, ['Bu bağlantı daha önce eklendi'])
+        self.adapter.settings['duplicate_warning'] = False
+        self.link.add({'url': url, 'mode': 'file', 'name': 'c.zip'}, start=False)
+        self.assertEqual(len(notices), 1)
 
     def test_schedule_dialog_reads_and_writes_the_real_queue(self):
         self.window.open_schedule()

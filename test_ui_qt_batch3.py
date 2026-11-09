@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 
 os.environ.setdefault('SDM_DATA_DIR', tempfile.mkdtemp(prefix='sdm-ui-test-'))
-from PySide6.QtCore import QTimer  # noqa: E402
+from PySide6.QtCore import QEvent, QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from ui import motion, theme  # noqa: E402
@@ -21,6 +21,7 @@ out.mkdir(exist_ok=True)
 
 def main():
     app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
     theme.use('dark')
     theme.load_fonts()
     app.setFont(theme.base_font())
@@ -30,6 +31,9 @@ def main():
     w.resize(1440, 900)
     w.show()
     failed = []
+    completed = []
+    old_hook = sys.excepthook
+    sys.excepthook = lambda kind, error, tb: (failed.append(error), app.quit())
 
     # ---- E5 ----
     m = w.music
@@ -88,7 +92,8 @@ def main():
     assert d.held()
     d.pin.setChecked(False)
     d.close_btn.left = 0.15
-    d._tick.start()
+    # Simulate the user moving off this test-owned card; never move the real cursor.
+    QTimer.singleShot(50, lambda: (app.sendEvent(d, QEvent(QEvent.Type.Leave)), d._tick.start()))
     QTimer.singleShot(600, lambda: got.append('closed?' if d.isVisible() else 'auto-closed'))
     s.hide()
 
@@ -116,6 +121,7 @@ def main():
             def g3(d2):
                 d2.grab().save(str(out / 'qt-done-dark.png'))
                 d2.close_window()
+                completed.append(True)
                 print('PySide6 music/scan/done: board data, behaviour, grabs: OK', flush=True)
                 app.quit()
             QTimer.singleShot(1300, g1)
@@ -125,6 +131,7 @@ def main():
     QTimer.singleShot(0, shoot)
     QTimer.singleShot(20000, app.quit)
     app.exec()
+    sys.excepthook = old_hook
     d.hide()
     w.close()
     w.deleteLater()
@@ -132,6 +139,7 @@ def main():
     del w
     if failed:
         raise failed[0]
+    assert completed, "Qt batch3 did not reach its final behaviour/preview check"
 
 
 if __name__ == '__main__':

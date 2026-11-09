@@ -167,7 +167,7 @@ class RowTests(unittest.TestCase):
         self.assertTrue(dialog.isVisible())
 
     def test_remove_asks_and_only_a_ticked_box_touches_the_file(self):
-        gone = lambda did: self.adapter.database.get_download(did) is None  # noqa: E731
+        gone = lambda did: self.adapter.database.get_download(did) is None and did not in self.window.queue.rows  # noqa: E731
         did = self.finished()
         path = Path(self.adapter.database.get_download(did)['filepath'])
         self.window.queue.row_action.emit(did, 'remove')

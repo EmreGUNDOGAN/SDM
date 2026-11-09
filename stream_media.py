@@ -93,7 +93,7 @@ def public_addresses(url):
 class StreamSession(requests.Session):
     """Requests interface used by DownloadTask, without ambient auth/cookies."""
     def __init__(self, headers, initial=8, stopped=lambda: False,
-                 reservation=lambda: None, capacity=lambda: False):
+                 reservation=lambda: None, capacity=lambda: False, consumer=None):
         super().__init__()
         self.trust_env = False
         # Reconstruct rather than trusting stored or extractor-supplied headers.
@@ -102,6 +102,7 @@ class StreamSession(requests.Session):
             raise StreamValidationError('Geçersiz medya başlıkları')
         self.initial, self.stopped = initial, stopped
         self.reservation, self.capacity = reservation, capacity
+        self.consumer = consumer
 
     def send(self, request, **kwargs):
         if request.method not in ('GET', 'HEAD') or request.body:
@@ -147,7 +148,7 @@ class StreamSession(requests.Session):
                 response.headers = requests.structures.CaseInsensitiveDict(response_headers)
                 response.raw = HTTPResponse(body=raw, headers=response_headers, status=raw.status,
                     preload_content=False, decode_content=False, original_response=raw)
-                attach_response(response, lease, self.capacity())
+                attach_response(response, lease, self.capacity(), consumer=self.consumer)
             except (OSError, http.client.HTTPException) as error:
                 if self.capacity():lease.budget.reject(lease)
                 lease.close()
@@ -178,7 +179,8 @@ class StreamYoutubeDL(YoutubeDL):
             initial=owner.connections if owner else 8,
             stopped=owner._cancel_flag.is_set if owner else lambda: False,
             reservation=lambda: getattr(owner, '_origin_reservation', None),
-            capacity=lambda: bool(getattr(owner, 'downloaded_bytes', 0)))
+            capacity=lambda: bool(getattr(owner, 'downloaded_bytes', 0)),
+            consumer=getattr(owner, '_consume_limits', None))
         self.blocked_error = None
         super().__init__(dict(options, http_headers=headers, proxy='', cachedir=False,
             hls_prefer_native=None, external_downloader={}, enable_file_urls=False,
@@ -205,7 +207,9 @@ class StreamYoutubeDL(YoutubeDL):
             response = self.stream_session.request(method, url, headers=headers, stream=True,
                 timeout=self.params.get('socket_timeout') or 20)
             result = Response(response.raw, response.url, response.headers, response.status_code, response.reason)
-            if response.status_code >= 400:raise HTTPError(result)
+            if response.status_code >= 400:
+                response.close()
+                raise HTTPError(result)
             return result
         except StreamValidationError as error:
             self.blocked_error = error

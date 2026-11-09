@@ -40,7 +40,7 @@ async function request(path, body) {
 }
 
 // Known sites use the page address flow; any other page downloads the media its tab loaded.
-const KNOWN_SITES = /^https?:\/\/(?:[^/]+\.)?(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|tiktok\.com|instagram\.com|x\.com|twitter\.com|facebook\.com|twitch\.tv|soundcloud\.com)(?:\/|$)/i;
+const KNOWN_SITES = /^https?:\/\/(?:[^/]+\.)?(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|tiktok\.com|instagram\.com|x\.com|twitter\.com|facebook\.com|twitch\.tv|soundcloud\.com|reddit\.com|linkedin\.com)(?:\/|$)/i;
 
 // IDM-style capture: stream and video responses each tab loaded. Kept in
 // storage.session so a sleeping service worker still knows them. Only

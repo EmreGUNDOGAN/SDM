@@ -36,6 +36,7 @@
       ],
       "all_frames": true,
       "js": [
+        "post-url.js",
         "content.js"
       ],
       "run_at": "document_idle"

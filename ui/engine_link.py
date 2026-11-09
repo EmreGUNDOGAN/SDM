@@ -53,7 +53,7 @@ def media_command(choice, folder):
         quality.update(start_s=seconds(choice['start']), end_s=seconds(choice['end']))
     if choice.get('stream_kind'):
         quality.update(stream_kind=choice['stream_kind'], page_url=choice['page_url'])
-    return c.AddMedia(url=choice['url'].strip(), folder=folder, queue=choice.get('queue') or 'Ana kuyruk', **quality)
+    return c.AddMedia(url=choice['url'].strip(), folder=folder, queue=choice.get('queue') or 'Ana kuyruk', file_name=choice.get('name') or None, **quality)
 
 
 def item(view, speed_bps=0.0, media=False):
@@ -79,11 +79,19 @@ def with_cover(result):
 
 class EngineLink(QObject):
     found = Signal(str, object)  # link, inspect_url() result or None; emitted on the probe thread, run on the UI
+    disk_ready = Signal(str, object)
     finished = Signal(object)    # a c.Finished event: the shell shows the completion window and a notification
 
     def __init__(self, window, adapter, folder, interval_ms=200, media=None):
         super().__init__(window)
         self.window, self.adapter, self.folder, self.media = window, adapter, folder, media
+        self.disk_cache = None
+        self.disk_folder = None
+        self.disk_checked = 0
+        self.disk_running = False
+        self.disk_ready.connect(self._disk_received)
+        if media is not None:
+            media.engine = adapter
         self.speeds = {}    # download id -> last Progress speed (bytes/s)
         self.items = []     # the queue page's rows as last shown (tray state reads them)
         self.progress = {}  # download id -> last c.Progress (the drawer's connection bars)
@@ -94,28 +102,36 @@ class EngineLink(QObject):
         self.connections = 16     # E1 Bağlantı sayısı for new direct downloads
         self.history = []   # total MB/s per tick, for the queue page sparkline
         self.confirm_remove = None  # F1b N11: callable(id) asks before 'remove'; None removes the record at once
+        self.notice = None          # N6: callable(title, text) for short notices (the shell's tray message)
         window.add_dialog.started.connect(lambda choice: self.add(choice, start=True))
         window.add_dialog.queued.connect(lambda choice: self.add(choice, start=False))
         window.queue.row_action.connect(self.act)
+        from ui.curl_link import CurlLink
+        self.curl = CurlLink(window.add_dialog)
         window.add_dialog.link_changed.connect(self.probe)
         window.add_dialog.set_folder(folder)
         self.found.connect(self._found)
+        from ui.torrent_link import TorrentLink
+        self.torrents = TorrentLink(self)
         self.timer = QTimer(self, interval=interval_ms, timeout=self.poll)
         self.timer.start()
         self.refresh()
 
     def adapters(self):
-        return [self.adapter] + ([self.media] if self.media else [])
+        return [self.adapter] + ([self.media] if self.media else []) + ([self.torrents.adapter] if self.torrents.adapter else [])
 
     def owner(self, download_id):
-        media = self.media and download_id in {v.download_id for v in self.media.snapshot()}
-        return self.media if media else self.adapter
+        return next((owner for owner in self.adapters() if any(v.download_id==download_id for v in owner.snapshot())),self.adapter)
 
     def add(self, choice, start):
         url, folder = choice['url'].strip(), choice.get('folder') or self.folder
         media = choice.get('mode') != 'file' and (is_video_site(url) or choice.get('stream_kind'))
         engine = self.media if self.media and media else self.adapter
         try:
+            if self.curl.request is not None:
+                reply = self.add_command(self.curl.command(choice, folder, self.connections), start)
+                if reply.ok:self.curl.transferred()
+                return reply
             command = media_command(choice, folder) if engine is self.media else c.Add(
                 url=url, folder=folder, file_name=choice.get('name') or None, headers_ref=choice.get('headers_ref'),
                 connections=self.connections, queue=choice.get('queue') or 'Ana kuyruk')
@@ -124,15 +140,36 @@ class EngineLink(QObject):
         return self.add_command(command, start)
 
     def add_command(self, command, start):
+        if isinstance(command, c.Add):
+            from ui.destination_link import resolve
+            command = resolve(self, command)
+            if command is None:return c.Reply(False, error_code=c.ErrorCode.BUSY)
         engine = self.media if isinstance(command, c.AddMedia) else self.adapter
+        if isinstance(command, c.AddMedia) and command.folder == self.folder:
+            from dataclasses import replace
+            from utils import download_folder_for
+            filename = 'audio.' + command.audio_codec if command.audio_codec else 'video.mp4'
+            settings = dict(self.adapter.settings, download_dir=self.folder)
+            command = replace(command, folder=str(download_folder_for(filename, settings)))
+        settings = self.adapter.settings
+        url = getattr(command, 'url', None)
+        if url and settings.get('duplicate_warning', True) and self.notice and any(
+                r['url'] == url for r in self.adapter.database.get_all_downloads()):
+            self.notice('Bu bağlantı daha önce eklendi', 'Yine de yeni bir indirme olarak eklendi.')
         reply = engine.submit(command)
         if reply.ok and start:
             engine.submit(c.Start(reply.download_id))
+        if reply.ok and start and settings.get('auto_open_details', True):
+            QTimer.singleShot(0, lambda: self.window.open_details(reply.download_id))  # once the row exists
         return reply
 
     def probe(self, url):
         """Look a link up off the UI thread: a video's real formats (N4 skeletons meanwhile) or a file's name, size
         and range support (N5)."""
+        if self.torrents.probe(url):
+            return
+        if self.curl.probe(url):
+            return
         if not url.startswith(('http://', 'https://')):
             return
         video = bool(self.media and is_video_site(url))
@@ -219,7 +256,9 @@ class EngineLink(QObject):
 
     def poll(self):
         for event in [e for engine in self.adapters() for e in engine.drain()]:
-            if isinstance(event, c.Progress):
+            if isinstance(event, c.TorrentFiles):
+                self.torrents.files(event)
+            elif isinstance(event, c.Progress):
                 did = event.env.download_id
                 self.speeds[did] = event.speed_bps
                 self.progress[did] = event
@@ -250,7 +289,21 @@ class EngineLink(QObject):
         self.items = items = [item(v, self.speeds.get(v.download_id, 0.0), engine is self.media)
                               for engine in self.adapters() for v in engine.snapshot()]
         self.history = (self.history + [sum(i['speed'] for i in items)])[-20:]
-        usage = shutil.disk_usage(self.folder) if os.path.isdir(self.folder) else None
+        if not self.disk_running and (self.disk_folder != self.folder or time.monotonic()-self.disk_checked >= 5):
+            self.disk_running = True
+            folder = self.folder
+            def inspect_disk():
+                try:usage = shutil.disk_usage(folder)
+                except OSError:usage = None
+                try:self.disk_ready.emit(folder,usage)
+                except RuntimeError:pass  # the window may have been destroyed during an OS call.
+            threading.Thread(target=inspect_disk,name='SDM-DiskUsage',daemon=True).start()
+        usage = self.disk_cache if self.disk_folder == self.folder else None
         free = usage.free / 1e9 if usage else 0
         self.window.queue.show_items(items, self.history, self.today[0], free, yesterday_gb=self.today[1],
                                      disk_used_frac=usage.used / usage.total if usage else None)
+
+    def _disk_received(self,folder,usage):
+        self.disk_running = False
+        self.disk_folder, self.disk_cache = folder, usage
+        self.disk_checked = time.monotonic()

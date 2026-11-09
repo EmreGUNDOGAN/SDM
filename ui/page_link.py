@@ -28,6 +28,8 @@ class PageLink(QObject):
         self.pending = {}  # history id -> removal timer (undo window)
         self.peak = 0.0
         self.db = link.adapter.database
+        from ui.scan_link import ScanLink
+        self.scan_link = ScanLink(window)
         page = window.settings
         page.load(page_data.settings_values(settings))
         page.saved.connect(self.save_settings)
@@ -80,12 +82,15 @@ class PageLink(QObject):
     # ---- N6 actions ----
     def pick_dir(self, category):
         page = self.window.settings
-        start = page.cur['cat_dirs'].get(category) if category else page.cur['dir']
+        start = page.cur.get('extract_dir') if category == 'extract_dir' else (
+            page.cur['cat_dirs'].get(category) if category else page.cur['dir'])
         path = QFileDialog.getExistingDirectory(self.window, 'Klasör seç', start or '')
         if not path:
             return
         path = os.path.normpath(path)
-        if category:
+        if category == 'extract_dir':
+            page.set('extract_dir', path)
+        elif category:
             page.set('cat_dirs', dict(page.cur['cat_dirs'], **{category: path}))
         else:
             page.set('dir', path)
@@ -149,13 +154,16 @@ class PageLink(QObject):
 
     def commit(self, updated, title):
         """Validated, taken by the running engine, then written; on refusal nothing changes and the user is told."""
+        previous = dict(self.link.adapter.settings)
         try:
             validate_settings(updated)
             self.link.adapter.apply_settings(updated)
         except ValueError as error:
             return self._refused(title, error, 'Ayar geçersiz.')
+        if not save_settings(dict(self.settings, **updated)):
+            self.link.adapter.apply_settings(previous)
+            return self._refused(title, OSError('Ayarlar diske yazılamadı; klasör izinlerini ve boş alanı kontrol et.'), '')
         self.settings.update(updated)
-        save_settings(self.settings)
         self.window.queue.set_queues([q['name'] for q in self.settings['queues']])
         return True
 
@@ -204,10 +212,12 @@ class PageLink(QObject):
     def apply(self, values):
         self.link.adapter.max_concurrent = values['par']
         self.link.connections = values['conn']
+        self.window.top.limit_buttons[values['limit']].setChecked(True)
         self.link.adapter.submit(c.SetSpeedLimit(None, values['limit'] * MB))
         theme.USER_ANIMATIONS = values['anim']
         self.settings['clipboard_monitoring'] = values['clip']
         self.link.folder = self.settings['download_dir']
+        self.window.add_dialog.set_folder(self.link.folder)
         shell = getattr(self.window, 'shell', None)
         if shell:
             shell.tray.set_limit(values['limit'])
@@ -216,6 +226,8 @@ class PageLink(QObject):
             elif not values['hud'] and shell.hud is not None:
                 shell.hud.close()
                 shell.hud = None
+            if shell.hud is not None:
+                shell.hud.set_scale(values['hud_size'])
 
     def tray_sleep(self, on):
         """Tray › Bitince uyut = Kuyruk bitince: Uyut (the N7 60 s card warns first)."""
@@ -273,8 +285,8 @@ class PageLink(QObject):
         self.link.owner(did).submit(c.Remove(did, delete_files=False))  # the record only; the file stays
 
     def keep(self, days):
-        self.settings['history_keep_days'] = days
-        save_settings(self.settings)
+        if not self.commit(dict(self.settings, history_keep_days=days), 'Geçmiş ayarı kaydedilmedi'):
+            return
         self.prune()
         self.show_history()
 

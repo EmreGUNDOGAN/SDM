@@ -71,6 +71,34 @@ class EngineLinkTests(unittest.TestCase):
             time.sleep(0.02)
         self.fail(f'row {did} never reached {state}')
 
+    def test_slow_disk_usage_never_runs_on_gui_thread_or_blocks_refresh(self):
+        end=time.monotonic()+2
+        while self.link.disk_running and time.monotonic()<end:
+            self.app.processEvents();time.sleep(.01)
+        entered,release=threading.Event(),threading.Event();threads=[]
+        def slow(path):
+            threads.append(threading.current_thread());entered.set();release.wait(3)
+            return type('Usage',(),dict(free=1_000_000,total=2_000_000,used=1_000_000))()
+        try:
+            with patch('ui.engine_link.shutil.disk_usage',side_effect=slow):
+                self.link.disk_checked=0
+                start=time.monotonic();self.link.refresh();elapsed=time.monotonic()-start
+                self.assertLess(elapsed,.2)
+                self.assertTrue(entered.wait(1))
+                self.assertTrue(all(t is not threading.main_thread() for t in threads))
+                release.set()
+                end=time.monotonic()+2
+                while time.monotonic()<end:
+                    self.app.processEvents()
+                    if getattr(self.link,'disk_cache',None) is not None:break
+                    time.sleep(.01)
+                self.assertIsNotNone(self.link.disk_cache)
+                calls=len(threads)
+                for _ in range(5):self.link.refresh()
+                self.app.processEvents()
+                self.assertEqual(len(threads),calls,'refresh must reuse the five-second disk cache')
+        finally:release.set()
+
     def test_add_download_finishes_with_right_bytes(self):
         reply = self.link.add({'url': self.url}, start=True)
         self.assertTrue(reply.ok, reply)

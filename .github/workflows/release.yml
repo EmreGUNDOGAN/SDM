@@ -55,7 +55,7 @@ jobs:
         shell: pwsh
         env:
           SDM_DATA_DIR: '${{ github.workspace }}/build/unit-data'
-        run: .venv/Scripts/python.exe -m unittest test_advanced_features test_responsiveness test_features test_download_safety test_progress_meter test_browser_files test_browser_bridge test_transfer_details test_video_access test_theme_section test_ui_foundations test_source_manifest test_preview_report test_window_capture test_atlas_view test_atlas_preview_report test_dialog_inspection test_package_checks test_music test_stats test_pano_view test_pano_preview_report test_yorunge_view
+        run: .venv/Scripts/python.exe -m unittest test_advanced_features test_responsiveness test_features test_download_safety test_progress_meter test_browser_files test_browser_bridge test_transfer_details test_video_access test_ui_foundations test_source_manifest test_preview_report test_window_capture test_dialog_inspection test_package_checks test_music test_stats test_google_drive test_queue_features test_queue_actions test_antivirus_scan test_source_integrity test_motor_storage test_connection_race test_budget_lifecycle test_engine_auth test_media_adapter test_page_data test_section_budget test_media_runtime test_engine_adapter test_origin_budget test_media_postprocess test_torrent_engine test_download_tools test_archive_completion test_torrent_firewall test_video_section test_media_bindings test_sounds test_destination_flow test_torrent_adapter test_video_sites
       - name: Full native UI, real browser and media checks before packaging
         shell: pwsh
         env:
@@ -76,12 +76,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Real HTTP checks failed' }
           node test_extension_refresh.cjs
           if ($LASTEXITCODE -ne 0) { throw 'SHA-256 checks failed' }
-          foreach ($report in @('component','atlas','pano','yorunge','dialog','settings','odak')) {
-            .venv/Scripts/python.exe "tools/report_${report}_previews.py"
-            if ($LASTEXITCODE -ne 0) { throw "Preview report failed: $report" }
-          }
-          .venv/Scripts/python.exe tools/run_ui_checks.py test_section_live.py test_update_handoff_live.py
-          if ($LASTEXITCODE -ne 0) { throw 'Media/handoff checks failed' }
+          .venv/Scripts/python.exe tools/report_dialog_previews.py
+          if ($LASTEXITCODE -ne 0) { throw 'Qt/browser preview report failed' }
       - name: Build and validate installer on the SDM runner
         shell: pwsh
         run: |

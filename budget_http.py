@@ -9,8 +9,9 @@ import origin_budget
 
 
 class BudgetRaw:
-    def __init__(self, raw, lease, successful):
+    def __init__(self, raw, lease, successful, consumer=None):
         self.raw, self.lease, self.successful = raw, lease, successful
+        self.consumer = consumer
         # yt-dlp can retain raw after the requests.Response is gone. Cleanup
         # follows the body owner and must not retain that owner itself.
         self._release = weakref.finalize(self, BudgetRaw._close, raw, lease, successful)
@@ -20,6 +21,8 @@ class BudgetRaw:
 
     def _received(self, data):
         if data and self.successful:
+            if self.consumer:
+                self.consumer(len(data))
             self.lease.budget.progress(self.lease)
         if not data or getattr(self.raw, 'length_remaining', None) == 0:
             self.lease.close()
@@ -63,12 +66,12 @@ class BudgetRaw:
             self.lease.close()
 
 
-def attach_response(response, lease, capacity, authenticated=False):
+def attach_response(response, lease, capacity, authenticated=False, consumer=None):
     lease.budget.response(lease, response.status_code)
     response._sdm_capacity_limited = (capacity and response.status_code in (403, 429, 503)
                                       and not (authenticated and response.status_code == 403)
                                       and lease.budget.reject(lease))
-    response.raw = BudgetRaw(response.raw, lease, 200 <= response.status_code < 300)
+    response.raw = BudgetRaw(response.raw, lease, 200 <= response.status_code < 300, consumer)
     if response.status_code >= 300 or response.status_code == 204:
         # Error/redirect response bodies are never download progress. Closing
         # them also prevents rejected sockets from occupying the learned budget.
@@ -76,7 +79,7 @@ def attach_response(response, lease, capacity, authenticated=False):
     return response
 
 
-def budget_send(send, request, initial, stopped, reservation, capacity, observer=None, authenticated=False, **kwargs):
+def budget_send(send, request, initial, stopped, reservation, capacity, observer=None, authenticated=False, consumer=None, **kwargs):
     if observer:
         observer('waiting', origin_budget.origin_key(request.url))
     lease = origin_budget.GLOBAL_BUDGET.connection(request.url, initial, stopped, reservation())
@@ -93,7 +96,7 @@ def budget_send(send, request, initial, stopped, reservation, capacity, observer
                         finally:
                             observer('closed', lease.origin)
             lease.close = close
-        return attach_response(send(request, **kwargs), lease, capacity(), authenticated)
+        return attach_response(send(request, **kwargs), lease, capacity(), authenticated, consumer)
     except (requests.ConnectionError, requests.Timeout):
         if capacity():
             lease.budget.reject(lease)
@@ -105,11 +108,12 @@ def budget_send(send, request, initial, stopped, reservation, capacity, observer
 
 
 class BudgetAdapter(HTTPAdapter):
-    def __init__(self, initial, stopped, reservation, capacity, observer=None, headers_ref=None):
+    def __init__(self, initial, stopped, reservation, capacity, observer=None, headers_ref=None, consumer=None):
         super().__init__(max_retries=0, pool_connections=32, pool_maxsize=32)
         self.initial, self.stopped = initial, stopped
         self.reservation, self.capacity = reservation, capacity
         self.observer = observer
+        self.consumer = consumer
         self.headers_ref = headers_ref
         self.secret_names = {'Cookie', 'Authorization'}
         self.header_lock = threading.Lock()
@@ -137,12 +141,12 @@ class BudgetAdapter(HTTPAdapter):
             return original_send(request, **options)
         reference = self.headers_ref() if callable(self.headers_ref) else self.headers_ref
         return budget_send(send, request, self.initial, self.stopped,
-                            self.reservation, self.capacity, self.observer, bool(reference), **kwargs)
+                            self.reservation, self.capacity, self.observer, bool(reference), self.consumer, **kwargs)
 
 
-def budget_session(initial, stopped, reservation=lambda: None, capacity=lambda: False, observer=None, headers_ref=None):
+def budget_session(initial, stopped, reservation=lambda: None, capacity=lambda: False, observer=None, headers_ref=None, consumer=None):
     session = requests.Session()
-    adapter = BudgetAdapter(initial, stopped, reservation, capacity, observer, headers_ref)
+    adapter = BudgetAdapter(initial, stopped, reservation, capacity, observer, headers_ref, consumer)
     session.mount('http://', adapter)
     session.mount('https://', adapter)
     return session
@@ -162,7 +166,8 @@ def budget_yt_dlp(ydl, owner=None):
                 original = adapter.send
                 def send(request, _send=original, **options):
                     return budget_send(_send, request, initial, stopped, reservation,
-                                       lambda: bool(getattr(owner, 'downloaded_bytes', 0)), **options)
+                                       lambda: bool(getattr(owner, 'downloaded_bytes', 0)),
+                                       consumer=getattr(owner, '_consume_limits', None), **options)
                 adapter.send = send
             return session
 

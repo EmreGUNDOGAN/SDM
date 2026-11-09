@@ -1,19 +1,14 @@
 """
-clipboard_monitor.py - Background clipboard listener for SDM.
+clipboard_monitor.py - Downloadable URL classification shared with the Qt clipboard listener.
 """
 from __future__ import annotations
 
-import logging
 from pathlib import Path
-import threading
-import time
-import tkinter as tk
-from typing import Callable, List, Optional
+from typing import List
 import urllib.parse
 
 from utils import is_valid_url
 
-logger = logging.getLogger("SDM.Clipboard")
 
 
 def is_downloadable_url(text: str, monitored_extensions: List[str]) -> bool:
@@ -44,74 +39,3 @@ def is_downloadable_url(text: str, monitored_extensions: List[str]) -> bool:
         return True
 
     return False
-
-
-class ClipboardMonitor:
-    """Monitors system clipboard for downloadable URLs and triggers callbacks."""
-
-    def __init__(
-        self,
-        on_url_detected: Callable[[str], None],
-        monitored_extensions: Optional[List[str]] = None,
-        check_interval_seconds: float = 1.0,
-    ):
-        self.on_url_detected = on_url_detected
-        self.monitored_extensions = [
-            ext.lower().lstrip(".") for ext in (monitored_extensions or [])
-        ]
-        self.check_interval = check_interval_seconds
-
-        self._last_clipboard_text = ""
-        self._running = False
-        self._thread: Optional[threading.Thread] = None
-        self._stop_event = threading.Event()
-
-    def set_extensions(self, extensions: List[str]) -> None:
-        self.monitored_extensions = [ext.lower().lstrip(".") for ext in extensions]
-
-    def start(self) -> None:
-        """Start clipboard monitoring in background."""
-        if self._running:
-            return
-        self._running = True
-        self._stop_event.clear()
-        self._thread = threading.Thread(
-            target=self._monitor_loop, name="ClipboardMonitorThread", daemon=True
-        )
-        self._thread.start()
-
-    def stop(self) -> None:
-        """Stop clipboard monitoring."""
-        self._running = False
-        self._stop_event.set()
-
-    def _get_clipboard_text(self) -> Optional[str]:
-        """Safely fetch clipboard text using tkinter root or fallback."""
-        try:
-            root = tk.Tk()
-            root.withdraw()
-            text = root.clipboard_get()
-            root.destroy()
-            return text
-        except Exception:
-            return None
-
-    def _is_downloadable_url(self, text: str) -> bool:
-        return is_downloadable_url(text, self.monitored_extensions)
-
-    def _monitor_loop(self) -> None:
-        while not self._stop_event.is_set():
-            try:
-                clip_text = self._get_clipboard_text()
-                if clip_text and clip_text != self._last_clipboard_text:
-                    self._last_clipboard_text = clip_text
-                    if self._is_downloadable_url(clip_text):
-                        logger.info("Downloadable URL detected in clipboard")
-                        try:
-                            self.on_url_detected(clip_text.strip())
-                        except Exception as e:
-                            logger.error(f"Error executing on_url_detected: {e}")
-            except Exception as e:
-                logger.debug(f"Clipboard read error: {e}")
-
-            time.sleep(self.check_interval)

@@ -50,9 +50,10 @@ class _Media:
 
 
 class MediaAdapter:
-    def __init__(self, database=None, reserve_id=None, clock=time.monotonic):
+    def __init__(self, database=None, reserve_id=None, clock=time.monotonic, *, engine=None):
         self.database = database or DownloadDatabase()
         self.clock = clock
+        self.engine = engine
         if reserve_id is None:
             counter = [self.database.last_download_id()]
 
@@ -82,6 +83,8 @@ class MediaAdapter:
                 return self._command(command)
             except ValueError:
                 return c.Reply(False, error_code=c.ErrorCode.INVALID_ARGUMENT)
+            except OSError:
+                return c.Reply(False, error_code=c.ErrorCode.DISK_ERROR)
 
     def _command(self, command):
         if isinstance(command, c.AddMedia):
@@ -106,7 +109,8 @@ class MediaAdapter:
         if isinstance(command, c.Remove):
             return self._remove(record, command.delete_files, active)
         if isinstance(command, c.SetQueue):
-            if not isinstance(command.queue, str) or not command.queue:
+            if (not isinstance(command.queue, str) or not command.queue
+                    or self.engine is not None and command.queue not in self.engine.queues):
                 raise ValueError('queue')
             record.queue = command.queue
             self.database.set_queue(record.did, command.queue)
@@ -114,7 +118,10 @@ class MediaAdapter:
         return c.Reply(False, record.did, error_code=c.ErrorCode.UNSUPPORTED)
 
     def _add(self, command):
-        if urlsplit(command.url).scheme not in ('http', 'https') or not os.path.isdir(command.folder):
+        if self.engine is not None and command.queue not in self.engine.queues:
+            raise ValueError('queue')
+        if (urlsplit(command.url).scheme not in ('http', 'https')
+                or self.engine is None and not os.path.isdir(command.folder)):
             raise ValueError('url/folder')
         if command.audio_codec not in (None, *AUDIO_CODECS) or (command.audio_codec == 'mp3') != (
                 command.audio_bitrate in AUDIO_BITRATES):
@@ -126,11 +133,19 @@ class MediaAdapter:
             validate_entries(list(command.entries))
             if command.audio_codec is None or command.stream_kind:
                 raise ValueError('list')
+        if command.file_name is not None:
+            from utils import clean_filename
+            if (not isinstance(command.file_name, str) or not command.file_name.strip()
+                    or command.file_name != clean_filename(command.file_name)
+                    or command.file_name in ('.', '..')):
+                raise ValueError('file_name')
         audio = command.audio_codec is not None
         options = {'quality': 'Yalnızca Ses (MP3)' if audio else 'En İyi', 'height': command.height,
                    'audio': {'codec': command.audio_codec, 'bitrate': command.audio_bitrate} if audio else None,
                    'section': None if command.start_s is None else
                    {'start': float(command.start_s), 'end': float(command.end_s), 'exact': False}}
+        if command.file_name:
+            options['output_name'] = command.file_name
         from video_section import validate_section
         validate_section(options['section'])
         if command.entries:
@@ -145,7 +160,13 @@ class MediaAdapter:
         from utils import clean_filename
         name = (f'{clean_filename(command.title or "Liste")} · {len(command.entries)} parça' if command.entries
                 else 'Ses' + AUDIO_CODECS[command.audio_codec] if audio else 'Video.mp4')  # until yt-dlp names it
-        path = Path(command.folder) / name
+        from utils import DEFAULT_SETTINGS, download_folder_for
+        settings = self.engine.settings if self.engine is not None else DEFAULT_SETTINGS
+        folder = download_folder_for(name, settings, command.folder or None)
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / (command.file_name or name)
+        if command.entries:
+            options['audio']['folder'] = str(folder)
         self.database.add_download(command.url, path.name, str(path), category='Müzik' if audio else 'Video',
                                    num_connections=command.connections, headers={}, download_type='video',
                                    status='Kuyrukta', download_id=did)
@@ -162,13 +183,33 @@ class MediaAdapter:
             from stream_media import stream_spec
             spec, headers = stream_spec(record.url, o['stream']['page_url'], o['stream']['kind'])
             stream = dict(stream=spec, http_headers=headers)
+        def consume_queue(size, stopped):
+            if self.engine is not None:
+                limiter = self.engine.queue_limiters.get(record.queue)
+                if limiter is not None:
+                    limiter.consume(size, stopped)
         # Callbacks carry their run: a stopped run's late reports never land on the next one.
-        return video_task(record.did, record.url, record.path.parent, quality=o.get('quality', 'En İyi'),
+        task = video_task(record.did, record.url, record.path.parent, quality=o.get('quality', 'En İyi'),
                           selected_height=o.get('height'), section=o.get('section'), audio=o.get('audio'),
-                          connections=record.connections, **stream,
+                          connections=record.connections, output_name=o.get('output_name'), **stream,
+                          queue_consumer=consume_queue, settings=self.engine.settings if self.engine is not None else None,
                           progress_callback=lambda *a: self._progress(run, *a),
                           status_callback=lambda *a: self._status(run, *a),
                           metadata_callback=lambda *a: self._metadata(run, *a))
+        if self.engine is not None:
+            run_task=task._run
+            def run_with_slot():
+                key=('media',record.did,run)
+                try:
+                    task.status='Kuyrukta';task._notify_status('Kuyrukta')
+                    while not self.engine.reserve_external(key,record.queue):
+                        if task._cancel_flag.wait(.05):
+                            task._notify_status('Duraklatıldı' if task._paused else 'İptal Edildi')
+                            return
+                    run_task()
+                finally:self.engine.release_external(key)
+            task._run=run_with_slot
+        return task
 
     def _remove(self, record, delete_files, active):
         if active:

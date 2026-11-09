@@ -196,9 +196,13 @@ def settings_values(s):
                 idle_limit=bool(s.get('limit_only_when_active')), idle_min=max(1, int(s.get('idle_threshold_seconds',
                                                                                            120)) // 60),
                 end=s.get('queue_end_action', 'none'), cap=bool(s.get('browser_capture', True)),
-                pause=pause_kind(s.get('capture_paused_until', 0)), exts=list(s.get('capture_extensions') or []),
+                pause=pause_kind(s.get('capture_paused_until', 0)), pause_saved=pause_kind(s.get('capture_paused_until', 0)), exts=list(s.get('capture_extensions') or []),
                 sites=list(s.get('excluded_sites') or []), hud=bool(s.get('mini_hud')),
                 hud_size=s.get('hud_text_size', 'normal'), sound=bool(s.get('completion_sound')),
+                sound_name=s.get('completion_sound_name', 'droplet'),
+                sponsorblock=s.get('sponsorblock_mode', 'off'), chapters=bool(s.get('embed_chapters', True)),
+                server_date=bool(s.get('preserve_server_date', False)),
+                extract=bool(s.get('auto_extract', False)), extract_dir=s.get('extract_dir', ''),
                 auto_update=bool(s.get('update_check_on_start')))
 
 
@@ -229,8 +233,13 @@ def settings_saved(values, s):
                queue_end_action=values['end'], browser_capture=values['cap'],
                capture_extensions=list(values['exts']), excluded_sites=list(values['sites']),
                mini_hud=values['hud'], hud_text_size=values['hud_size'], completion_sound=values['sound'],
+               completion_sound_name=values.get('sound_name', 'droplet'),
+               sponsorblock_mode=values.get('sponsorblock', 'off'), embed_chapters=values.get('chapters', True),
+               preserve_server_date=values.get('server_date', False),
+               auto_extract=bool(values.get('extract', s.get('auto_extract', False))),
+               extract_dir=values.get('extract_dir', s.get('extract_dir', '')),
                update_check_on_start=values['auto_update'])
-    if values['pause'] != pause_kind(s.get('capture_paused_until', 0)):  # unchanged keeps the running pause
+    if values['pause'] != values.get('pause_saved', pause_kind(s.get('capture_paused_until', 0))):  # unchanged keeps the running pause
         out['capture_paused_until'] = -1 if values['pause'] == 'restart' else (
             time.time() + PAUSES[values['pause']] if values['pause'] in PAUSES else 0)
     return out
@@ -241,7 +250,10 @@ AFTER_KEYS = {'off': 'shutdown'}  # the dialog says "Kapat", the settings say sh
 
 
 def _queue(s, name):
-    return next(i for i, q in enumerate(s['queues']) if q['name'] == name)
+    for i, q in enumerate(s['queues']):
+        if q['name'] == name:
+            return i
+    raise ValueError('Kuyruk bulunamadı.')
 
 
 def schedule_plan(s, name='Ana kuyruk'):

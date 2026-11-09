@@ -1,49 +1,49 @@
-"""Explicit source/frozen desktop check; no installed app or real profile access."""
-def run():
-    import json,os,time
-    from pathlib import Path
-    from utils import ensure_config_dir
-    data=Path(os.environ['SDM_DATA_DIR']).resolve();build=(Path.cwd()/'build').resolve()
-    if not data.is_relative_to(build):raise RuntimeError('Package check profile must be inside workspace/build')
-    from gui import MainWindow
-    from main import TrayManager
-    from modern_settings import SettingsDialog
-    from app_dialogs import CapturePrompt,CompletionDialog
-    from feature_ui import ToolsDialog,SpeedGraph,SpeedHistory
-    app=MainWindow();app.engine.stop_engine();errors=[]
-    # Print the callback traceback before closing, so a failure names its cause.
-    import traceback
-    app.report_callback_exception=lambda *args:(traceback.print_exception(*args),errors.append(str(args)),app.destroy())
-    app.settings.update(clipboard_monitoring=False,notifications_enabled=False,update_check_on_start=False,duplicate_warning=False,completion_popup=False,auto_open_details=False)
-    folder=ensure_config_dir()/'downloads';folder.mkdir(exist_ok=True);app.settings['download_dir']=str(folder)
-    did=app.add_download_from_dialog('https://example.invalid/fixture','synthetic.bin',str(folder/'synthetic.bin'),auto_start=False)
-    tray=None;matrix=[]
-    try:
-        for design in ('atlas','odak'):
-            for mode in ('light','dark'):
-                app.apply_settings(dict(app.settings,design=design,color_mode=mode));app.update()
-                assert app.winfo_viewable() and app._icon_photo.width()==64
-                dialog=SettingsDialog(app);app.update();assert len(dialog.tabs)==6;dialog.destroy()
-                decisions=[];prompt=CapturePrompt(app,dict(kind='file',url='https://example.invalid/fixture',filename='synthetic.bin',filesize=1234,ticket='synthetic'),lambda token,result:decisions.append(result))
-                prompt.buttons['cancel'].invoke();assert decisions==['cancel']
-                tools=ToolsDialog(app);app.update();tools.close()
-                app.speed_history[did]=SpeedHistory();app.speed_history[did].sample(1,0,0,True);app.speed_history[did].sample(2,50,50,True)
-                graph=SpeedGraph(app,did);app.update();graph.close()
-                app.show_download_details(did);app.update();assert did in app.detail_windows;app.detail_windows[did].close()
-                app.show_mini_hud();app.update();app._mini_hud.close()
-                assert not errors,errors;matrix.append(design+'_'+mode)
-        tray=TrayManager(app)
-        if tray.icon is None:raise RuntimeError('Real system tray is required')
-        tray.start();deadline=time.monotonic()+8
-        def ready():
-            if errors:raise RuntimeError(str(errors))
-            if tray.icon.visible:
-                (data/'package-result.json').write_text(json.dumps(dict(views=matrix,tray_visible=True,profile=str(data))),encoding='utf-8')
-                tray.quit_app();return
-            if time.monotonic()>deadline:raise RuntimeError('System tray did not become visible')
-            app.after(40,ready)
-        app.after(40,ready);app.mainloop()
-        if errors:raise RuntimeError(str(errors))
-    finally:
-        app.engine.stop_engine()
-        if tray:tray.stop()
+"""Real Qt desktop/tray package acceptance, only in workspace/build profiles."""
+import json
+import os
+from pathlib import Path
+
+
+def run(app):
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QSystemTrayIcon
+    from ui.app import main as qt_main
+    data = Path(os.environ['SDM_DATA_DIR']).resolve()
+    if not data.is_relative_to((Path.cwd() / 'build').resolve()):
+        raise RuntimeError('Package check profile must be inside workspace/build')
+    if not QSystemTrayIcon.isSystemTrayAvailable():
+        raise RuntimeError('Real desktop system tray is required for package acceptance')
+    errors, views = [], []
+
+    def ready(window):
+        def check(index=0):
+            try:
+                mode = ('light', 'dark')[index]
+                window.apply_look(mode)
+                app.processEvents()
+                assert window.isVisible() and not window.grab().isNull()
+                for section in window.settings.sec_buttons:
+                    window.settings.show_section(section)
+                    assert window.settings.panes.currentWidget() is window.settings.pane_by_key[section]
+                window.shell.show_hud()
+                assert window.shell.hud.isVisible()
+                window.shell.hud.close()
+                assert window.shell.tray.isVisible()
+                views.append('qt_' + mode)
+                if index == 0:
+                    QTimer.singleShot(40, lambda: check(1))
+                else:
+                    (data / 'package-result.json').write_text(json.dumps(dict(
+                        views=views, tray_visible=True, qt=True)), encoding='utf-8')
+                    window.shell.quit()  # normal tray exit path; never kill the process.
+            except Exception:
+                errors.append('Qt desktop/package acceptance failed')
+                window.shell.quit()
+        QTimer.singleShot(60, check)
+
+    result = qt_main(app=app, on_ready=ready)
+    if errors:
+        raise RuntimeError(errors[0])
+    if views != ['qt_light', 'qt_dark']:
+        raise RuntimeError('Qt package acceptance did not complete')
+    return result

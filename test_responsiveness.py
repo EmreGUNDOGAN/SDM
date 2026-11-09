@@ -5,7 +5,6 @@ import time
 import unittest
 from pathlib import Path
 from download_engine import DownloadEngine
-from ui_mailbox import UIMailbox
 
 
 class EngineResponsivenessTests(unittest.TestCase):
@@ -47,22 +46,6 @@ class EngineResponsivenessTests(unittest.TestCase):
                 self.assertFalse(network.wait(.1));self.assertEqual(task.status,'İptal Edildi')
             finally:engine.stop_engine()
 
-    def test_worker_posts_never_call_tk_and_progress_is_coalesced(self):
-        main=threading.get_ident();calls=[];scheduled=[]
-        class Owner:
-            def after(self,delay,callback):
-                self.assert_main();scheduled.append(callback);return len(scheduled)
-            def after_cancel(self,timer):self.assert_main()
-            def assert_main(self):
-                if threading.get_ident()!=main:raise AssertionError('Worker touched Tk')
-            def report_callback_exception(self,*args):raise AssertionError(args)
-        mailbox=UIMailbox(Owner())
-        def writer():
-            for value in range(10000):mailbox.post(lambda v=value:calls.append(v),key='progress')
-        worker=threading.Thread(target=writer);worker.start();worker.join(2)
-        self.assertFalse(worker.is_alive());self.assertEqual(calls,[])
-        mailbox.drain();self.assertEqual(calls,[9999]);mailbox.close()
-        mailbox.post(lambda:calls.append('late'));self.assertEqual(calls,[9999])
 
     def test_remove_callback_waiting_for_ui_does_not_block_ui_engine_read(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -9,7 +9,6 @@ from unittest.mock import patch
 from queue_rules import default_queue,scheduled_active,validate_queues,ordered_records
 from archive_tools import extract_archive,safe_member
 from antivirus import parse_report
-from feature_ui import SpeedHistory
 from file_tools import ensure_space,organization_plan,move_plan,seconds
 
 class AdvancedFeatureTests(unittest.TestCase):
@@ -43,9 +42,6 @@ class AdvancedFeatureTests(unittest.TestCase):
         self.assertIn('doğrulanamadı',parse_report('; Processed objects: 1\n; Total OK: 0\n; Total skipped: 1',0))
         self.assertIn('şüpheli',parse_report('; Total detected: 1',0))
         self.assertIn('tehdit bulunmadı',parse_report('; Processed objects: 1\n; Total OK: 1\n; Total detected: 0\n; Suspicions: 0\n; Total skipped: 0\n; Password protected: 0\n; Corrupted: 0\n; Errors: 0',0))
-    def test_speed_average_excludes_pauses_and_restart_baseline(self):
-        h=SpeedHistory();h.sample(0,1000,100,True);h.sample(1,1100,100,True);h.sample(2,1100,0,False);h.sample(10,1100,100,True);h.sample(11,1300,200,True)
-        self.assertEqual(h.average,150);self.assertEqual(h.active_seconds,2)
     def test_disk_check_fails_before_writing(self):
         with tempfile.TemporaryDirectory() as folder,patch('file_tools.shutil.disk_usage',return_value=type('Usage',(),{'free':100})()):
             with self.assertRaises(OSError):ensure_space(Path(folder)/'file',1000)
@@ -59,16 +55,5 @@ class AdvancedFeatureTests(unittest.TestCase):
         for value in ('-1','00:90','nan'):
             with self.assertRaises(ValueError):seconds(value)
 
-    def test_named_queue_limits_and_priority_dispatch(self):
-        from advanced_actions import AdvancedActions
-        from unittest.mock import MagicMock
-        q1=dict(default_queue('Video'),limit=1);q2=dict(default_queue('Dosya'),limit=2)
-        records=[dict(id=1,priority=0,queue_name='Video',status='Kuyrukta'),dict(id=2,priority=1,queue_name='Video',status='Kuyrukta'),dict(id=3,priority=-1,queue_name='Dosya',status='Kuyrukta')]
-        app=AdvancedActions();app.settings=dict(queues=[q1,q2],max_simultaneous_downloads=3,shutdown_after_queue=False)
-        app.db=MagicMock();app.db.get_all_downloads.return_value=records;app.engine=MagicMock();app.engine.tasks={};app.video_tasks={}
-        app._running_queues={'Video','Dosya'};app._scheduled_queues=set();app._queue_ids=set();app.resume_download=MagicMock(return_value=True)
-        app.queue_tick_once()
-        self.assertEqual([call.args[0] for call in app.resume_download.call_args_list],[2,3])
-        self.assertEqual(records[0]['status'],'Kuyrukta')
 
 if __name__=='__main__':unittest.main()

@@ -3,21 +3,19 @@ Values are a plain dict; the page emits `saved(dict)` and never writes settings 
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSlider,
-                               QStackedWidget, QVBoxLayout, QWidget)
+                               QStackedWidget, QVBoxLayout, QWidget, QScrollArea)
 
 from ui import motion, theme
 
 SECTIONS = [('general', 'Genel'), ('dl', 'İndirme'), ('queue', 'Kuyruk'), ('ext', 'Tarayıcı eklentisi'),
             ('look', 'Görünüm'), ('update', 'Güncelleme'), ('backup', 'Yedek')]  # N6 (approved 9 Nov)
 TOGGLES = [('clip', 'Panodaki bağlantıyı yakala', 'Kopyaladığın bağlantı için küçük bir öneri çıkar.'),
-           ('done_toast', 'Bitince bildir', 'Sağ altta kısa bir bildirim gösterir.'),
-           ('verify', 'İndirmeden sonra bütünlük kontrolü', 'Sunucu SHA veya boyut veriyorsa karşılaştırır.')]
+           ('done_toast', 'Bitince bildir', 'Sağ altta kısa bir bildirim gösterir.')]
 GENERAL = [('minimized', 'Simge durumunda başlat', 'Windows açılınca SDM tepside bekler, pencere açılmaz.'),
            ('autostart', 'Eklenenleri hemen başlat', 'Kapalıyken yeni indirme kuyrukta bekler.'),
            ('details', 'Ayrıntıyı kendiliğinden aç', 'İndirme başlayınca sağdaki ayrıntı paneli açılır.'),
            ('donewin', 'Bitince Tamamlandı penceresi', 'Kapalıyken yalnız kısa bildirim çıkar.'),
-           ('dup', 'Aynı bağlantıyı uyar', 'Daha önce indirilen bağlantıyı eklerken sorar.'),
-           ('disk', 'Boş alanı kontrol et', 'Yer yetmeyecekse indirmeye başlamadan söyler.')]
+           ('dup', 'Aynı bağlantıyı uyar', 'Daha önce indirilen bağlantıyı eklerken sorar.')]
 CATEGORIES = ('Video', 'Müzik', 'Belgeler', 'Resimler', 'Arşivler', 'Programlar', 'Diğer')
 ENDS = [('none', 'Hiçbir şey'), ('sleep', 'Uyut'), ('shutdown', 'Kapat'), ('lock', 'Kilitle')]
 PAUSES = [('none', 'Kapalı'), ('15', '15 dk'), ('60', '1 saat'), ('restart', 'Yeniden açılana dek')]
@@ -101,7 +99,7 @@ def setting_row(title, desc, control):
 class SettingsPage(QWidget):
     saved = Signal(dict)
     look_changed = Signal(str)
-    pick_dir = Signal(str)          # N6: '' = the download folder, else a category name
+    pick_dir = Signal(str)          # '' = download folder; 'extract_dir' = archive output; else a category name
     manage_queues = Signal()
     install_extension = Signal()
     check_update = Signal()
@@ -143,12 +141,18 @@ class SettingsPage(QWidget):
         self.switches, self.segs = {}, {}
         for key, label in SECTIONS:
             pane = self._pane(key, label)
-            self.pane_by_key[key] = pane
-            self.panes.addWidget(pane)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            scroll.setWidget(pane)
+            self.pane_by_key[key] = scroll
+            self.panes.addWidget(scroll)
         right.addWidget(self.panes, 1)
         self.bar = self._save_bar()
         right.addWidget(self.bar)
         outer.addLayout(right, 1)
+        self.search.textChanged.connect(self._filter_settings)
         self._sync_controls()
         self.show_section('dl')
 
@@ -257,11 +261,21 @@ class SettingsPage(QWidget):
             self.idle_row = setting_row('Boşta sayılma süresi', 'Bu kadar dakika dokunulmazsa boşta sayılır.',
                                         self._stepper(self.idle_label, 'idle_min', 1, 60))
             lay.addWidget(self.idle_row)
+            self._seg(lay, 'sponsorblock', [('off', 'Kapalı'), ('mark', 'İşaretle'), ('cut', 'Kes')],
+                      'SponsorBlock', 'Üçüncü taraf SponsorBlock hizmeti; zaman aralığında uygulanmaz.')
+            self._switch(lay, 'chapters', 'Video bölümlerini dosyaya göm', 'Varsa bölüm başlıkları oynatıcıda görünür.')
+            self._switch(lay, 'server_date', 'Dosyanın sunucudaki tarihini koru',
+                         'Sunucu Last-Modified gönderiyorsa dosyanın değiştirilme tarihi kullanılır.')
+            self._switch(lay, 'extract', 'İndirme bitince arşivi aç',
+                         'Desteklenen arşivler ayrı klasöre çıkarılır; kaynak dosya korunur.')
+            self.extract_label = QLabel()
+            self.extract_label.setFont(theme.mono(11.5))
+            self.extract_row = setting_row('Arşiv çıktı klasörü', 'Boşsa arşivin bulunduğu klasör kullanılır.',
+                self._pair(self.extract_label, 'Değiştir', lambda: self.pick_dir.emit('extract_dir')))
+            lay.addWidget(self.extract_row)
         elif key == 'general':
             for k, title, desc in GENERAL:
                 self._switch(lay, k, title, desc)
-            self._seg(lay, 'lang', [('tr', 'Türkçe 1,5'), ('en', 'English 1.5')], 'Sayı biçimi',
-                      'Hız ve boyutlarda ondalık ayırıcı.')
         elif key == 'queue':
             self._seg(lay, 'end', ENDS, 'Kuyruk bitince',
                       'Kapat, uyut ve kilitle önce 60 saniyelik iptal penceresi gösterir.')
@@ -309,6 +323,8 @@ class SettingsPage(QWidget):
             self._switch(lay, 'hud', 'Masaüstü HUD', 'Hızı ve kalan süreyi ekranın köşesinde küçük bir kartta gösterir.')
             self._seg(lay, 'hud_size', HUD_SIZES, 'HUD yazı boyutu', 'Uzaktan okumak için büyütülebilir.')
             self._switch(lay, 'sound', 'Bitince ses çal', 'İndirme bitince kısa bir ses.')
+            self._seg(lay, 'sound_name', [('complete', 'Melodi'), ('droplet', 'Damla'), ('pop', 'Kısa')],
+                      'Tamamlanma sesi', 'Bitince ses çal açıksa seçtiğin ses kullanılır.')
         lay.addStretch(1)
         return pane
 
@@ -392,6 +408,23 @@ class SettingsPage(QWidget):
             h.addWidget(entry)
             h.addStretch(1)
 
+    def _filter_settings(self):
+        query = self.search.text().strip().casefold()
+        matches = []
+        for key,scroll in self.pane_by_key.items():
+            visible = False
+            for row in scroll.findChildren(QFrame,'setrow'):
+                text = ' '.join(label.text() for label in row.findChildren(QLabel)).casefold()
+                shown = not query or query in text
+                if row is self.idle_row:shown = shown and self.cur['idle_limit']
+                if row is self.extract_row:shown = shown and self.cur.get('extract',False)
+                row.setVisible(shown)
+                visible = visible or shown
+            self.sec_buttons[key].setVisible(not query or visible)
+            if visible:matches.append(key)
+        if query and matches and self.panes.currentWidget() not in [self.pane_by_key[k] for k in matches]:
+            self.show_section(matches[0])
+
     def set_extension_status(self, text):
         self.ext_status.setText(text)
 
@@ -447,12 +480,15 @@ class SettingsPage(QWidget):
             if c[k] in buttons:
                 buttons[c[k]].setChecked(True)
         self.dir_label.setText(c['dir'])
+        self.extract_label.setText(c.get('extract_dir') or 'Arşivin yanında')
+        self.extract_row.setVisible(c.get('extract', False))
         for name, label in self.cat_labels.items():
             label.setText(c['cat_dirs'].get(name, ''))
         self.cat_box.setVisible(c['cats'])
         self.idle_label.setText(f"{c['idle_min']} dk")
         self.idle_row.setVisible(c['idle_limit'])
         self._sync_chips()
+        self._filter_settings()
         self.look_buttons[c['look']].setChecked(True)
         if self.anim_switch.isChecked() != c['anim']:
             self.anim_switch.setChecked(c['anim'])

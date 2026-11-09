@@ -123,5 +123,32 @@ class PageDataTests(unittest.TestCase):
         self.assertEqual((off['enabled'], off['once'], off['days']), (False, '', [0]))  # the weekly pick is back
 
 
-if __name__ == '__main__':
-    unittest.main()
+
+class PauseExpiryTests(unittest.TestCase):
+    def test_unrelated_save_does_not_rearm_an_expired_pause(self):
+        from unittest.mock import patch
+        from ui.page_data import settings_values,settings_saved
+        from utils import DEFAULT_SETTINGS
+        settings=dict(DEFAULT_SETTINGS,capture_paused_until=1900)
+        with patch('ui.page_data.time.time',return_value=1000):values=settings_values(settings)
+        values['anim']=not values['anim']
+        with patch('ui.page_data.time.time',return_value=2000):updated=settings_saved(values,settings)
+        self.assertLessEqual(updated['capture_paused_until'],2000)
+
+class SettingsWriteTests(unittest.TestCase):
+    def test_failed_serialization_keeps_previous_settings_file_intact(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        import utils
+        with tempfile.TemporaryDirectory() as folder:
+            target=Path(folder)/'config.json';target.write_bytes(b'{"existing":true}')
+            def interrupted(data,handle,**kwargs):
+                handle.write('{');raise OSError('synthetic disk full')
+            with patch.object(utils,'CONFIG_DIR',Path(folder)),patch.object(utils,'CONFIG_FILE',target), \
+                 patch.object(utils.json,'dump',side_effect=interrupted):
+                self.assertFalse(utils.save_settings(utils.DEFAULT_SETTINGS))
+            self.assertEqual(target.read_bytes(),b'{"existing":true}')
+            self.assertEqual(list(Path(folder).iterdir()),[target])
+
+if __name__ == '__main__':unittest.main()
