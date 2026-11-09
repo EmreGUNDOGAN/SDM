@@ -6,14 +6,18 @@ from pathlib import Path
 def close_qt_windows():
     """Windows left alive are torn down by Qt during interpreter exit, and that order
     faults (0xC0000005) on Windows/offscreen. Close and delete them while the app runs."""
-    core = sys.modules.get('PySide6.QtCore')
-    app = core.QCoreApplication.instance() if core else None
-    if app is None:
+    try:
+        from PySide6.QtCore import QCoreApplication, QEvent
+        from PySide6.QtWidgets import QApplication
+    except ImportError:
+        return
+    app = QApplication.instance()
+    if not isinstance(app, QApplication):  # a bare QCoreApplication owns no widgets
         return
     for widget in app.topLevelWidgets():
         widget.close()
         widget.deleteLater()
-    core.QCoreApplication.sendPostedEvents(None, core.QEvent.Type.DeferredDelete)
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()
 
 
