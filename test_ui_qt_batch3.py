@@ -112,12 +112,15 @@ def main():
                 w.grab().save(str(out / 'qt-scan-dark.png'))
                 # The card closes from its own timer; a busy machine must not decide the
                 # result, so wait for it (the assertion still requires the close).
-                deadline = time.monotonic() + 3
+                deadline = time.monotonic() + 5
                 while d.isVisible() and time.monotonic() < deadline:
                     app.processEvents()
                     time.sleep(.01)
                 app.processEvents()
-                got.append('auto-closed' if not d.isVisible() else 'closed?')
+                state = (f'held={d.held()} hovered={d.hovered} pinned={d.pinned} scan={d.scan} '
+                         f'tick={d._tick.isActive()} left={d.close_btn.left:.2f} '
+                         f'visible={d.isVisible()}')
+                got.append('auto-closed' if not d.isVisible() else f'closed? ({state})')
                 assert got[-2:] == ['closed', 'auto-closed'], got
                 d2 = DoneWindow(info)
                 d2.move(60, 60)
