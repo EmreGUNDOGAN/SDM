@@ -63,7 +63,8 @@ def item(view, speed_bps=0.0, media=False):
     return dict(**error, id=view.download_id, kind=kind, name=view.file_name, site=view.url_host or '',
                 queue=view.queue, cat=CAT.get(get_category_by_extension(view.file_name), 'Diğer'),
                 fmt=ext[1:].upper(), size=(view.size or 0) / MIB, done=view.done_bytes / MIB,
-                speed=speed_bps / 1e6 if STATE[view.state] == 'down' else 0, state=STATE[view.state])
+                speed=speed_bps / 1e6 if STATE[view.state] == 'down' else 0, state=STATE[view.state],
+                torrent=view.torrent, up=view.upload_bps, peers=view.peers, peers_known=view.peers_known)
 
 
 def with_cover(result):
@@ -106,6 +107,7 @@ class EngineLink(QObject):
         window.add_dialog.started.connect(lambda choice: self.add(choice, start=True))
         window.add_dialog.queued.connect(lambda choice: self.add(choice, start=False))
         window.queue.row_action.connect(self.act)
+        window.torrent.row_action.connect(self.act)
         from ui.curl_link import CurlLink
         self.curl = CurlLink(window.add_dialog)
         window.add_dialog.link_changed.connect(self.probe)
@@ -245,6 +247,9 @@ class EngineLink(QObject):
             if self.confirm_remove:
                 return self.confirm_remove(download_id)  # N11: the user decides about the file first
             engine.submit(c.Remove(download_id))
+        elif key.startswith(('dl:', 'ul:')):  # 2.0.2 row menu: this download's own limit, bytes/s (0 = unlimited)
+            bps = int(key[3:])
+            engine.submit(c.SetSpeedLimit(download_id, bps) if key[0] == 'd' else c.SetUploadLimit(download_id, bps))
         elif key == 'folder':
             view = next((v for v in engine.snapshot() if v.download_id == download_id), None)
             if view and os.path.isdir(view.folder):
@@ -300,8 +305,9 @@ class EngineLink(QObject):
             threading.Thread(target=inspect_disk,name='SDM-DiskUsage',daemon=True).start()
         usage = self.disk_cache if self.disk_folder == self.folder else None
         free = usage.free / 1e9 if usage else 0
-        self.window.queue.show_items(items, self.history, self.today[0], free, yesterday_gb=self.today[1],
-                                     disk_used_frac=usage.used / usage.total if usage else None)
+        self.window.queue.show_items([i for i in items if not i['torrent']], self.history, self.today[0], free,
+                                     yesterday_gb=self.today[1], disk_used_frac=usage.used / usage.total if usage else None)
+        self.window.torrent.show_items([i for i in items if i['torrent']])
 
     def _disk_received(self,folder,usage):
         self.disk_running = False

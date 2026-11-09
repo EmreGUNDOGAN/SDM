@@ -75,6 +75,8 @@ class Shell(QObject):
         self.tray.toggle_pause.connect(lambda: self.link.resume_all() if self.tray.state == 'paused'
                                        else self.link.pause_all())
         self.tray.limit_changed.connect(lambda mb: self.link.adapter.submit(c.SetSpeedLimit(None, mb * MB)))
+        self.tray.set_upload(settings.get('torrent_upload_kbs', 0))
+        self.tray.upload_changed.connect(self.set_torrent_upload)
         self.tray.quit_requested.connect(self.quit)
         self.tray.show()
         window.top.add.connect(self.open_link)
@@ -134,6 +136,17 @@ class Shell(QObject):
         self.window.raise_()
         self.window.activateWindow()
         activate(int(self.window.winId()))
+
+    def set_torrent_upload(self, kbs):
+        """2.0.2 Tray › Gönderme hızı: remembered, and applied at once to a running torrent engine."""
+        if save_settings(dict(self.settings, torrent_upload_kbs=kbs)):
+            self.settings['torrent_upload_kbs'] = kbs
+        else:
+            self._say('Gönderme hızı kaydedilmedi', 'Ayarlar diske yazılamadı; bu oturumda yine uygulanır.')
+        self.link.adapter.settings['torrent_upload_kbs'] = kbs  # a torrent engine started later reads it here
+        adapter = self.link.torrents.adapter
+        if adapter is not None:
+            adapter.submit(c.SetUploadLimit(None, kbs * 1024))
 
     def quit(self):
         self.quitting = True

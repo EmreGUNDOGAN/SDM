@@ -22,6 +22,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "max_simultaneous_downloads": 3,
     "default_connections": 8,
     "speed_limit_kbs": 0,  # 0 means unlimited
+    "torrent_upload_kbs": 0,  # 2.0.2: torrent upload cap, 0 means unlimited
     "clipboard_monitoring": True,
     "start_minimized": False,
     "notifications_enabled": True,

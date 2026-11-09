@@ -2,7 +2,7 @@
 hash, remove), header column chooser, and the hash card (SHA-256, re-verify, copy). Menus are QMenu, so arrow keys,
 Enter and Esc work natively."""
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QAction, QGuiApplication
+from PySide6.QtGui import QAction, QActionGroup, QGuiApplication
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QVBoxLayout
 
 from ui import motion, theme
@@ -13,9 +13,51 @@ ROW_ACTIONS = [('restart', 'Yeniden başlat', 'R'), None, ('top', 'En üste al',
 COLUMNS = ['İlerleme', 'Boyut', 'Hız', 'Kalan', 'Durum']  # grid cells 2..6; Dosya and actions always shown
 
 
-def row_menu(parent, on_pick) -> QMenu:
+def _speed_submenu(menu, title, values, scale, current, record, pick):
+    """'İndirme hızı ›' / 'Gönderme hızı ›': one checked radio per value; `scale` turns the label unit into bytes/s."""
+    sub = menu.addMenu(f"{title}	{dict(values).get(current // scale if scale else 0, 'Özel')} ›")
+    sub.setObjectName('trayMenu')
+    group = QActionGroup(sub)
+    for value, label in values:
+        act = QAction(label, sub, checkable=True, checked=value * scale == current)
+        act.triggered.connect(lambda _=False, v=value * scale: (record(v), pick(v)))
+        group.addAction(act)
+        sub.addAction(act)
+
+
+def row_menu(parent, on_pick, item=None, limits=None) -> QMenu:
+    """`item` given (2.0.2): the full menu for that row: Başlat/Durdur, Klasörü aç, İndirme hızı ›, Gönderme hızı › (torrents),
+    Kaldır… . `limits` is a shared {id: {'dl': bytes/s, 'ul': bytes/s}} so the checked option survives re-opening."""
     menu = QMenu(parent)
     menu.setObjectName('trayMenu')
+    if item is not None:
+        from ui.tray import LIMITS, UPLOADS
+        did, state = item['id'], item.get('state')
+        mine = (limits if limits is not None else {}).setdefault(did, {'dl': 0, 'ul': 0})
+        def plain(key, text, keys=''):
+            act = menu.addAction(f'{text}	{keys}' if keys else text)
+            act.triggered.connect(lambda _=False, k=key: on_pick(k))
+        if state in ('paused', 'err'):
+            plain('play', 'Başlat')
+        if state in ('down', 'wait'):
+            plain('pause', 'Durdur')
+        if not item.get('torrent'):
+            plain('restart', 'Yeniden başlat', 'R')
+        plain('folder', 'Klasörü aç')
+        menu.addSeparator()
+        _speed_submenu(menu, 'İndirme hızı', LIMITS, 1_000_000, mine['dl'], lambda v: mine.update(dl=v),
+                       lambda v: on_pick(f'dl:{v}'))
+        if item.get('torrent'):
+            _speed_submenu(menu, 'Gönderme hızı', UPLOADS, 1024, mine['ul'], lambda v: mine.update(ul=v),
+                           lambda v: on_pick(f'ul:{v}'))
+        menu.addSeparator()
+        for key, text, keys in (() if item.get('torrent') else
+                                (('top', 'En üste al', 'Ctrl+↑'), ('up', 'Bir yukarı', '↑'), ('down', 'Bir aşağı', '↓'))):
+            plain(key, text, keys)
+        plain('hash', 'Hash göster ve doğrula', 'H')
+        menu.addSeparator()
+        plain('remove', 'Kaldır…', 'Del')
+        return menu
     for entry in ROW_ACTIONS:
         if entry is None:
             menu.addSeparator()

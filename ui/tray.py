@@ -11,7 +11,9 @@ from ui.widgets import icon_pixmap
 
 COLORS = {'idle': '#8C9892', 'down': '#6AA8FF', 'paused': '#F2B84B', 'err': '#6AA8FF'}
 DOTS = {'paused': '#F2B84B', 'err': '#E8614D'}
-LIMITS = ((0, 'Sınırsız'), (10, '10 MB/sn'), (5, '5 MB/sn'), (2, '2 MB/sn'))
+LIMITS = ((0, 'Sınırsız'), (10, '10 MB/sn'), (5, '5 MB/sn'), (2, '2 MB/sn'), (1, '1 MB/sn'))  # MB/s
+# 2.0.2 (approved board YME2HiqJyEZjYBK1nSHurE): torrent upload, KB/s; 0 = unlimited (default).
+UPLOADS = ((0, 'Sınırsız'), (5000, '5 MB/sn'), (1000, '1 MB/sn'), (512, '512 KB/sn'), (128, '128 KB/sn'))
 
 
 def tray_pixmap(state, size=32, plate=False, dpr=2.0):
@@ -49,6 +51,7 @@ class Tray(QSystemTrayIcon):
     paste_link = Signal()
     toggle_pause = Signal()
     limit_changed = Signal(int)
+    upload_changed = Signal(int)    # KB/s, torrents only
     sleep_changed = Signal(bool)
     quit_requested = Signal()
 
@@ -88,19 +91,8 @@ class Tray(QSystemTrayIcon):
         paste.setShortcutVisibleInContextMenu(True)
         self.menu.addSeparator()
         self.pause_act = self.menu.addAction(ic('pause'), 'Hepsini duraklat', self.toggle_pause.emit)
-        self.limit_menu = self.menu.addMenu(ic('bolt'), 'Hız sınırı')
-        self.limit_menu.setObjectName('trayMenu')
-        self.limit_menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.limit_menu.setWindowFlag(Qt.WindowType.FramelessWindowHint)
-        group = QActionGroup(self.limit_menu)
-        self.limit_acts = {}
-        for value, label in LIMITS:
-            a = QAction(label, self.limit_menu, checkable=True)
-            a.setChecked(value == 0)
-            a.triggered.connect(lambda _=False, v=value: self.set_limit(v, emit=True))
-            group.addAction(a)
-            self.limit_menu.addAction(a)
-            self.limit_acts[value] = a
+        self.limit_menu, self.limit_acts = self._choices(ic('arrow_down'), LIMITS, lambda v: self.set_limit(v, emit=True))
+        self.upload_menu, self.upload_acts = self._choices(ic('arrow_up'), UPLOADS, lambda v: self.set_upload(v, emit=True))
         self.sleep_act = self.menu.addAction(ic('moon'), 'Bitince bilgisayarı uyut')
         self.sleep_act.setCheckable(True)
         self.sleep_act.toggled.connect(self.sleep_changed.emit)
@@ -110,7 +102,23 @@ class Tray(QSystemTrayIcon):
         self.setContextMenu(self.menu)
         self.activated.connect(self._activated)
         self.set_limit(0)
+        self.set_upload(0)
         self.set_state('idle', 'Kuyruk boş', 'SDM · boşta')
+
+    def _choices(self, icon, values, pick):
+        menu = self.menu.addMenu(icon, '')
+        menu.setObjectName('trayMenu')
+        menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        menu.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        group, acts = QActionGroup(menu), {}
+        for value, label in values:
+            a = QAction(label, menu, checkable=True)
+            a.setChecked(value == 0)
+            a.triggered.connect(lambda _=False, v=value: pick(v))
+            group.addAction(a)
+            menu.addAction(a)
+            acts[value] = a
+        return menu, acts
 
     def _activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
@@ -128,6 +136,14 @@ class Tray(QSystemTrayIcon):
 
     def set_limit(self, value, emit=False):
         self.limit_acts[value].setChecked(True)
-        self.limit_menu.setTitle(f"Hız sınırı\t{'yok' if not value else f'{value} MB/sn'} ›")
+        self.limit_menu.setTitle(f"İndirme hızı\t{dict(LIMITS).get(value, f'{value} MB/sn')} ›")
         if emit:
             self.limit_changed.emit(value)
+
+    def set_upload(self, value, emit=False):
+        """Tray › Gönderme hızı (KB/s, torrents only); an unknown saved value shows as Sınırsız."""
+        value = value if value in self.upload_acts else 0
+        self.upload_acts[value].setChecked(True)
+        self.upload_menu.setTitle(f"Gönderme hızı\t{dict(UPLOADS)[value]} ›")
+        if emit:
+            self.upload_changed.emit(value)

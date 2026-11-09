@@ -85,6 +85,7 @@ class RowLink(QObject):
         window.details_provider = self.details
         window.hash_handler = self.show_hash
         window.queue.row_action.connect(self.act)
+        window.torrent.row_action.connect(self.act)
         link.confirm_remove = self.ask_remove
         window.top.multi.connect(lambda: self.open_multi())
         drawer = window.drawer

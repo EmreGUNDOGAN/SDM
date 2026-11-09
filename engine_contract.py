@@ -180,6 +180,12 @@ class SetSpeedLimit:
 
 
 @dataclass(frozen=True)
+class SetUploadLimit:
+    download_id: Optional[int]        # torrent only; None = all torrents (2.0.2)
+    bytes_per_sec: int                # 0 = unlimited
+
+
+@dataclass(frozen=True)
 class SetQueue:
     download_id: int
     queue: str                        # a configured queue name (N8 "move to queue", N10 deleting a queue)
@@ -199,7 +205,7 @@ class ConfirmRestart:
     run_id: int                       # the run that ended with SOURCE_CHANGED; start over from 0
 
 
-Command = Union[Add, AddMedia, AddTorrent, SelectTorrent, Start, Pause, Cancel, Remove, SetConnections, SetSpeedLimit, ChangeUrl, ConfirmRestart]
+Command = Union[Add, AddMedia, AddTorrent, SelectTorrent, Start, Pause, Cancel, Remove, SetConnections, SetSpeedLimit, SetUploadLimit, ChangeUrl, ConfirmRestart]
 
 
 @dataclass(frozen=True)
@@ -329,3 +335,7 @@ class DownloadView:
     queue: str
     error: Optional[ErrorCode] = None
     next_action: NextAction = NextAction.NONE
+    torrent: bool = False             # 2.0.2: shown on the Torrent page, not in Kuyruk
+    upload_bps: int = 0               # torrent payload upload rate
+    peers: int = 0                    # connected peers
+    peers_known: int = 0              # peers the swarm reported (connected + not connected)

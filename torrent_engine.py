@@ -28,6 +28,7 @@ class TorrentJob:
     queue: str
     priority: int = 0
     speed_limit: int = 0
+    upload_limit: int = 0             # bytes/s, 0 = unlimited (2.0.2 row menu)
     selected: tuple | None = None
     state: str = 'queued'
     error: str | None = None
@@ -43,6 +44,8 @@ class TorrentJob:
     total: int = 0
     download_rate: int = 0
     upload_rate: int = 0
+    peers: int = 0
+    peers_known: int = 0
 
     def __repr__(self):
         return f'<TorrentJob {self.download_id}: {self.state}>'
@@ -93,7 +96,8 @@ class TorrentJob:
         with self.engine.lock:
             return dict(download_id=self.download_id, state=self.state, error=self.error,
                         done_bytes=self.done, total_bytes=self.total, files=self.files,
-                        download_rate=self.download_rate, upload_rate=self.upload_rate)
+                        download_rate=self.download_rate, upload_rate=self.upload_rate,
+                        peers=self.peers, peers_known=self.peers_known)
 
 
 class TorrentEngine:
@@ -126,10 +130,19 @@ class TorrentEngine:
             'alert_mask': int(lt.alert.category_t.status_notification
                               | lt.alert.category_t.error_notification | lt.alert.category_t.storage_notification),
             'download_rate_limit': self.settings['speed_limit_kbs'] * 1024,
-            'upload_rate_limit': 16 * 1024, 'alert_queue_size': 256})
+            # 2.0.2: no hidden upload cap. Peers serve those who upload; the old fixed 16 KB/s held downloads
+            # near 0.24 MiB/s (35 MiB/s without it). SDM never seeds after completion, so upload ends with the download.
+            'upload_rate_limit': self.settings['torrent_upload_kbs'] * 1024, 'alert_queue_size': 256})
         self.session.set_alert_notify(self.changed.set)
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
+
+    def set_upload_rate(self, bytes_per_sec):
+        """Global torrent upload cap (tray / settings); 0 = unlimited."""
+        if type(bytes_per_sec) is not int or bytes_per_sec < 0:
+            raise ValueError('Gönderme hızı geçersiz.')
+        with self.lock:
+            self.session.apply_settings({'upload_rate_limit': bytes_per_sec})
 
     def add(self, download_id, source, folder, queue='Ana kuyruk', priority=0, speed_limit=0):
         # Caller reserves IDs from EngineAdapter.condition/next_id when wired.
@@ -267,6 +280,8 @@ class TorrentEngine:
                         job.done = status.total_wanted_done
                         job.download_rate = status.download_payload_rate
                         job.upload_rate = status.upload_payload_rate
+                        job.peers = status.num_peers
+                        job.peers_known = max(status.num_peers, status.list_peers)
                         if job.configured and (job.total == 0 or status.total_wanted > 0) and status.is_finished:
                             job.state, job.wanted = 'finishing', False
                             job.handle.pause()  # Disconnect immediately; wait for disk acknowledgement.
@@ -278,6 +293,7 @@ class TorrentEngine:
                             limits.append(queue['speed_limit_kbs'] * 1024 // peers)
                         effective=min((v for v in limits if v > 0), default=0)
                         job.handle.set_download_limit(1 if delta and self.limited(job) else effective)
+                        job.handle.set_upload_limit(job.upload_limit)
                     except Exception:
                         self._remove(job)
                         job.state, job.wanted, job.error = 'failed', False, 'Torrent aktarımı tamamlanamadı.'
