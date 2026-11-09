@@ -24,7 +24,8 @@ class LaunchTargetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, 'linux.torrent')
             path.write_bytes(b'd4:infod4:name5:linuxee')
-            self.assertEqual(launch_target([str(path)]), str(path.resolve()))
+            # abspath, not resolve(): Windows CI temp paths are 8.3 short names (RUNNER~1) that resolve() expands.
+            self.assertEqual(launch_target([str(path)]), os.path.abspath(path))
 
     def test_everything_else_stays_an_unsupported_start_option(self):
         for args in ([], ['--background'], ['https://example.com/a.torrent'], ['C:/missing/none.torrent'],
