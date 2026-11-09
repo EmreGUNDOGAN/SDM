@@ -115,7 +115,15 @@
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') panel.hidden = true;
   });
-  const pageUrl = () => location.href;
+  let activeVideo = null, preferredVideo = null, pickerUrl = null;
+  const pageUrl = () => globalThis.SDM_POST_URL ? globalThis.SDM_POST_URL(activeVideo) : location.href;
+  function downloadPageUrl() {
+    const current = pageUrl();
+    if (!current || current !== pickerUrl) throw new Error('Gönderi değişti; indirme menüsünü yeniden aç.');
+    return current;
+  }
+  document.addEventListener('play', event => { if (event.target instanceof HTMLVideoElement) { preferredVideo = event.target; position(); } }, true);
+  document.addEventListener('pointerdown', event => { if (event.target instanceof HTMLVideoElement) { preferredVideo = event.target; position(); } }, true);
   // YouTube Music: MP3 only, quality picked here, added to SDM without a dialog.
   const MUSIC = location.hostname === 'music.youtube.com';
   const MUSIC_BITRATES = [320, 256, 192, 128], MUSIC_DEFAULT = 192;
@@ -137,7 +145,7 @@
     return {title: text('.title') || document.title.replace(/ - YouTube Music$/, ''), artist, cover: bar?.querySelector('img.image')?.src || ''};
   }
   // Known sites send their page address; any other site downloads the stream its tab loaded (background.js).
-  const STREAM = !/(^|\.)(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|tiktok\.com|instagram\.com|x\.com|twitter\.com|facebook\.com|twitch\.tv|soundcloud\.com)$/i.test(location.hostname);
+  const STREAM = !/(^|\.)(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|tiktok\.com|instagram\.com|x\.com|twitter\.com|reddit\.com|linkedin\.com|facebook\.com|twitch\.tv|soundcloud\.com)$/i.test(location.hostname);
   let tabMedia = false;
   // Also registers this frame's address, the Referer for streams it loads.
   function refreshMedia() {
@@ -168,7 +176,7 @@
       busy = true; button.disabled = true; status.textContent = 'SDM’ye gönderiliyor…';
       try {
         await send(STREAM ? {type: 'stream-download', height: height || 0, audio, filesize}
-          : {type: 'download', url: pageUrl(), height, audio,filesize,title:root.getElementById('title').textContent});
+          : {type: 'download', url: downloadPageUrl(), height, audio,filesize,title:root.getElementById('title').textContent});
         status.textContent = 'SDM’de indirme seçim penceresi açıldı.';
         panel.hidden = true;
         sent('SDM’ye gönderildi · ' + head);
@@ -224,7 +232,11 @@
     panel.hidden = false; choices.replaceChildren();setMode('video');
     status.textContent = 'Videodaki kullanılabilir kaliteler alınıyor…'; toggle.disabled = true;
     try {
-      const info = await send(STREAM ? {type: 'stream-formats'} : {type: 'formats', url: pageUrl()});
+      pickerUrl = pageUrl();
+      if (!STREAM && !pickerUrl) throw new Error('Bu videonun gönderi bağlantısı bulunamadı; gönderiyi açıp tekrar dene.');
+      const requestedUrl = pickerUrl;
+      const info = await send(STREAM ? {type: 'stream-formats'} : {type: 'formats', url: pickerUrl});
+      if (!STREAM && (pageUrl() !== requestedUrl || pickerUrl !== requestedUrl)) throw new Error('Gönderi değişti; indirme menüsünü yeniden aç.');
       if (info.design) applyDesign(info.design);
       root.getElementById('title').textContent = info.title;
       const preferred=info.qualities.find(q=>q.height===1080)||info.qualities.find(q=>q.height<=1080)||info.qualities[0];
@@ -255,7 +267,7 @@
     busy = true; status.textContent = 'SDM’ye gönderiliyor…';
     try {
       // SDM's own selection window lists every quality; the bridge needs one preset, the recommended one.
-      await send({type: 'download', url: pageUrl(), height: preferredHeight, audio: preferredHeight === null,
+      await send({type: 'download', url: downloadPageUrl(), height: preferredHeight, audio: preferredHeight === null,
                   title: root.getElementById('title').textContent});
       panel.hidden = true;
       sent('SDM’de bütün seçenekler açıldı');
@@ -277,12 +289,16 @@
     if(message.type==='sdm-error') {panel.hidden=false;status.textContent=message.message;}
     if(message.type==='sdm-media' && !tabMedia) {tabMedia=true;position();}
   });
-  function position() {
-    if (previousUrl !== pageUrl()) {
-      panel.hidden = true; previousUrl = pageUrl();
-      if (STREAM) { tabMedia = false; refreshMedia(); }  // background forgets a tab's media on navigation
+  function checkPage() {
+    const current = pageUrl();
+    if (previousUrl !== current) {
+      panel.hidden = true; previousUrl = current;
+      if (STREAM) { tabMedia = false; refreshMedia(); }
     }
+  }
+  function position() {
     if (MUSIC) {
+      checkPage();
       // Songs often play behind cover art with no visible <video>; anchor above the player bar.
       const page = musicPage();
       host.style.display = page.song || (page.albumPage && page.list) ? 'flex' : 'none';
@@ -305,7 +321,9 @@
     videos.sort((a,b) => b.clientWidth*b.clientHeight - a.clientWidth*a.clientHeight);
     // Players drawn without a page <video> (canvas, closed shadow roots): once the
     // tab loaded a stream, the top page anchors to its largest embed or its own corner.
-    let anchor = videos[0];
+    let anchor = videos.includes(preferredVideo) ? preferredVideo : videos.find(video => !video.paused && !video.ended) || videos[0];
+    activeVideo = anchor || null;
+    checkPage();  // compare after selecting the video; an old anchor must not close the new picker.
     if (!anchor && STREAM && tabMedia && window.top === window) {
       const frames = [...document.querySelectorAll('iframe')].filter(frame => {
         const r = frame.getBoundingClientRect();

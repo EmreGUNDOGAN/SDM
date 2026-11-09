@@ -1,0 +1,336 @@
+"""F1b · E1 Ayarlar, E3 İstatistik, E15 Geçmiş and the queue page's side panel on real data. Reads the downloads
+table (ui/page_data.py turns rows into page values); writes settings with utils.save_settings and removes history
+rows through the engine that owns them. Files on disk are never deleted from here."""
+import csv
+import os
+import subprocess
+import time
+from datetime import datetime
+
+from PySide6.QtCore import QObject, QTimer
+from PySide6.QtWidgets import QFileDialog
+
+import engine_contract as c
+from preferences import validate_settings
+from ui import page_data, theme
+from ui.queues_dialog import QueuesDialog
+from utils import save_settings
+
+MB = 1_000_000
+SIDE_MS = 5000      # the side panel's day totals change slowly; the live speed comes from EngineLink
+UNDO_MS = 4000      # history "Geri al": the row really goes when the toast is gone
+
+
+class PageLink(QObject):
+    def __init__(self, window, link, settings, bridge=None, version=''):
+        super().__init__(window)
+        self.window, self.link, self.settings, self.bridge, self.version = window, link, settings, bridge, version
+        self.pending = {}  # history id -> removal timer (undo window)
+        self.peak = 0.0
+        self.db = link.adapter.database
+        from ui.scan_link import ScanLink
+        self.scan_link = ScanLink(window)
+        page = window.settings
+        page.load(page_data.settings_values(settings))
+        page.saved.connect(self.save_settings)
+        page.pick_dir.connect(self.pick_dir)
+        page.manage_queues.connect(self.open_queues)
+        page.install_extension.connect(self.install_extension)
+        page.check_update.connect(self.check_update)
+        page.export_requested.connect(self.export_backup)
+        page.import_requested.connect(self.import_backup)
+        window.schedule_link = self
+        q = window.queue
+        q.manage_queues.connect(self.open_queues)
+        q.move_to_queue.connect(self.move_selected)
+        q.set_queues([x['name'] for x in settings['queues']])
+        self.apply(page.cur)
+        window.stats.range_changed.disconnect()  # the board sample
+        window.stats.range_changed.connect(self.show_stats)
+        window.rail.changed.connect(self._entered)
+        h = window.history
+        h.reveal.connect(self.reveal)
+        h.find_file.connect(self.reveal)
+        h.redownload.connect(self.redownload)
+        h.deleted.connect(self.delete_later)
+        h.restored.connect(self.undo)
+        h.keep_changed.connect(self.keep)
+        h.export_csv.connect(self.export_csv)
+        h.clear_all.connect(self.clear_all)
+        shell = getattr(window, 'shell', None)
+        if shell:
+            shell.tray.limit_changed.connect(self.tray_limit)
+            shell.tray.sleep_changed.connect(self.tray_sleep)
+            shell.tray.sleep_act.setChecked(settings.get('queue_end_action') == 'sleep')
+        self.prune()
+        self.show_history()
+        self.show_stats('d30')
+        self.timer = QTimer(self, interval=SIDE_MS, timeout=self.side)
+        self.timer.start()
+        self.side()
+
+    def rows(self):
+        return self.db.get_all_downloads()
+
+    # ---- E1 ----
+    def save_settings(self, values):
+        """Validated + taken by the running engine (E1/E3/E4 keys) before it is written; refused = the page reverts."""
+        if not self.commit(page_data.settings_saved(values, self.settings), 'Ayarlar kaydedilmedi'):
+            return self.window.settings.load(page_data.settings_values(self.settings))
+        self.apply(values)
+
+    # ---- N6 actions ----
+    def pick_dir(self, category):
+        page = self.window.settings
+        start = page.cur.get('extract_dir') if category == 'extract_dir' else (
+            page.cur['cat_dirs'].get(category) if category else page.cur['dir'])
+        path = QFileDialog.getExistingDirectory(self.window, 'Klasör seç', start or '')
+        if not path:
+            return
+        path = os.path.normpath(path)
+        if category == 'extract_dir':
+            page.set('extract_dir', path)
+        elif category:
+            page.set('cat_dirs', dict(page.cur['cat_dirs'], **{category: path}))
+        else:
+            page.set('dir', path)
+
+    def check_update(self):
+        updates = getattr(self.window, 'updates', None)
+        if updates is None:
+            return
+        page = self.window.settings
+        if not getattr(self, '_update_wired', False):
+            updates.checked.connect(page.set_update_status)
+            self._update_wired = True
+        page.set_update_status('GitHub denetleniyor…', busy=True)
+        updates.check(manual=True)
+
+    def install_extension(self):
+        from ui.welcome_link import open_extension_setup
+        open_extension_setup('chrome')
+
+    def ext_status(self):
+        clients = self.bridge.client_snapshot() if self.bridge is not None else {}
+        if not clients:
+            return 'Bağlı değil'
+        name, info = next(iter(clients.items()))
+        return f"Bağlı · {name} · eklenti {info['version']}"
+
+    def export_backup(self):
+        from preferences import export_settings
+        path, _ = QFileDialog.getSaveFileName(self.window, 'Ayarları dışa aktar', 'sdm-ayarlar.json', 'JSON (*.json)')
+        if path:
+            try:
+                export_settings(path, self.settings)
+            except (OSError, ValueError) as error:
+                self._refused('Yedek', error, 'Yedek yazılamadı.')
+
+    def import_backup(self):
+        """Into the page only: Kaydet applies it, Geri al drops it."""
+        from preferences import import_settings
+        path, _ = QFileDialog.getOpenFileName(self.window, 'Ayar yedeği', '', 'JSON (*.json)')
+        if not path:
+            return
+        try:
+            loaded = import_settings(path)
+        except (OSError, ValueError) as error:
+            return self._refused('Yedek', error, 'Bu dosya okunamadı.')
+        page = self.window.settings
+        for key, value in page_data.settings_values(dict(self.settings, **loaded)).items():
+            page.set(key, value)
+
+    # ---- N2 schedule ----
+    def plan(self, queue='Ana kuyruk'):
+        return page_data.schedule_plan(self.settings, queue)
+
+    def save_schedule(self, plan, queue='Ana kuyruk'):
+        """Written to settings, then the running engine takes it (queue window, days, after-queue action)."""
+        try:
+            updated = page_data.schedule_saved(plan, self.settings, queue)
+        except ValueError as error:
+            return self._refused('Zamanlama kaydedilmedi', error, 'Saatleri SS:DD biçiminde yaz.')
+        return self.commit(updated, 'Zamanlama kaydedilmedi')
+
+    def commit(self, updated, title):
+        """Validated, taken by the running engine, then written; on refusal nothing changes and the user is told."""
+        previous = dict(self.link.adapter.settings)
+        try:
+            validate_settings(updated)
+            self.link.adapter.apply_settings(updated)
+        except ValueError as error:
+            return self._refused(title, error, 'Ayar geçersiz.')
+        if not save_settings(dict(self.settings, **updated)):
+            self.link.adapter.apply_settings(previous)
+            return self._refused(title, OSError('Ayarlar diske yazılamadı; klasör izinlerini ve boş alanı kontrol et.'), '')
+        self.settings.update(updated)
+        self.window.queue.set_queues([q['name'] for q in self.settings['queues']])
+        return True
+
+    def move_selected(self, queue):
+        """N8 'Seçiliyi bu kuyruğa taşı': the row whose drawer is open (the list has no multi-selection)."""
+        drawer = self.window.drawer
+        if not drawer.isVisible():
+            return self._refused('Kuyruğa taşı', ValueError('Önce bir indirmeye tıklayıp seç.'), '')
+        reply = self.link.owner(drawer.item_id).submit(c.SetQueue(drawer.item_id, queue))
+        if not reply.ok:
+            self._refused('Kuyruğa taşı', ValueError('Bu indirme taşınamadı.'), '')
+
+    def _refused(self, title, error, fallback):
+        shell = getattr(self.window, 'shell', None)
+        if shell:
+            shell._say(title, str(error) or fallback)
+        return False
+
+    # ---- N10 queues ----
+    def views(self):
+        return [v for engine in self.link.adapters() for v in engine.snapshot()]
+
+    def open_queues(self):
+        counts = {}
+        for v in self.views():
+            if v.state != c.State.FINISHED:
+                counts[v.queue] = counts.get(v.queue, 0) + 1
+        d = self.window.queues_dialog = QueuesDialog(self.settings['queues'], counts)
+        d.saved.connect(lambda queues, renames: self.save_queues(queues, renames) and d.committed())
+        d.schedule.connect(lambda name: self.window.open_schedule(name, counts.get(name, 0)))
+        d.open_over(self.window)
+
+    def save_queues(self, queues, renames):
+        """Downloads follow a renamed queue and leave a deleted one for Ana kuyruk. The engine refuses a list that
+        drops a queue still holding downloads, so: old+new names together, move the downloads, then the final list."""
+        names = {q['name'] for q in queues}
+        target = lambda old: renames.get(old) or (old if old in names else 'Ana kuyruk')  # noqa: E731
+        moving = [v for v in self.views() if target(v.queue) != v.queue]
+        keep = [q for q in self.settings['queues'] if q['name'] not in names and any(v.queue == q['name'] for v in moving)]
+        if keep and not self.commit(dict(self.settings, queues=queues + keep), 'Kuyruklar kaydedilmedi'):
+            return False
+        for v in moving:
+            self.link.owner(v.download_id).submit(c.SetQueue(v.download_id, target(v.queue)))
+        return self.commit(dict(self.settings, queues=queues), 'Kuyruklar kaydedilmedi')
+
+    def apply(self, values):
+        self.link.adapter.max_concurrent = values['par']
+        self.link.connections = values['conn']
+        self.window.top.limit_buttons[values['limit']].setChecked(True)
+        self.link.adapter.submit(c.SetSpeedLimit(None, values['limit'] * MB))
+        theme.USER_ANIMATIONS = values['anim']
+        self.settings['clipboard_monitoring'] = values['clip']
+        self.link.folder = self.settings['download_dir']
+        self.window.add_dialog.set_folder(self.link.folder)
+        shell = getattr(self.window, 'shell', None)
+        if shell:
+            shell.tray.set_limit(values['limit'])
+            if values['hud'] and shell.hud is None:
+                shell.show_hud()
+            elif not values['hud'] and shell.hud is not None:
+                shell.hud.close()
+                shell.hud = None
+            if shell.hud is not None:
+                shell.hud.set_scale(values['hud_size'])
+
+    def tray_sleep(self, on):
+        """Tray › Bitince uyut = Kuyruk bitince: Uyut (the N7 60 s card warns first)."""
+        page = self.window.settings
+        if on != (page.cur['end'] == 'sleep'):
+            page.set('end', 'sleep' if on else 'none')
+            page.save()
+
+    def tray_limit(self, mb):
+        """Tray › Hız sınırı is the same setting as E1's, so both stay in step and it is remembered."""
+        self.window.settings.set('limit', mb)
+        self.window.settings.save()
+
+    # ---- E3 / E15 ----
+    def _entered(self, key):
+        if key == 'stats':
+            self.show_stats(self.window.stats_range if hasattr(self.window, 'stats_range') else 'd30')
+        elif key == 'history':
+            self.show_history()
+
+    def show_stats(self, rng):
+        self.window.stats_range = rng
+        self.window.stats.show_data(page_data.stats_board(self.rows(), rng))
+
+    def show_history(self):
+        self.window.history.show_data(*page_data.history_board(self.rows()))
+
+    def _row(self, did):
+        return self.db.get_download(did)
+
+    def reveal(self, did):
+        row = self._row(did)
+        if row and os.path.exists(row['filepath']):
+            subprocess.Popen(['explorer', '/select,', os.path.normpath(row['filepath'])])
+        elif row and os.path.isdir(os.path.dirname(row['filepath'])):
+            os.startfile(os.path.dirname(row['filepath']))
+
+    def redownload(self, did):
+        row = self._row(did)
+        if row:
+            self.link.add(dict(url=row['url'], mode='video', quality='En iyi'), start=True)
+
+    def delete_later(self, did):
+        timer = QTimer(self, singleShot=True, interval=UNDO_MS, timeout=lambda: self._forget(did))
+        self.pending[did] = timer
+        timer.start()
+
+    def undo(self, did):
+        timer = self.pending.pop(did, None)
+        if timer:
+            timer.stop()
+
+    def _forget(self, did):
+        self.pending.pop(did, None)
+        self.link.owner(did).submit(c.Remove(did, delete_files=False))  # the record only; the file stays
+
+    def keep(self, days):
+        if not self.commit(dict(self.settings, history_keep_days=days), 'Geçmiş ayarı kaydedilmedi'):
+            return
+        self.prune()
+        self.show_history()
+
+    def prune(self):
+        days = self.settings.get('history_keep_days', 0)
+        if not days:
+            return
+        limit = time.time() - days * 86400
+        for when, row in page_data.finished(self.rows()):
+            if when.timestamp() < limit:
+                self.link.owner(row['id']).submit(c.Remove(row['id'], delete_files=False))
+
+    def clear_all(self):
+        for _, row in page_data.finished(self.rows()):
+            self.link.owner(row['id']).submit(c.Remove(row['id'], delete_files=False))
+        self.window.history.show_data([], [], dict(gb='0', files=0, moved=0, bars=[0] * 14))
+
+    def export_csv(self):
+        path, _ = QFileDialog.getSaveFileName(self.window, 'Geçmişi dışa aktar', 'sdm-gecmis.csv', 'CSV (*.csv)')
+        if path:
+            self.write_csv(path)
+
+    def write_csv(self, path):
+        with open(path, 'w', newline='', encoding='utf-8-sig') as f:  # BOM: Excel opens Turkish text right
+            out = csv.writer(f, delimiter=';')
+            out.writerow(['Tarih', 'Ad', 'Site', 'Boyut (bayt)', 'Klasör'])
+            for when, row in page_data.finished(self.rows()):
+                out.writerow([when.strftime('%Y-%m-%d %H:%M'), row['filename'], page_data._site(row['url']),
+                              row['filesize'], os.path.dirname(row['filepath'])])
+
+    # ---- queue side panel ----
+    def side(self):
+        self.window.settings.set_extension_status(self.ext_status())
+        due = page_data.once_due(self.settings, datetime.now())
+        if due:
+            self.commit(due, 'Zamanlama')  # a one-off schedule's day is over: it switches itself off
+        d = page_data.queue_side(self.rows())
+        self.link.today = (d['today_gb'], d['yesterday_gb'] or None)
+        speed = sum(i['speed'] for i in self.link.items)
+        self.peak = max(self.peak, speed)
+        q = self.window.queue
+        q.show_stats(speed, self.peak, d['week'], self.window.settings.cur['limit'])
+        q.show_breakdown(d['sites'], d['types'], d['success'], None, d['biggest_mib'])
+        clients = self.bridge.client_snapshot() if self.bridge else {}
+        connected = any(time.monotonic() - v['seen'] < 120 for v in clients.values())
+        q.show_footer(connected, self.link.connections, self.link.adapter.max_concurrent, self.link.folder,
+                      self.version)

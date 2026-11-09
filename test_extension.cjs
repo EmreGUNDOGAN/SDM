@@ -98,6 +98,66 @@ const assert = require('assert/strict');
     assert.equal((await hostBox()).right, moved.right - 16);
     await page.keyboard.press('Shift+Home');
     assert.deepEqual(await hostBox(), start);
+    // B2: real content scripts + authenticated bridge, with two different posts in one feed.
+    const feeds = [
+      {home:'https://x.com/home', pathA:'/first/status/1111111111111111111', pathB:'/second/status/2222222222222222222', tag:'article'},
+      {home:'https://www.instagram.com/', pathA:'/p/POST_A/', pathB:'/reel/POST_B/', tag:'article'},
+      {home:'https://www.reddit.com/', pathA:'/r/test/comments/abc123/', pathB:'/r/test/comments/def456/', tag:'shreddit-post', reddit:true},
+      {home:'https://www.linkedin.com/feed/', pathA:'/feed/update/urn:li:activity:1111111111111111111/', pathB:'/feed/update/urn:li:activity:2222222222222222222/', tag:'div', linkedin:true}
+    ];
+    for (const feed of feeds) {
+      const origin = new URL(feed.home).origin;
+      const article = (id, target) => `<${feed.tag} id="post${id}" ${feed.reddit ? `permalink="${target}"` : ''} ${feed.linkedin ? `class="feed-shared-update-v2" data-urn="urn:li:activity:${id === 1 ? '1111111111111111111' : '2222222222222222222'}"` : ''} style="display:block;margin:24px;width:640px">` +
+        `<video id="video${id}" style="display:block;width:620px;height:190px;background:#111"></video><a href="${target}?tracking=discard"><time>${id}</time></a></${feed.tag}>`;
+      await context.route(origin+'/**', route => route.fulfill({contentType:'text/html',body:'<body>'+article(1,feed.pathA)+article(2,feed.pathB)+'</body>'}));
+      const feedPage = await context.newPage();
+      await feedPage.setViewportSize({width:1280,height:900});
+      await feedPage.goto(feed.home);
+      await feedPage.locator('#video2').click({position:{x:100,y:80}});
+      const corner = feedPage.locator('#sdm-video-overlay').getByRole('button',{name:'SDM ile indir'});
+      await corner.click();
+      const quality = feedPage.getByRole('button',{name:/^1080p · Video \+ ses · önerilen/});
+      await quality.waitFor().catch(async error => { throw new Error(feed.home + ': ' + await feedPage.locator('#sdm-video-overlay #status').textContent() + ' — ' + error.message); });
+      const before = messages.length;
+      await quality.click();
+      const deadline=Date.now()+5000;
+      while(messages.length===before && Date.now()<deadline) await feedPage.waitForTimeout(25);
+      assert.equal(messages.length,before+1,'one selected feed video must produce one bridge request');
+      assert.equal(messages.at(-1).url,origin+feed.pathB,'the second video must not download the homepage or first post');
+      // Page JS cannot access isolated extension functions: exercise the real button for an orphan video.
+      await feedPage.evaluate(() => {
+        const orphan=document.createElement('video');orphan.id='orphan';
+        orphan.style='display:block;width:620px;height:190px;background:#222';document.body.append(orphan);
+      });
+      await feedPage.locator('#orphan').click({position:{x:100,y:80}});
+      await corner.click();
+      assert.match(await feedPage.locator('#sdm-video-overlay #status').textContent(),/gönderi bağlantısı bulunamadı/);
+      assert.equal(await feedPage.getByRole('button',{name:/^1080p/}).count(),0);
+      await feedPage.keyboard.press('Escape');
+      await feedPage.locator('#orphan').evaluate(node=>node.remove());
+      await feedPage.locator('#video2').click({position:{x:100,y:80}});
+      // Virtualized feed cards can change under an open picker; old formats cannot target the new post.
+      await corner.click();await quality.waitFor();
+      await feedPage.evaluate(() => {
+        const post=document.getElementById('post2');
+        post.querySelector('a').setAttribute('href','https://outside.invalid/never');
+        post.removeAttribute('permalink');post.removeAttribute('data-urn');
+      });
+      const count=messages.length;
+      // The target watcher may close a stale picker before the pointer arrives; both safe outcomes are required.
+      if (await quality.isVisible()) {
+        await quality.click({timeout:1500}).catch(async error => {
+          if (await feedPage.locator('#sdm-video-overlay #panel').isVisible()) throw error;
+        });
+      }
+      await feedPage.waitForTimeout(150);
+      const staleVisible=await feedPage.locator('#sdm-video-overlay #panel').isVisible();
+      if (staleVisible) assert.match(await feedPage.locator('#sdm-video-overlay #status').textContent(),/Gönderi değişti/);
+      assert.equal(messages.length,count,'stale quality menu must not start another post');
+      await feedPage.close();
+    }
+    console.log('B2 four feeds: actual content scripts, authenticated bridge, selected post identity and stale-menu rejection OK.');
+
     console.log('Extension browser UI, real authenticated bridge fetch, 1080p selection and MP3: OK');
   } finally {
     if (context) await context.close();

@@ -1,9 +1,11 @@
 """N3 · Araçlar (approved 8 Nov, board YeniAraclar.dc.html): five tools in a left column (convert, cut, test links,
 sort a folder by type, subtitles), the chosen tool's form on the right (slides in), output folder, progress strip and
 a primary action. `run` carries (tool, params); the app reports back with set_progress / set_done."""
+import os
+
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QStackedWidget,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton,
+                               QStackedWidget, QVBoxLayout, QWidget)
 
 from ui import motion, theme
 from ui.settings_page import segmented
@@ -68,6 +70,7 @@ class ToolButton(QFrame):
 
 class ToolsWindow(QFrame):
     run = Signal(str, dict)
+    closed = Signal()  # a running tool stops when the window goes
 
     def __init__(self, source_name='', folder='D:\\İndirilenler\\Araçlar'):
         super().__init__()
@@ -75,6 +78,8 @@ class ToolsWindow(QFrame):
         self.setWindowTitle('Araçlar')
         self.setFixedSize(900, 560)
         self.tool, self.fmt, self.source = 'convert', 'MP3', source_name
+        self.source_path, self.sort_path, self.out_path = '', '', folder
+        self.source_rows = []
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -124,6 +129,7 @@ class ToolsWindow(QFrame):
         ot.addWidget(self.folder)
         change = QPushButton('Değiştir')
         change.setObjectName('smallBtn')
+        change.clicked.connect(self._choose_output)
         out.addLayout(ot, 1)
         out.addWidget(change)
         right.addLayout(out)
@@ -149,7 +155,7 @@ class ToolsWindow(QFrame):
         lay.addLayout(right, 1)
         self.pick('convert')
 
-    def _file_row(self, text):
+    def _file_row(self, text, choose):
         f = QFrame()
         f.setObjectName('previewCard')
         h = QHBoxLayout(f)
@@ -158,9 +164,34 @@ class ToolsWindow(QFrame):
         name.setFont(theme.mono(12))
         b = QPushButton('Değiştir')
         b.setObjectName('smallBtn')
+        b.clicked.connect(choose)
         h.addWidget(name, 1)
         h.addWidget(b)
+        f.name = name
         return f
+
+    # ---- paths: the file / folder a tool works on, and where its output goes ----
+    def set_source(self, path):
+        self.source_path = path
+        for row in self.source_rows:
+            row.name.setText(os.path.basename(path))
+
+    def _choose_source(self):
+        path, _ = QFileDialog.getOpenFileName(self, 'Dosya seç', os.path.dirname(self.source_path))
+        if path:
+            self.set_source(os.path.normpath(path))
+
+    def _choose_sort(self):
+        path = QFileDialog.getExistingDirectory(self, 'Düzenlenecek klasör', self.sort_path)
+        if path:
+            self.sort_path = os.path.normpath(path)
+            self.sort_row.name.setText(self.sort_path)
+
+    def _choose_output(self):
+        path = QFileDialog.getExistingDirectory(self, 'Çıktı klasörü', self.out_path)
+        if path:
+            self.out_path = os.path.normpath(path)
+            self.folder.setText(self.out_path)
 
     def _form(self, key):
         w = QWidget()
@@ -168,7 +199,9 @@ class ToolsWindow(QFrame):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(12)
         if key in ('convert', 'cut', 'subs'):
-            v.addWidget(self._file_row(self.source or 'Dosya seçilmedi'))
+            row = self._file_row(self.source or 'Dosya seçilmedi', self._choose_source)
+            self.source_rows.append(row)
+            v.addWidget(row)
         if key == 'convert':
             seg, self.fmt_buttons = segmented(FORMATS, lambda f: setattr(self, 'fmt', f))
             seg.setAccessibleName('Hedef biçim')
@@ -190,7 +223,8 @@ class ToolsWindow(QFrame):
             self.links.setAccessibleName('Bağlantılar')
             v.addWidget(self.links)
         elif key == 'sort':
-            v.addWidget(self._file_row('Klasör seçilmedi'))
+            self.sort_row = self._file_row('Klasör seçilmedi', self._choose_sort)
+            v.addWidget(self.sort_row)
             note = QLabel('Video, Müzik, Belgeler, Programlar, Arşivler alt klasörlerine taşınır. Aynı ad varsa '
                           'numara eklenir.')
             note.setWordWrap(True)
@@ -238,6 +272,18 @@ class ToolsWindow(QFrame):
         self.bar.show()
         self.bar.set_progress(frac, 'down', 4.0)
         self.status.setText(f'{text} · {int(frac * 100)}%')
+
+    def set_ready(self, text, action):
+        """A two-step tool (sort) waits for the user's go: the plan is shown, the button names the next step."""
+        self.action.setEnabled(True)
+        self.action.setText(action)
+        self.bar.hide()
+        self.status.setText(text)
+        self.status.setStyleSheet('')
+
+    def closeEvent(self, e):
+        self.closed.emit()
+        super().closeEvent(e)
 
     def set_done(self, text, ok=True):
         spec = next(t for t in TOOLS if t[0] == self.tool)

@@ -69,6 +69,22 @@ class QueueFeatureTests(unittest.TestCase):
         self.assertTrue(reply.ok)
         self.assertEqual(self.adapter.records[reply.download_id].path, override/'manual.zip')
 
+    def test_set_queue_moves_a_task_so_its_old_queue_can_go(self):
+        self.adapter.close()
+        main, night = default_queue(), default_queue('Gece')
+        self.adapter = EngineAdapter(self.db, queues=[main, night])
+        did = self.add(queue='Gece')
+        with self.assertRaises(ValueError):
+            self.adapter.apply_settings(dict(DEFAULT_SETTINGS, queues=[main]))  # a task still lives in Gece
+        self.assertEqual(self.adapter.submit(c.SetQueue(did, 'Yok')).error_code, c.ErrorCode.INVALID_ARGUMENT)
+        self.assertTrue(self.adapter.submit(c.SetQueue(did, 'Ana kuyruk')).ok)
+        self.assertEqual(next(v for v in self.adapter.snapshot() if v.download_id == did).queue, 'Ana kuyruk')
+        self.until(lambda: (self.db.get_download(did) or {}).get('queue_name') == 'Ana kuyruk')  # after the insert
+        self.adapter.apply_settings(dict(DEFAULT_SETTINGS, queues=[main]))
+        self.assertTrue(self.adapter.submit(c.Start(did)).ok)
+        self.until(lambda: self.terminal(did))
+        self.assertTrue(any(isinstance(e, c.Finished) and e.env.download_id == did for e in self.events))
+
     def test_two_queues_have_distinct_shared_rate_limits_and_sha(self):
         self.adapter.close()
         qa, qb = default_queue('slow'), default_queue('fast')

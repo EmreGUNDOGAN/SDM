@@ -36,7 +36,7 @@ Events and order
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional, Union
 
@@ -100,6 +100,49 @@ class Add:
     queue: str = 'Ana kuyruk'
     referer: Optional[str] = None
     headers_ref: Optional[str] = None  # opaque in-memory handle to secret headers; never the values
+    overwrite: bool = False            # explicit user choice; publish only after full validation
+    method: str = "GET"
+    body: Optional[bytes] = field(default=None, repr=False)  # memory only; never in DB/events
+
+
+@dataclass(frozen=True)
+class AddMedia:
+    """A yt-dlp video or audio download; media_adapter.py takes it, engine_adapter.py stays for direct files.
+    Start/Pause/Cancel/Remove and every event work as for Add."""
+    url: str
+    folder: str
+    height: Optional[int] = None      # video: exact height from the site's format list; None = best
+    audio_codec: Optional[str] = None  # set = audio only: 'mp3' (converted), 'm4a' / 'opus' (the site's own audio)
+    audio_bitrate: Optional[int] = None  # mp3 only, in kb/s (128/192/256/320)
+    start_s: Optional[float] = None   # section start/end in seconds; both or neither
+    end_s: Optional[float] = None
+    connections: int = 8
+    queue: str = 'Ana kuyruk'
+    stream_kind: Optional[str] = None  # a stream found on a web page: 'hls' / 'dash' / 'file'; needs page_url
+    page_url: Optional[str] = None     # the page it played on: its Referer/Origin go with every request
+    entries: tuple = ()                # an audio list (YouTube Music album/playlist): one row, songs in turn
+    numbered: bool = False             # album: "NN - Title" files in one folder
+    title: Optional[str] = None        # the list's name for its folder and row
+    file_name: Optional[str] = None    # optional output leaf name; never an absolute path
+
+
+@dataclass(frozen=True)
+class AddTorrent:
+    source: str = field(repr=False)
+    folder: str
+    queue: str = 'Ana kuyruk'
+
+
+@dataclass(frozen=True)
+class SelectTorrent:
+    download_id: int
+    selected: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class TorrentFiles:
+    env: Envelope
+    files: tuple  # (stable file index, relative safe name, bytes); no trackers or native object.
 
 
 @dataclass(frozen=True)
@@ -137,6 +180,12 @@ class SetSpeedLimit:
 
 
 @dataclass(frozen=True)
+class SetQueue:
+    download_id: int
+    queue: str                        # a configured queue name (N8 "move to queue", N10 deleting a queue)
+
+
+@dataclass(frozen=True)
 class ChangeUrl:
     download_id: int
     url: str                          # accepted now; checked on the network later -> UrlChecked
@@ -150,7 +199,7 @@ class ConfirmRestart:
     run_id: int                       # the run that ended with SOURCE_CHANGED; start over from 0
 
 
-Command = Union[Add, Start, Pause, Cancel, Remove, SetConnections, SetSpeedLimit, ChangeUrl, ConfirmRestart]
+Command = Union[Add, AddMedia, AddTorrent, SelectTorrent, Start, Pause, Cancel, Remove, SetConnections, SetSpeedLimit, ChangeUrl, ConfirmRestart]
 
 
 @dataclass(frozen=True)
@@ -260,7 +309,7 @@ class RemoveFailed:
     message: str                      # short Turkish text from the code table, no paths beyond the file name
 
 
-Event = Union[Probed, Progress, StateChanged, UrlChecked, Finished, Failed, Removed, RemoveFailed]
+Event = Union[TorrentFiles, Probed, Progress, StateChanged, UrlChecked, Finished, Failed, Removed, RemoveFailed]
 
 
 # ---- Initial load (app start) ----

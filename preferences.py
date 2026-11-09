@@ -4,7 +4,7 @@ from pathlib import Path
 from capture_policy import normalize_domain
 from utils import DEFAULT_SETTINGS, normalize_download_settings
 from theme_catalog import LEGACY_THEMES, migrate_settings
-from ui_tokens import DESIGNS, COLOR_MODES, HUD_TEXT_SIZES
+from theme_catalog import DESIGNS, COLOR_MODES, HUD_TEXT_SIZES
 
 
 def validate_settings(data):

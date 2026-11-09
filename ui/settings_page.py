@@ -2,17 +2,24 @@
 Values are a plain dict; the page emits `saved(dict)` and never writes settings itself."""
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton, QSlider,
-                               QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSlider,
+                               QStackedWidget, QVBoxLayout, QWidget, QScrollArea)
 
 from ui import motion, theme
 
-SECTIONS = [('general', 'Genel'), ('dl', 'İndirme'), ('net', 'Ağ'), ('music', 'Müzik'), ('ext', 'Tarayıcı eklentisi'),
-            ('look', 'Görünüm'), ('update', 'Güncelleme'), ('backup', 'Yedek')]
+SECTIONS = [('general', 'Genel'), ('dl', 'İndirme'), ('queue', 'Kuyruk'), ('ext', 'Tarayıcı eklentisi'),
+            ('look', 'Görünüm'), ('update', 'Güncelleme'), ('backup', 'Yedek')]  # N6 (approved 9 Nov)
 TOGGLES = [('clip', 'Panodaki bağlantıyı yakala', 'Kopyaladığın bağlantı için küçük bir öneri çıkar.'),
-           ('done_toast', 'Bitince bildir', 'Sağ altta kısa bir bildirim gösterir.'),
-           ('verify', 'İndirmeden sonra bütünlük kontrolü', 'Sunucu SHA veya boyut veriyorsa karşılaştırır.'),
-           ('sleep_after', 'Kuyruk bitince bilgisayarı uyut', 'Yalnız bu oturum için önerilir.')]
+           ('done_toast', 'Bitince bildir', 'Sağ altta kısa bir bildirim gösterir.')]
+GENERAL = [('minimized', 'Simge durumunda başlat', 'Windows açılınca SDM tepside bekler, pencere açılmaz.'),
+           ('autostart', 'Eklenenleri hemen başlat', 'Kapalıyken yeni indirme kuyrukta bekler.'),
+           ('details', 'Ayrıntıyı kendiliğinden aç', 'İndirme başlayınca sağdaki ayrıntı paneli açılır.'),
+           ('donewin', 'Bitince Tamamlandı penceresi', 'Kapalıyken yalnız kısa bildirim çıkar.'),
+           ('dup', 'Aynı bağlantıyı uyar', 'Daha önce indirilen bağlantıyı eklerken sorar.')]
+CATEGORIES = ('Video', 'Müzik', 'Belgeler', 'Resimler', 'Arşivler', 'Programlar', 'Diğer')
+ENDS = [('none', 'Hiçbir şey'), ('sleep', 'Uyut'), ('shutdown', 'Kapat'), ('lock', 'Kilitle')]
+PAUSES = [('none', 'Kapalı'), ('15', '15 dk'), ('60', '1 saat'), ('restart', 'Yeniden açılana dek')]
+HUD_SIZES = [('normal', 'Normal'), ('large', 'Büyük'), ('xlarge', 'Çok büyük')]
 LIMITS = [(0, 'Sınırsız'), (10, '10'), (5, '5'), (2, '2 MB/sn')]
 LOOKS = [('dark', 'Koyu'), ('light', 'Açık'), ('system', 'Sisteme uy')]
 
@@ -92,6 +99,12 @@ def setting_row(title, desc, control):
 class SettingsPage(QWidget):
     saved = Signal(dict)
     look_changed = Signal(str)
+    pick_dir = Signal(str)          # '' = download folder; 'extract_dir' = archive output; else a category name
+    manage_queues = Signal()
+    install_extension = Signal()
+    check_update = Signal()
+    export_requested = Signal()
+    import_requested = Signal()
 
     def __init__(self, values: dict):
         super().__init__()
@@ -125,14 +138,21 @@ class SettingsPage(QWidget):
         right = QVBoxLayout()
         self.panes = QStackedWidget()
         self.pane_by_key = {}
+        self.switches, self.segs = {}, {}
         for key, label in SECTIONS:
             pane = self._pane(key, label)
-            self.pane_by_key[key] = pane
-            self.panes.addWidget(pane)
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            scroll.setWidget(pane)
+            self.pane_by_key[key] = scroll
+            self.panes.addWidget(scroll)
         right.addWidget(self.panes, 1)
         self.bar = self._save_bar()
         right.addWidget(self.bar)
         outer.addLayout(right, 1)
+        self.search.textChanged.connect(self._filter_settings)
         self._sync_controls()
         self.show_section('dl')
 
@@ -182,6 +202,10 @@ class SettingsPage(QWidget):
         h.setStyleSheet('font-size: 15px; font-weight: 700;')
         lay.addWidget(h)
         if key == 'dl':
+            self.dir_label = QLabel()
+            self.dir_label.setFont(theme.mono(12))
+            lay.addWidget(setting_row('İndirme klasörü', 'Yeni indirmelerin varsayılan yeri.',
+                                      self._pair(self.dir_label, 'Değiştir', lambda: self.pick_dir.emit(''))))
             self.par_label = QLabel()
             self.par_label.setFont(theme.mono(13, True))
             step = QWidget()
@@ -212,14 +236,83 @@ class SettingsPage(QWidget):
             lay.addWidget(setting_row('Dosya başına bağlantı', 'Çok bağlantı hızlandırır; bazı siteler sınırlayabilir.', cbox))
             seg, self.limit_buttons = segmented(LIMITS, lambda v: self.set('limit', v))
             lay.addWidget(setting_row('Hız sınırı', 'Bütün indirmelerin toplamı.', seg))
-            self.switches = {}
             for k, title, desc in TOGGLES:
                 sw = Switch()
                 sw.setAccessibleName(title)
                 sw.clicked.connect(lambda on, kk=k: self.set(kk, on))
                 self.switches[k] = sw
                 lay.addWidget(setting_row(title, desc, sw))
-        elif key == 'look':
+            self._switch(lay, 'cats', 'Türe göre klasör', 'Video, Müzik, Belgeler… kendi klasörlerine iner.')
+            self.cat_box = QWidget()
+            cb = QVBoxLayout(self.cat_box)
+            cb.setContentsMargins(0, 0, 0, 0)
+            self.cat_labels = {}
+            for name in CATEGORIES:
+                path = QLabel()
+                path.setFont(theme.mono(11.5))
+                self.cat_labels[name] = path
+                cb.addWidget(setting_row(name, '', self._pair(path, 'Değiştir', lambda _=False, n=name:
+                                                                self.pick_dir.emit(n))))
+            lay.addWidget(self.cat_box)
+            self._switch(lay, 'idle_limit', 'Hız sınırını yalnız bilgisayar başındayken uygula',
+                         'Klavye ve fare boşta kalınca indirmeler tam hıza çıkar; dönünce sınır geri gelir.')
+            self.idle_label = QLabel()
+            self.idle_label.setFont(theme.mono(13, True))
+            self.idle_row = setting_row('Boşta sayılma süresi', 'Bu kadar dakika dokunulmazsa boşta sayılır.',
+                                        self._stepper(self.idle_label, 'idle_min', 1, 60))
+            lay.addWidget(self.idle_row)
+            self._seg(lay, 'sponsorblock', [('off', 'Kapalı'), ('mark', 'İşaretle'), ('cut', 'Kes')],
+                      'SponsorBlock', 'Üçüncü taraf SponsorBlock hizmeti; zaman aralığında uygulanmaz.')
+            self._switch(lay, 'chapters', 'Video bölümlerini dosyaya göm', 'Varsa bölüm başlıkları oynatıcıda görünür.')
+            self._switch(lay, 'server_date', 'Dosyanın sunucudaki tarihini koru',
+                         'Sunucu Last-Modified gönderiyorsa dosyanın değiştirilme tarihi kullanılır.')
+            self._switch(lay, 'extract', 'İndirme bitince arşivi aç',
+                         'Desteklenen arşivler ayrı klasöre çıkarılır; kaynak dosya korunur.')
+            self.extract_label = QLabel()
+            self.extract_label.setFont(theme.mono(11.5))
+            self.extract_row = setting_row('Arşiv çıktı klasörü', 'Boşsa arşivin bulunduğu klasör kullanılır.',
+                self._pair(self.extract_label, 'Değiştir', lambda: self.pick_dir.emit('extract_dir')))
+            lay.addWidget(self.extract_row)
+        elif key == 'general':
+            for k, title, desc in GENERAL:
+                self._switch(lay, k, title, desc)
+        elif key == 'queue':
+            self._seg(lay, 'end', ENDS, 'Kuyruk bitince',
+                      'Kapat, uyut ve kilitle önce 60 saniyelik iptal penceresi gösterir.')
+            b = QPushButton('Kuyrukları yönet')
+            b.clicked.connect(self.manage_queues.emit)
+            lay.addWidget(setting_row('Kuyruklar ve zamanlama', 'Ad, aynı anda indirme, hız sınırı ve saat.', b))
+        elif key == 'ext':
+            self.ext_status = QLabel()
+            install = QPushButton('Eklentiyi kur')
+            install.clicked.connect(self.install_extension.emit)
+            lay.addWidget(setting_row('Durum', 'Tarayıcı eklentisinin SDM ile bağlantısı.',
+                                      self._pair(self.ext_status, None, None, install)))
+            self._switch(lay, 'cap', 'Tarayıcı indirmelerini yakala',
+                         'Kapalıyken tarayıcı dosyayı kendisi indirir. Alt+tık her zaman tarayıcıya bırakır.')
+            self._seg(lay, 'pause', PAUSES, 'Yakalamayı bir süre duraklat',
+                      'Süre bitince kendiliğinden açılır.')
+            self.chip_rows = {}
+            for k, title, hint in (('exts', 'Yakalanacak uzantılar · boş = bütün dosyalar', '.uzantı'),
+                                   ('sites', 'Hariç tutulan siteler', 'site.com')):
+                self.chip_rows[k] = self._chips(lay, k, title, hint)
+        elif key == 'update':
+            self.update_status = QLabel('Son denetim: bu oturumda yok')
+            self.update_status.setProperty('role', 'muted')
+            self.check_btn = QPushButton('Güncellemeyi denetle')
+            self.check_btn.setProperty('primary', True)
+            self.check_btn.clicked.connect(self.check_update.emit)
+            lay.addWidget(setting_row('Güncelleme', 'Yalnız kararlı sürümler; kurulum dosyası SHA-256 ile karşılaştırılır.',
+                                      self._pair(self.update_status, None, None, self.check_btn)))
+            self._switch(lay, 'auto_update', 'Açılışta denetle',
+                         'Program açıldıktan birkaç saniye sonra sessizce bakar; yeni sürüm yoksa bir şey göstermez.')
+        elif key == 'backup':
+            out, back = QPushButton('Dışa aktar…'), QPushButton('Geri yükle…')
+            out.clicked.connect(self.export_requested.emit)
+            back.clicked.connect(self.import_requested.emit)
+            lay.addWidget(setting_row('Ayar yedeği', "Geri yüklenen ayar Kaydet'e basmadan uygulanmaz. Eklenti anahtarı, "
+                                      'geçmiş ve dosyalar yedeğe girmez.', self._pair(out, None, None, back)))
+        if key == 'look':
             seg, self.look_buttons = segmented(LOOKS, self._pick_look)
             lay.addWidget(setting_row('Tema', 'Seçtiğin tema hemen uygulanır; Kaydet\'e basmazsan geri döner.', seg))
             self.anim_switch = Switch()
@@ -227,12 +320,118 @@ class SettingsPage(QWidget):
             self.anim_switch.clicked.connect(lambda on: self.set('anim', on))
             lay.addWidget(setting_row('Animasyonlar', 'Windows\'ta animasyonlar kapalıysa bu ayardan bağımsız kapanır.',
                                       self.anim_switch))
-        else:
-            note = QLabel('Bu bölüm sonraki dilimde.')
-            note.setProperty('role', 'muted')
-            lay.addWidget(note)
+            self._switch(lay, 'hud', 'Masaüstü HUD', 'Hızı ve kalan süreyi ekranın köşesinde küçük bir kartta gösterir.')
+            self._seg(lay, 'hud_size', HUD_SIZES, 'HUD yazı boyutu', 'Uzaktan okumak için büyütülebilir.')
+            self._switch(lay, 'sound', 'Bitince ses çal', 'İndirme bitince kısa bir ses.')
+            self._seg(lay, 'sound_name', [('complete', 'Melodi'), ('droplet', 'Damla'), ('pop', 'Kısa')],
+                      'Tamamlanma sesi', 'Bitince ses çal açıksa seçtiğin ses kullanılır.')
         lay.addStretch(1)
         return pane
+
+    # ---- N6 row helpers (existing controls only) ----
+    def _switch(self, lay, key, title, desc):
+        sw = Switch()
+        sw.setAccessibleName(title)
+        sw.clicked.connect(lambda on, k=key: self.set(k, on))
+        self.switches[key] = sw
+        lay.addWidget(setting_row(title, desc, sw))
+
+    def _seg(self, lay, key, options, title, desc):
+        seg, buttons = segmented(options, lambda v, k=key: self.set(k, v))
+        seg.setAccessibleName(title)
+        self.segs[key] = buttons
+        lay.addWidget(setting_row(title, desc, seg))
+
+    def _pair(self, label, text, slot, button=None):
+        box = QWidget()
+        h = QHBoxLayout(box)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.addWidget(label)
+        if button is None:
+            button = QPushButton(text)
+            button.setObjectName('smallBtn')
+            button.clicked.connect(slot)
+        h.addWidget(button)
+        return box
+
+    def _stepper(self, label, key, low, high):
+        box = QWidget()
+        h = QHBoxLayout(box)
+        h.setContentsMargins(0, 0, 0, 0)
+        for txt, d in (('−', -1), (None, 0), ('+', 1)):
+            if txt is None:
+                h.addWidget(label)
+                continue
+            b = QPushButton(txt)
+            b.setFixedSize(32, 32)
+            b.setAccessibleName('Azalt' if d < 0 else 'Artır')
+            b.clicked.connect(lambda _=False, dd=d: self.set(key, max(low, min(high, self.cur[key] + dd))))
+            h.addWidget(b)
+        return box
+
+    def _chips(self, lay, key, title, hint):
+        box = QWidget()
+        h = QHBoxLayout(box)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(6)
+        entry = QLineEdit()
+        entry.setPlaceholderText(hint)
+        entry.setAccessibleName(title)
+        entry.setFixedWidth(150)
+        entry.returnPressed.connect(lambda: self._chip_add(key, entry))
+        cap = QLabel(title)
+        cap.setStyleSheet('font-weight: 600;')
+        lay.addWidget(cap)
+        lay.addWidget(box)
+        return h, entry
+
+    def _chip_add(self, key, entry):
+        text = entry.text().strip().lower()
+        if key == 'exts' and text and not text.startswith('.'):
+            text = '.' + text
+        if text and text not in self.cur[key]:
+            self.set(key, self.cur[key] + [text])
+        entry.clear()
+
+    def _sync_chips(self):
+        for key, (h, entry) in self.chip_rows.items():
+            while h.count():
+                w = h.takeAt(0).widget()
+                if w and w is not entry:
+                    w.deleteLater()
+            for value in self.cur[key]:
+                chip = QPushButton(f'{value}  ×')
+                chip.setObjectName('dayPill')
+                chip.setAccessibleName(f'{value} kaldır')
+                chip.clicked.connect(lambda _=False, k=key, v=value: self.set(k, [x for x in self.cur[k] if x != v]))
+                h.addWidget(chip)
+            h.addWidget(entry)
+            h.addStretch(1)
+
+    def _filter_settings(self):
+        query = self.search.text().strip().casefold()
+        matches = []
+        for key,scroll in self.pane_by_key.items():
+            visible = False
+            for row in scroll.findChildren(QFrame,'setrow'):
+                text = ' '.join(label.text() for label in row.findChildren(QLabel)).casefold()
+                shown = not query or query in text
+                if row is self.idle_row:shown = shown and self.cur['idle_limit']
+                if row is self.extract_row:shown = shown and self.cur.get('extract',False)
+                row.setVisible(shown)
+                visible = visible or shown
+            self.sec_buttons[key].setVisible(not query or visible)
+            if visible:matches.append(key)
+        if query and matches and self.panes.currentWidget() not in [self.pane_by_key[k] for k in matches]:
+            self.show_section(matches[0])
+
+    def set_extension_status(self, text):
+        self.ext_status.setText(text)
+
+    def set_update_status(self, text, busy=False):
+        self.update_status.setText(text)
+        self.check_btn.setEnabled(not busy)
+        self.check_btn.setText('Denetleniyor…' if busy else 'Güncellemeyi denetle')
 
     def _save_bar(self):
         bar = QFrame()
@@ -277,6 +476,19 @@ class SettingsPage(QWidget):
         for k, sw in self.switches.items():
             if sw.isChecked() != c[k]:
                 sw.setChecked(c[k])
+        for k, buttons in self.segs.items():
+            if c[k] in buttons:
+                buttons[c[k]].setChecked(True)
+        self.dir_label.setText(c['dir'])
+        self.extract_label.setText(c.get('extract_dir') or 'Arşivin yanında')
+        self.extract_row.setVisible(c.get('extract', False))
+        for name, label in self.cat_labels.items():
+            label.setText(c['cat_dirs'].get(name, ''))
+        self.cat_box.setVisible(c['cats'])
+        self.idle_label.setText(f"{c['idle_min']} dk")
+        self.idle_row.setVisible(c['idle_limit'])
+        self._sync_chips()
+        self._filter_settings()
         self.look_buttons[c['look']].setChecked(True)
         if self.anim_switch.isChecked() != c['anim']:
             self.anim_switch.setChecked(c['anim'])
@@ -287,6 +499,11 @@ class SettingsPage(QWidget):
             motion.rise_in([self.bar])
         elif not n:
             self.bar.hide()
+
+    def load(self, values):
+        """The saved app settings (F1b), replacing the defaults; nothing counts as changed."""
+        self.saved_values, self.cur = dict(values), dict(values)
+        self._sync_controls()
 
     def revert(self):
         look_changed = self.cur['look'] != self.saved_values['look']

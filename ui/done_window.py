@@ -13,11 +13,11 @@ from ui.widgets import ElideLabel, icon_pixmap
 
 SECS = 10
 SCAN = {  # state: (head, detail)
-    'idle': ('Henüz taranmadı', 'Kaspersky ile; yalnız sen başlatınca taranır.'),
-    'scanning': ('Kaspersky ile taranıyor…', 'Pencere tarama bitene dek kapanmaz.'),
-    'clean': ('Tehdit bulunmadı', 'Taranan nesnelerde tehdit yok. Arşiv içi Kaspersky ayarına bağlı.'),
-    'threat': ('Tehdit veya şüpheli nesne bulundu', 'Dosyayı açma. Kaspersky raporunu incele.'),
-    'unsure': ('Sonuç tam doğrulanamadı', 'Dosya temiz olarak işaretlenmedi; Kaspersky raporuna bak.'),
+    'idle': ('Henüz taranmadı', 'Kaspersky, yoksa Windows Defender ile; yalnız sen başlatınca taranır.'),
+    'scanning': ('Virüs taranıyor…', 'Pencere tarama bitene dek kapanmaz.'),
+    'clean': ('Tehdit bulunmadı', 'Taranan nesnelerde tehdit yok.'),
+    'threat': ('Tehdit veya şüpheli nesne bulundu', 'Dosyayı açma. Tarama raporunu incele.'),
+    'unsure': ('Sonuç tam doğrulanamadı', 'Dosya temiz olarak işaretlenmedi; tarama raporuna bak.'),
 }
 TONE = {'clean': 'mint', 'threat': 'coral', 'unsure': 'amber', 'scanning': 'acc'}
 TONE_TX = {'mint': 'mint_tx', 'coral': 'coral_tx', 'amber': 'amber', 'acc': 'acc_tx'}
@@ -47,9 +47,9 @@ class Tile(QWidget):
     def play(self):
         self.c = self.pop = self.tick = 0.0
         motion.animate(self, 0.0, 1.0, 450, lambda v: self._set('c', v))
-        QTimer.singleShot(300, lambda: motion.animate(self, 0.0, 1.0, 320, lambda v: self._set('pop', v),
+        QTimer.singleShot(300, self, lambda: motion.animate(self, 0.0, 1.0, 320, lambda v: self._set('pop', v),
                                                       easing=QEasingCurve.Type.OutBack))
-        QTimer.singleShot(500, lambda: motion.animate(self, 0.0, 1.0, 400, lambda v: self._set('tick', v)))
+        QTimer.singleShot(500, self, lambda: motion.animate(self, 0.0, 1.0, 400, lambda v: self._set('tick', v)))
 
     def _set(self, k, v):
         setattr(self, k, v)
@@ -151,7 +151,7 @@ class Stripe(QWidget):
         self.x = None
 
     def play(self):
-        QTimer.singleShot(350, lambda: motion.animate(self, -0.3, 1.2, 1100, self._x, lambda: self._x(None)))
+        QTimer.singleShot(350, self, lambda: motion.animate(self, -0.3, 1.2, 1100, self._x, lambda: self._x(None)))
 
     def _x(self, v):
         self.x = v
@@ -182,8 +182,8 @@ class Spark(QWidget):
 
     def play(self):
         self.draw = self.area = 0.0
-        QTimer.singleShot(300, lambda: motion.animate(self, 0.0, 1.0, 900, self._d))
-        QTimer.singleShot(900, lambda: motion.animate(self, 0.0, 1.0, 400, self._a))
+        QTimer.singleShot(300, self, lambda: motion.animate(self, 0.0, 1.0, 900, self._d))
+        QTimer.singleShot(900, self, lambda: motion.animate(self, 0.0, 1.0, 400, self._a))
 
     def _d(self, v):
         self.draw = v

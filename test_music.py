@@ -34,9 +34,9 @@ class Response:
 
 class MusicOptionsTest(unittest.TestCase):
     def test_validate_audio_defaults_and_limits(self):
-        self.assertEqual(music.validate_audio(None), dict(bitrate=192, album=False, track=None, collection=None))
-        self.assertEqual(music.validate_audio(dict(bitrate='320', album=1, track='7', collection=' Mix ')), dict(bitrate=320, album=True, track=7, collection='Mix'))
-        for bad in (dict(bitrate=64), dict(bitrate=999), dict(track=0), dict(track=10000)):
+        self.assertEqual(music.validate_audio(None), dict(codec='mp3', bitrate=192, album=False, track=None, collection=None))
+        self.assertEqual(music.validate_audio(dict(codec='opus', bitrate='320', album=1, track='7', collection=' Mix ')), dict(codec='opus', bitrate=320, album=True, track=7, collection='Mix'))
+        for bad in (dict(bitrate=64), dict(bitrate=999), dict(track=0), dict(track=10000), dict(codec='flac')):
             with self.assertRaises(ValueError):music.validate_audio(bad)
 
     def test_tags_prefer_music_fields(self):

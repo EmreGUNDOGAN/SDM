@@ -9,7 +9,7 @@ DownloadEngine dispatcher over these same records.
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, replace, field
 import errno
 import json
 import logging
@@ -132,7 +132,7 @@ class _Task(DownloadTask):
         super().__init__(record.did, record.url, record.path, record.layout_connections or record.connections,
                          headers=dict(record.headers), progress_callback=self._durable_progress,
                          headers_ref=record.headers_ref,
-                         preserve_server_date=adapter.settings['preserve_server_date'])
+                         preserve_server_date=adapter.settings['preserve_server_date'], overwrite=record.overwrite, request_method=record.method, request_body=record.body)
 
     def _consume_limits(self, size):
         self.limiter.consume(size, self._stopped)
@@ -188,6 +188,9 @@ class _Task(DownloadTask):
         if result:
             self.adapter._probed(self.record, self)
         return result
+
+    def _request_probed(self):
+        self.adapter._probed(self.record, self)
 
     def _verification_started(self):
         self.adapter._phase(self.record, self, c.State.VERIFYING)
@@ -267,6 +270,9 @@ class _Record:
     queue: str
     headers: dict
     headers_ref: str | None = None
+    overwrite: bool = False
+    method: str = "GET"
+    body: bytes | None = field(default=None, repr=False)
     state: c.State = c.State.QUEUED
     run_id: int = 0
     seq: int = 0
@@ -307,6 +313,7 @@ class EngineAdapter:
         if settings is not None:
             self._configure_global_limit()
         self.condition = threading.Condition(threading.RLock())
+        self.external_slots = {}
         self.records = {}
         self.views = {}
         self.headers = {}
@@ -322,6 +329,25 @@ class EngineAdapter:
         self._restore()
         self.thread = threading.Thread(target=self._loop, name='SDM-EngineAdapter', daemon=True)
         self.thread.start()
+
+    def reserve_external(self, key, queue):
+        """Admission shares the existing condition with HTTP launches; no independent semaphore."""
+        with self.condition:
+            if self.closed:return False
+            if key in self.external_slots:return True
+            running=[r for r in self.records.values() if r.worker and r.worker.is_alive()]
+            if len(running)+len(self.external_slots)>=self.max_concurrent:return False
+            limits=self.queues.get(queue)
+            if limits is None:return False
+            if limits['enabled'] and not scheduled_active(limits):return False
+            used=sum(r.queue==queue for r in running)+sum(q==queue for q in self.external_slots.values())
+            if used>=limits['limit']:return False
+            self.external_slots[key]=queue
+            return True
+
+    def release_external(self, key):
+        with self.condition:
+            self.external_slots.pop(key,None);self.condition.notify_all()
 
     def _limits_enabled(self):
         if not self.settings['limit_only_when_active']:
@@ -363,10 +389,12 @@ class EngineAdapter:
             record.layout_connections = row['num_connections']
             options = json.loads(row.get('options_json') or '{}').get('adapter', {})
             record.connections = options.get('connections', record.connections)
+            record.overwrite = options.get('overwrite') is True
+            record.method = options.get('method', 'GET')
             record.speed_limit = options.get('speed_limit', 0)
             record.keep_parts = options.get('keep_parts', False)
             record.restart = bool(options.get('restart_pending', False))
-            record.refresh_required = bool(options.get('refresh_required') or row.get('headers') not in ('{}', '', None)
+            record.refresh_required = bool(record.method != 'GET' or options.get('refresh_required') or row.get('headers') not in ('{}', '', None)
                                            or urlsplit(row['url']).query)
             record.done, record.total = row['downloaded_bytes'], row['filesize'] or None
             record.state = reverse.get(row['status'], c.State.PAUSED)
@@ -418,6 +446,11 @@ class EngineAdapter:
                     or '\0' in command.folder
                     or not isinstance(command.queue, str) or command.queue not in self.queues):
                 raise ValueError()
+            if (command.method not in ('GET', 'POST') or command.method == 'GET' and command.body is not None
+                    or command.method == 'POST' and (not isinstance(command.body, bytes) or len(command.body) > 1024*1024)):
+                raise ValueError()
+            if type(command.overwrite) is not bool:
+                raise ValueError()
             if command.file_name is not None and (not isinstance(command.file_name, str) or not command.file_name):
                 raise ValueError()
             reference = self._reference(command.headers_ref)
@@ -432,11 +465,13 @@ class EngineAdapter:
             if folder == Path(self.settings['download_dir']).expanduser().absolute():
                 folder = download_folder_for(name, self.settings)
             path = folder / name
+            if command.overwrite and (path.is_symlink() or path.exists() and not path.is_file()):
+                raise ValueError()
             if any(r.path == path for r in self.records.values()):
                 raise ValueError()
             reference = self._claim_headers(reference, _url(command.url).hostname)
             record = _Record(self.next_id, command.url, path, command.connections,
-                             command.speed_limit_bps, command.queue, headers, headers_ref=reference)
+                             command.speed_limit_bps, command.queue, headers, headers_ref=reference, overwrite=command.overwrite, method=command.method, body=command.body)
             record.refresh_required = bool(headers or reference or urlsplit(command.url).query)
             self.next_id += 1
             self.records[record.did] = record
@@ -457,6 +492,8 @@ class EngineAdapter:
         if record.stopping or record.operation_id is not None:
             return c.Reply(False, did, error_code=c.ErrorCode.BUSY)
         if isinstance(command, (c.Start, c.ConfirmRestart)):
+            if record.method != 'GET' and record.body is None and record.state != c.State.FINISHED:
+                return c.Reply(False, did, error_code=c.ErrorCode.LINK_EXPIRED)
             if not record.terminal and isinstance(command, c.Start):
                 return c.Reply(True, did, record.run_id)
             if not record.terminal:
@@ -475,7 +512,7 @@ class EngineAdapter:
             record.seq = 0
             record.terminal = False
             record.wanted = True
-            record.restart = restart or record.error == c.ErrorCode.CHECKSUM_MISMATCH or record.restart
+            record.restart = restart or record.error == c.ErrorCode.CHECKSUM_MISMATCH or record.restart or (record.method != 'GET' and record.run_id > 0)
             record.error = None
             record.next_action = c.NextAction.NONE
             record.state = c.State.QUEUED
@@ -484,6 +521,8 @@ class EngineAdapter:
             self.actions.append((record, lambda: self._queued(record, run_id)))
             return c.Reply(True, did, record.run_id)
         if isinstance(command, (c.Pause, c.Cancel, c.Remove)):
+            if isinstance(command, c.Pause) and record.method != 'GET':
+                return c.Reply(False, did, error_code=c.ErrorCode.UNSUPPORTED)
             if isinstance(command, c.Cancel) and type(command.keep_parts) is not bool:
                 raise ValueError()
             if isinstance(command, c.Remove) and type(command.delete_files) is not bool:
@@ -509,6 +548,14 @@ class EngineAdapter:
             self.actions.append((record, lambda: self._save_preferences(record)))
             if record.task:
                 record.task.limiter.configure_bps(command.bytes_per_sec)
+            return c.Reply(True, did)
+        if isinstance(command, c.SetQueue):
+            if not isinstance(command.queue, str) or command.queue not in self.queues:
+                raise ValueError()
+            record.queue = command.queue
+            if did in self.views:  # the shown queue follows at once; seq stays (nothing was published)
+                self.views[did] = replace(self.views[did], queue=command.queue)
+            self.actions.append((record, lambda: self.database.set_queue(record.did, command.queue)))
             return c.Reply(True, did)
         if isinstance(command, c.ChangeUrl):
             if not record.terminal or record.state == c.State.FINISHED or record.state == c.State.CANCELLED and not record.keep_parts:
@@ -543,6 +590,7 @@ class EngineAdapter:
         return reference
 
     def _drop_headers(self, record):
+        if record.method != 'GET':record.body = None
         if record.headers_ref is not None:
             secret_headers.STORE.drop(record.headers_ref)
             record.headers_ref = None
@@ -650,7 +698,7 @@ class EngineAdapter:
         if row is None:
             return None
         options = json.loads(row.get('options_json') or '{}')
-        options['adapter'] = dict(connections=record.connections,
+        options['adapter'] = dict(connections=record.connections, overwrite=record.overwrite, method=record.method,
                                   speed_limit=record.speed_limit, keep_parts=record.keep_parts,
                                   refresh_required=record.refresh_required,
                                   integrity_failure=record.error.value if record.error in (
@@ -898,7 +946,8 @@ class EngineAdapter:
                     action()
                 except Exception as error:
                     self._fail_after_stop(record, self._code(None, error))
-            active = sum(bool(r.worker and r.worker.is_alive()) for r in records)
+            with self.condition:
+                active = sum(bool(r.worker and r.worker.is_alive()) for r in records) + len(self.external_slots)
             priorities = {}
             priority_ready = True
             if active < self.max_concurrent and any(r.wanted and not r.terminal for r in records):
@@ -937,11 +986,15 @@ class EngineAdapter:
                         self.database.update_adapter_source(record.did, _public_url(record.url), record.layout_connections)
                         self._save_settings(record)
                         task = _Task(self, record)
-                        if record.path.exists() and not recoverable_final(record.path, record.did):
+                        if record.path.exists() and not record.overwrite and not recoverable_final(record.path, record.did):
                             raise FileExistsError('Çıktı dosyası zaten var')
                         with self.condition:
                             if record.stopping or record.terminal or self.closed:
                                 continue
+                            running=[r for r in self.records.values() if r.worker and r.worker.is_alive()]
+                            if len(running)+len(self.external_slots)>=self.max_concurrent:continue
+                            in_queue=sum(r.queue==record.queue for r in running)+sum(q==record.queue for q in self.external_slots.values())
+                            if in_queue>=self.queues[record.queue]['limit']:continue
                             record.task = task
                             record.started_at = self.clock()
                             record.state = c.State.PROBING
@@ -962,11 +1015,13 @@ class EngineAdapter:
                 self.condition.wait(.05)
 
     def _queue_ready(self, record, records):
-        queue = self.queues.get(record.queue)
-        if queue is None or queue['enabled'] and not scheduled_active(queue):
-            return False
-        count = sum(r.queue == record.queue and bool(r.worker and r.worker.is_alive()) for r in records)
-        return count < queue['limit']
+        with self.condition:
+            queue = self.queues.get(record.queue)
+            if queue is None or queue['enabled'] and not scheduled_active(queue):
+                return False
+            count = sum(r.queue == record.queue and bool(r.worker and r.worker.is_alive()) for r in records)
+            count += sum(queue_name == record.queue for queue_name in self.external_slots.values())
+            return count < queue['limit']
 
     def close(self):
         if getattr(GLOBAL_LIMITER.enabled, '__self__', None) is self:

@@ -35,7 +35,10 @@ class TorrentJob:
     handle: object = field(default=None, repr=False)
     wanted: bool = False
     configured: bool = False
+    metadata_only: bool = False
+    allow_existing: bool = False
     disk_ready: bool = False
+    charged_bytes: int = 0
     done: int = 0
     total: int = 0
     download_rate: int = 0
@@ -57,6 +60,9 @@ class TorrentJob:
                 if self.configured and values != self.selected:
                     raise ValueError('Başlamış torrentin dosya seçimi değiştirilemez.')
                 self.selected = values
+            if self.state == 'selecting':
+                self.state = 'queued'
+                self.metadata_only = False
             self.wanted = True
             if self.state == 'paused':
                 self.state = 'queued'
@@ -105,6 +111,11 @@ class TorrentEngine:
         self.changed = threading.Event()
         self.stopped = threading.Event()
         self.jobs = {}
+        self.admit = None
+        self.release = None
+        self.consume = None
+        self.limits_enabled = lambda: True
+        self.limited = lambda job: False
         self.queues = {queue['name']: queue for queue in self.settings['queues']}
         self.session = lt.session({
             'listen_interfaces': f'{listen_host}:{self.port}', 'max_retry_port_bind': 0,
@@ -170,12 +181,22 @@ class TorrentEngine:
                 raise ValueError('Torrent bağlantı dosyası içeriyor.')
             if flags & lt.file_storage.flag_pad_file:
                 continue
+            raw_path = job.folder / storage.file_path(index)
+            if any(part.is_symlink() for part in (raw_path, *raw_path.parents) if part != job.folder.parent):
+                raise ValueError('Torrent hedefinde bağlantı dosyası var.')
             path = safe_member(job.folder, storage.file_path(index))
             key = str(path).casefold()
-            if key in seen or path.exists():
+            if key in seen or path.exists() and not job.allow_existing:
                 raise ValueError('Torrent hedefinde dosya çakışması var.')
             seen.add(key)
             files.append((index, storage.file_path(index), storage.file_size(index)))
+        job.files = tuple(files)
+        if job.metadata_only:
+            job.total = sum(size for _, _, size in files)
+            job.wanted = False
+            # Zero file priorities prevent payload; preserve peers to avoid reconnect backoff.
+            job.state = 'selecting'
+            return
         selected = set(job.selected) if job.selected is not None else {item[0] for item in files}
         if not selected or not selected.issubset({item[0] for item in files}):
             raise ValueError('Torrent dosya seçimi geçersiz.')
@@ -200,6 +221,7 @@ class TorrentEngine:
         while not self.stopped.is_set():
             self.changed.wait(.05)
             self.changed.clear()
+            charges=[]
             with self.lock:
                 for alert in self.session.pop_alerts():
                     if isinstance(alert, lt.torrent_paused_alert):
@@ -221,6 +243,7 @@ class TorrentEngine:
                                     or sum(j.queue == job.queue for j in active) >= queue['limit']
                                     or queue['enabled'] and not scheduled_active(queue)):
                                 continue
+                            if self.admit is not None and not self.admit(job):continue
                             self._begin(job)
                             active.append(job)
                         if job.handle is None or job.state not in ('probing', 'downloading', 'finishing'):
@@ -237,6 +260,10 @@ class TorrentEngine:
                         if status.has_metadata and not job.configured:
                             self._configure_files(job)
                             status = job.handle.status()
+                        received=status.total_payload_download
+                        delta=max(0,received-job.charged_bytes);job.charged_bytes=max(received,job.charged_bytes)
+                        if delta and self.consume is not None:
+                            charges.append((job,delta))
                         job.done = status.total_wanted_done
                         job.download_rate = status.download_payload_rate
                         job.upload_rate = status.upload_payload_rate
@@ -245,16 +272,24 @@ class TorrentEngine:
                             job.handle.pause()  # Disconnect immediately; wait for disk acknowledgement.
                             job.download_rate = job.upload_rate = 0
                             continue
-                        limits = [job.speed_limit]
-                        if queue['speed_limit_kbs']:
+                        limits = [job.speed_limit] if self.limits_enabled() else []
+                        if self.limits_enabled() and queue['speed_limit_kbs']:
                             peers = max(1, sum(j.queue == job.queue for j in active))
                             limits.append(queue['speed_limit_kbs'] * 1024 // peers)
-                        job.handle.set_download_limit(min((v for v in limits if v > 0), default=0))
+                        effective=min((v for v in limits if v > 0), default=0)
+                        job.handle.set_download_limit(1 if delta and self.limited(job) else effective)
                     except Exception:
                         self._remove(job)
                         job.state, job.wanted, job.error = 'failed', False, 'Torrent aktarımı tamamlanamadı.'
                         if job in active:
                             active.remove(job)
+                if self.release is not None:
+                    for job in self.jobs.values():
+                        if job.state not in ('probing','downloading','pausing','finishing'):self.release(job)
+            # Rate waits never hold the native lock or run on the GUI thread.
+            # A 1 byte/s native gate keeps peers connected while shared bucket credit is unavailable.
+            for job,size in charges:
+                self.consume(job,size)
 
     def close(self):
         if self.stopped.is_set():
@@ -265,6 +300,7 @@ class TorrentEngine:
         with self.lock:
             for job in self.jobs.values():
                 self._remove(job)
+                if self.release is not None:self.release(job)
                 if job.state not in ('finished', 'failed', 'cancelled'):
                     job.state, job.wanted = 'paused', False
             self.session.pause()

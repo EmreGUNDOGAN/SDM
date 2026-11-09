@@ -22,10 +22,11 @@ class CurlRequest:
 
     def to_add(self, folder, **options):
         # Add has no method/body fields. Never silently turn a POST into GET.
-        if self.method != 'GET' or self.body is not None:
+        if self.method not in ('GET', 'POST') or self.method == 'GET' and self.body is not None:
             raise ValueError('Bu istek yöntemi mevcut indirme sözleşmesinde desteklenmiyor.')
         options.setdefault('file_name', self.filename)
-        return c.Add(self.url, str(folder), headers_ref=self.headers_ref, **options)
+        return c.Add(self.url, str(folder), headers_ref=self.headers_ref, method=self.method,
+                     body=(self.body or b'') if self.method == 'POST' else None, **options)
 
     def close(self):
         if self.headers_ref:

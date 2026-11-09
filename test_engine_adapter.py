@@ -132,6 +132,84 @@ class AdapterTests(unittest.TestCase):
                 (isinstance(v, (c.Failed, c.Finished)) or isinstance(v, c.StateChanged)
                  and v.state in (c.State.PAUSED, c.State.CANCELLED))]
 
+    def _assert_external_admission_blocks_preparation(self, maximum, queue_limit, kind):
+        from queue_rules import default_queue
+        from utils import DEFAULT_SETTINGS
+        queue=default_queue();queue['limit']=queue_limit
+        self.adapter.close()
+        self.adapter=a.EngineAdapter(self.db,max_concurrent=maximum,
+            settings=dict(DEFAULT_SETTINGS,download_dir=str(self.root),queues=[queue]))
+        key=(kind,'occupied')
+        self.assertTrue(self.adapter.reserve_external(key,queue['name']))
+        try:
+            did=self.add(name='waiting.bin')
+            # Add is asynchronous: wait for its entire action, not just the first INSERT.
+            initialized=threading.Event()
+            with self.adapter.condition:
+                self.adapter.actions.append((self.adapter.records[did],initialized.set))
+                self.adapter.condition.notify_all()
+            self.assertTrue(initialized.wait(3),'initial Add action must finish before counting scheduler writes')
+            with patch.object(self.adapter,'_insert',wraps=self.adapter._insert) as insert, \
+                 patch.object(self.db,'update_adapter_source',wraps=self.db.update_adapter_source) as source, \
+                 patch.object(self.adapter,'_save_settings',wraps=self.adapter._save_settings) as save, \
+                 patch.object(a,'_Task',wraps=a._Task) as task:
+                self.assertTrue(self.adapter.submit(c.Start(did)).ok)
+                self.until(lambda:any(isinstance(e,c.StateChanged) and e.env.download_id==did
+                                      and e.state==c.State.QUEUED for e in self.events))
+                time.sleep(.3)  # six scheduler turns must do no preparation or SQLite writes.
+                self.assertEqual((insert.call_count,source.call_count,save.call_count,task.call_count),(0,0,0,0))
+                self.assertEqual(self.server.requests,[])
+        finally:self.adapter.release_external(key)
+        self.until(lambda:bool(self.terminal(did)))
+        self.assertIsInstance(self.terminal(did)[0],c.Finished)
+        self.assertEqual(hashlib.sha256((self.root/'waiting.bin').read_bytes()).digest(),hashlib.sha256(BODY).digest())
+
+    def test_external_slot_at_global_capacity_causes_no_http_database_writes(self):
+        self._assert_external_admission_blocks_preparation(1,3,'media')
+
+    def test_external_slot_at_queue_capacity_causes_no_http_database_writes(self):
+        self._assert_external_admission_blocks_preparation(3,1,'torrent')
+
+    def _assert_post_rate_limit(self, per_file):
+        from queue_rules import default_queue
+        from utils import DEFAULT_SETTINGS
+        payload=b'POST result fixture '*32768
+        queue=default_queue();queue['speed_limit_kbs']=0 if per_file else 256
+        self.adapter.apply_settings(dict(DEFAULT_SETTINGS,download_dir=str(self.root),queues=[queue]))
+        requests_seen=[]
+        def post(handler):
+            body=handler.rfile.read(int(handler.headers.get('Content-Length','0')))
+            requests_seen.append((handler.command,body==b'field=fixture'))
+            handler.send_response(200);handler.send_header('Content-Length',str(len(payload)))
+            handler.send_header('Content-Type','application/octet-stream');handler.end_headers()
+            handler.wfile.write(payload)
+        charged=[]
+        consume_limits=a._Task._consume_limits
+        def consume_once(task,size):
+            charged.append(size)
+            return consume_limits(task,size)
+        with patch.object(Server,'do_POST',post,create=True), patch.object(a._Task,'_consume_limits',consume_once):
+            reply=self.adapter.submit(c.Add(self.url+'/form',str(self.root),'result.bin',connections=1,
+                method='POST',body=b'field=fixture',speed_limit_bps=256*1024 if per_file else 0))
+            self.assertTrue(reply.ok,reply)
+            start=time.monotonic();self.adapter.submit(c.Start(reply.download_id))
+            self.until(lambda:bool(self.terminal(reply.download_id)),timeout=12)
+            elapsed=time.monotonic()-start
+        terminal=self.terminal(reply.download_id)[0]
+        self.assertIsInstance(terminal,c.Finished)
+        self.assertGreaterEqual(elapsed,len(payload)/(256*1024)-.45)
+        self.assertLess(elapsed,10,'a response must not pay for the same limiter twice')
+        self.assertEqual(sum(charged),len(payload),'per-download and queue credit must cover each response byte once')
+        self.assertEqual(requests_seen,[('POST',True)])
+        self.assertEqual(self.server.requests,[],'POST must not issue a GET probe')
+        self.assertEqual(hashlib.sha256((self.root/'result.bin').read_bytes()).digest(),hashlib.sha256(payload).digest())
+
+    def test_post_respects_per_download_rate_without_replaying_request(self):
+        self._assert_post_rate_limit(True)
+
+    def test_post_respects_queue_rate_without_replaying_request(self):
+        self._assert_post_rate_limit(False)
+
     def test_add_is_held_reply_before_events_http_sha_and_sequence(self):
         did = self.add(connections=4)
         self.until(lambda: self.db.get_download(did) is not None)

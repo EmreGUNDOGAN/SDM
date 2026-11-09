@@ -42,7 +42,7 @@ class StreamDownloadTask(DownloadTask):
         from stream_media import StreamSession
         return StreamSession(self.headers, self.num_connections, self._stopped,
                              lambda: self.origin_reservation,
-                             lambda: self._received_remote_byte)
+                             lambda: self._received_remote_byte, consumer=self.byte_consumer)
 
 
 class SDMHttpFD(HttpFD):
@@ -56,7 +56,9 @@ class SDMHttpFD(HttpFD):
         stream = getattr(owner, 'stream', None)
         task_type = StreamDownloadTask if stream is not None else DownloadTask
         task = task_type(identity, info_dict['url'], target,
-                            num_connections=owner.connections, headers=owner.http_headers if stream is not None else info_dict.get('http_headers'))
+                            num_connections=owner.connections, headers=owner.http_headers if stream is not None else info_dict.get('http_headers'),
+                            preserve_server_date=owner.settings.get('preserve_server_date', False),
+                            byte_consumer=owner._consume_queue)
         task.origin_reservation = getattr(owner, '_origin_reservation', None)
         task.request_chunk_size=max(0,int(info_dict.get('downloader_options',{}).get('http_chunk_size') or 0))
         if not task.inspect_remote_file():return native_http(self,filename,info_dict,'Paralel aktarım ön kontrolü tamamlanamadı.')

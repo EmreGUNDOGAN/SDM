@@ -25,3 +25,33 @@ class AccessTests(unittest.TestCase):
         task,count=self.run_failure('HTTP Error 403: Forbidden',cancel=True)
         self.assertEqual(count,1)
         self.assertEqual(task.status,'İptal Edildi')
+
+class PreparationTests(unittest.TestCase):
+    def test_real_mkdir_failure_reports_terminal_error_on_worker(self):
+        from pathlib import Path
+        import threading
+        with tempfile.TemporaryDirectory() as folder:
+            blocked=Path(folder)/'blocked';blocked.write_bytes(b'keep')
+            states=[];crashes=[]
+            task=VideoDownloadTask(50,'https://example.invalid/video',blocked,
+                status_callback=lambda did,state,error:states.append(state))
+            with patch('threading.excepthook',side_effect=lambda args:crashes.append(args.exc_type)):
+                task.start();task._thread.join(5)
+            self.assertFalse(task._thread.is_alive())
+            self.assertEqual(crashes,[])
+            self.assertIn('Hata',states)
+            self.assertEqual(blocked.read_bytes(),b'keep')
+
+    def test_postprocessor_preparation_failure_reports_error_and_cleans_stage(self):
+        from pathlib import Path
+        from download_cleanup import video_staging
+        with tempfile.TemporaryDirectory() as folder:
+            states=[];crashes=[]
+            task=VideoDownloadTask(51,'https://example.invalid/video',folder,
+                status_callback=lambda did,state,error:states.append(state))
+            with patch('media_postprocess.postprocessors',side_effect=ValueError('synthetic')), \
+                 patch('threading.excepthook',side_effect=lambda args:crashes.append(args.exc_type)):
+                task.start();task._thread.join(5)
+            self.assertEqual(crashes,[])
+            self.assertIn('Hata',states)
+            self.assertFalse(video_staging(Path(folder),51).exists())

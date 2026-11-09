@@ -34,3 +34,46 @@ def publish_replacement(staged, destination):
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(staged, destination)
+
+
+def publish_new(staged, destination):
+    """Atomic no-clobber publication on the destination filesystem."""
+    staged, destination = Path(staged), Path(destination)
+    if staged.is_symlink() or not staged.is_file() or staged.parent.resolve() != destination.parent.resolve():
+        raise ValueError('Yayın dosyası hedefle aynı klasörde olmalı.')
+    if os.name == 'nt':
+        os.rename(staged, destination)  # Windows rename fails atomically when destination exists.
+    else:
+        os.link(staged, destination)  # POSIX rename would clobber; link creates exclusively.
+        staged.unlink()
+
+
+def publish_video(source, destination, stopped=lambda: False):
+    """Cross-volume copy stays private until size, fsync and no-clobber publication."""
+    import shutil
+    import tempfile
+    source, destination = Path(source), Path(destination)
+    size=source.stat().st_size
+    fd,name=tempfile.mkstemp(prefix='.sdm-publish-',suffix='.tmp',dir=destination.parent)
+    temporary=Path(name)
+    try:
+        with os.fdopen(fd,'wb') as output, source.open('rb') as incoming:
+            class Reader:
+                def read(self,length=-1):
+                    if stopped():raise InterruptedError('Video yayını iptal edildi.')
+                    return incoming.read(length)
+            shutil.copyfileobj(Reader(),output,1024*1024)
+            output.flush()
+            if output.tell()!=size or source.stat().st_size!=size:
+                raise OSError('Video çıktı boyutu doğrulanamadı.')
+            os.fsync(output.fileno())
+        shutil.copystat(source,temporary)
+        if stopped():raise InterruptedError('Video yayını iptal edildi.')
+        while True:
+            try:
+                publish_new(temporary,destination)
+                return destination
+            except FileExistsError:
+                destination=get_unique_filepath(destination.parent,destination.name)
+    finally:
+        temporary.unlink(missing_ok=True)

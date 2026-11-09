@@ -70,6 +70,35 @@ class MotorTests(unittest.TestCase):
         task.status = 'İndiriliyor'
         return task
 
+    def test_late_destination_file_survives_without_overwrite_permission(self):
+        task=self.task(1);made=[]
+        def reserve(did,rows):
+            if not made and sum(row['downloaded_bytes'] for row in rows)>0:
+                task.dest_path.write_bytes(b'user file created during download');made.append(True)
+        task.segment_callback=reserve;task._run()
+        self.assertTrue(made)
+        self.assertNotEqual(task.status,'Tamamlandı')
+        self.assertEqual(task.dest_path.read_bytes(),b'user file created during download')
+
+    def test_generic_name_checkpoint_is_not_orphaned_by_later_content_disposition(self):
+        task=self.task(1);task.dest_path=self.root/'file'
+        def pause(did,rows):
+            if sum(row['downloaded_bytes'] for row in rows)>0:task.pause()
+        task.segment_callback=pause;task._run()
+        self.assertEqual(task.status,'Duraklatıldı')
+        original=task.dest_path
+        self.assertTrue(checkpoint_path(original,1).exists())
+        handler=self.server.RequestHandlerClass;send=handler.send_header
+        def changed(instance,key,value):
+            if key=='Content-Length':send(instance,'Content-Disposition','attachment; filename="renamed.bin"')
+            return send(instance,key,value)
+        with patch.object(handler,'send_header',changed):
+            resumed=self.task(1);resumed.dest_path=original;resumed._run()
+        self.assertEqual(resumed.status,'Tamamlandı',resumed.error_message)
+        self.assertEqual(resumed.dest_path,original)
+        self.assertEqual(hashlib.sha256(original.read_bytes()).digest(),hashlib.sha256(BODY).digest())
+        self.assertFalse(data_path(original).exists())
+
     def test_single_sparse_file_pause_resume_and_exact_sha(self):
         task = self.task()
         states = []

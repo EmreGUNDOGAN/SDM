@@ -25,12 +25,13 @@ def main():
     s = w.settings
     assert w.stack.currentWidget() is s
     assert not s.bar.isVisible()
-    s.switches['sleep_after'].click()
+    s.switches['clip'].click()  # N6: "bitince uyut" moved to Kuyruk › Kuyruk bitince
     s.limit_buttons[5].click()
     s.conn.setValue(8)
     assert s.changes() == 3 and s.bar.isVisible() and s.changes_label.text().startswith('3 ')
     s.revert()
-    assert s.changes() == 0 and not s.bar.isVisible() and s.cur['conn'] == 16 and not s.switches['sleep_after'].isChecked()
+    assert s.changes() == 0 and not s.bar.isVisible() and s.cur['conn'] == 16 and s.switches['clip'].isChecked()
+    assert not {'verify', 'disk'} & set(s.switches) and 'lang' not in s.segs  # always-on checks, Turkish only
     got = []
     s.saved.connect(got.append)
     s.show_section('look')

@@ -36,6 +36,13 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "capture_extensions": [],
     "capture_paused_until": 0,
     "update_check_on_start": False,
+    "completion_sound": False,
+    "completion_sound_name": "droplet",
+    "qt_look": "dark",
+    "animations": True,
+    "welcome_done": False,
+    "history_keep_days": 0,
+    "verify_after_download": True,
     "scheduled_start": '',
     "queues": [dict(name='Ana kuyruk',limit=3,enabled=False,days=list(range(7)),start='02:00',stop='07:00',once='',speed_limit_kbs=0)],
     "queue_end_action": "none",
@@ -82,6 +89,18 @@ def normalize_download_settings(data):
     result = copy.deepcopy(data)
     from media_postprocess import validate_settings
     validate_settings(result)
+    if 'history_keep_days' in result and (type(result['history_keep_days']) is not int
+            or not 0 <= result['history_keep_days'] <= 36600):
+        raise ValueError('Geçmiş saklama süresi geçersiz.')
+    from sounds import SOUNDS
+    sound = result.get('completion_sound_name', 'droplet')
+    if not isinstance(sound, str) or sound not in SOUNDS:
+        raise ValueError('Geçersiz tamamlanma sesi.')
+    if 'qt_look' in result and result['qt_look'] not in ('dark', 'light', 'system'):
+        raise ValueError('Geçersiz Qt görünüm ayarı.')
+    for key in ('animations', 'welcome_done', 'completion_sound', 'verify_after_download'):
+        if key in result and type(result[key]) is not bool:
+            raise ValueError('Geçersiz Qt tercih ayarı.')
     if 'auto_extract' in result and type(result['auto_extract']) is not bool:
         raise ValueError('Geçersiz otomatik arşiv ayarı.')
     if 'extract_dir' in result and (not isinstance(result['extract_dir'], str) or '\0' in result['extract_dir']):
@@ -155,15 +174,26 @@ def load_settings() -> Dict[str, Any]:
 
 def save_settings(settings: Dict[str, Any]) -> bool:
     """Save settings dictionary to JSON file."""
-    ensure_config_dir()
+    import tempfile
+    temporary = None
     try:
+        ensure_config_dir()
         from theme_catalog import migrate_settings
         normalized = normalize_download_settings(migrate_settings(settings))
-        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump(normalized, f, indent=4, ensure_ascii=False)
+        fd,name = tempfile.mkstemp(prefix='.sdm-settings-',suffix='.tmp',dir=CONFIG_DIR)
+        temporary = Path(name)
+        with os.fdopen(fd,'w',encoding='utf-8') as output:
+            json.dump(normalized,output,indent=4,ensure_ascii=False)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary,CONFIG_FILE)
         return True
     except Exception:
         return False
+    finally:
+        if temporary is not None:
+            try:temporary.unlink(missing_ok=True)
+            except OSError:pass
 
 
 def format_bytes(size_bytes: Optional[int | float]) -> str:

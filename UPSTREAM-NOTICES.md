@@ -38,3 +38,12 @@ under the SIL Open Font License 1.1. Copyright and full license:
 Official source: https://github.com/JetBrains/JetBrainsMono
 Pinned revision: `cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9`.
 The fonts are registered privately by SDM, without a system font installation.
+
+## Prism completion sounds
+
+Unmodified complete.wav, complete-droplet.wav and complete-pop.wav are from
+Prism Download Manager, copyright (c) 2026 Jan Sechovec and Prism contributors,
+MIT licensed. Full permission/warranty notice: `notices/Prism-LICENSE.txt`.
+Pinned upstream revision: `60898a726f38172559aa29836fb7940e81176eab`.
+Source: https://github.com/FortoGraphy/prism-download-manager/tree/60898a726f38172559aa29836fb7940e81176eab/app/public/sounds
+Asset byte hashes and lengths: `assets/sounds/SOURCE.json`.

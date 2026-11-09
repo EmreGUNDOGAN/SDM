@@ -25,6 +25,11 @@ class Placeholder(QWidget):
         super().__init__()
         self.setFixedSize(w, h)
         self.text = text
+        self.image = None  # QImage: the real thumbnail, centre-cropped into the same rounded box
+
+    def set_image(self, image):
+        self.image = image if image is not None and not image.isNull() else None
+        self.update()
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -32,6 +37,18 @@ class Placeholder(QWidget):
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         path = QPainterPath()
         path.addRoundedRect(r, 10, 10)
+        if self.image is not None:
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.setClipPath(path)
+            img = self.image.scaled(self.size() * self.devicePixelRatioF(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                                    Qt.TransformationMode.SmoothTransformation)
+            img.setDevicePixelRatio(self.devicePixelRatioF())
+            w, h = img.width() / img.devicePixelRatio(), img.height() / img.devicePixelRatio()
+            p.drawImage(QPointF((self.width() - w) / 2, (self.height() - h) / 2), img)
+            p.setClipping(False)
+            p.setPen(QColor(theme.C['line']))
+            p.drawPath(path)
+            return
         p.fillPath(path, QColor(theme.C['card2']))
         p.setClipPath(path)
         stripe = QColor(theme.C['tx3'])

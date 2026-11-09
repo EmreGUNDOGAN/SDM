@@ -75,7 +75,7 @@ def validate_url(url):
     # Supported page URLs only. Local network and arbitrary file paths excluded.
     domains = ('youtube.com', 'youtu.be', 'vimeo.com', 'dailymotion.com',
                'tiktok.com', 'instagram.com', 'x.com', 'twitter.com',
-               'facebook.com', 'twitch.tv', 'soundcloud.com')
+               'facebook.com', 'twitch.tv', 'soundcloud.com', 'reddit.com', 'linkedin.com')
     if not any(host == d or host.endswith('.' + d) for d in domains):
         raise ValueError('Bu site henüz SDM tarayıcı entegrasyonunda desteklenmiyor')
     return url

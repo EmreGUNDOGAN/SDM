@@ -1,9 +1,18 @@
 """E4 · Ekle / kalite seçimi (approved board Ekle.dc.html): scrim + 720 px modal over the main window.
 Video / Yalnız ses, 4-column quality cards (EN İYİ tag, ≈ size), subtitle / part toggles with sliding
-start–end fields, folder row, total, Sıraya ekle / Hemen indir. Enter = start now, Esc = close."""
-from PySide6.QtCore import Qt, Signal
+start–end fields, folder row, total, Sıraya ekle / Hemen indir. Enter = start now, Esc = close.
+N4 (approved 8 Nov): while the site's formats load, skeleton cards of the same size shimmer in place of the
+preview and quality cards, the hint reads "Biçimler alınıyor…" and both start buttons wait.
+N5 (approved 8 Nov): a plain file link swaps the media part for a file card (type tile, source, name, size), an
+editable name with its label above, Boyut / Sürdürme / Bağlantı facts, the folder row and, for a browser capture,
+"Tarayıcıda indir" on the left of the footer."""
+import os
+from urllib.parse import urlsplit
+
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath
 from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy,
-                               QVBoxLayout, QWidget)
+                               QStackedWidget, QVBoxLayout, QWidget)
 
 from ui import motion, theme
 from ui.detail_drawer import Placeholder
@@ -16,9 +25,77 @@ VIDEO = [('2160p', '4K · VP9', 1800), ('1440p', '2K · VP9', 980), ('1080p', 'F
 AUDIO = [('MP3 320', 'kb/sn · en iyi MP3', 13.6), ('MP3 256', 'kb/sn', 10.9), ('MP3 192', 'kb/sn', 8.2),
          ('MP3 128', 'kb/sn', 5.4), ('M4A', 'özgün · 160 kb/sn', 6.8), ('OPUS', 'özgün · 160 kb/sn', 6.6)]
 CUT_FRACTION = 105 / 348  # 1:45 of 5:48, as the board
+NAMES = {2160: '4K', 1440: '2K', 1080: 'Full HD', 720: 'HD', 480: 'SD', 360: 'SD', 240: 'Düşük', 144: 'En düşük'}
+SHINE_MS = 1300  # board .sk::after
+HINT = 'Boyutlar tahminidir; sunucu bildirmezse süre × bit hızından hesaplanır.'
+
+
+class Skeleton(QWidget):
+    """Board .sk: card-coloured rounded box; a soft light band crosses it while visible (static when Windows
+    animations are off). Same size as what it stands for, so nothing moves when the real content lands."""
+
+    def __init__(self, w=None, h=80, radius=12):  # 80 = QualityCard height
+        super().__init__()
+        if w:
+            self.setFixedWidth(w)
+        self.setFixedHeight(h)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored if not w else QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.radius, self.phase = radius, -1.0
+        self.anim = motion.loop(self, SHINE_MS, self._step) if theme.animations_enabled() else None
+
+    def _step(self, v):
+        self.phase = v
+        self.update()
+
+    def showEvent(self, e):
+        if self.anim:
+            self.anim.start()
+        super().showEvent(e)
+
+    def hideEvent(self, e):
+        if self.anim:
+            self.anim.stop()
+        super().hideEvent(e)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        path = QPainterPath()
+        path.addRoundedRect(r, self.radius, self.radius)
+        p.fillPath(path, QColor(theme.C['card2']))
+        if self.phase >= 0:
+            x = -r.width() + 2 * r.width() * self.phase
+            band = QLinearGradient(QPointF(x, 0), QPointF(x + r.width(), 0))
+            glow = QColor(theme.C['tx'])
+            glow.setAlphaF(0.07)
+            clear = QColor(glow)
+            clear.setAlphaF(0)
+            band.setColorAt(0, clear)
+            band.setColorAt(0.5, glow)
+            band.setColorAt(1, clear)
+            p.fillPath(path, band)
+        p.setPen(QColor(theme.C['line']))
+        p.drawPath(path)
+
+
+def video_list(qualities):
+    """inspect_url() qualities -> (label, sub, MB) cards, highest first; one 'En iyi' card if the site lists none."""
+    cards = [(q['label'], f"{NAMES.get(q['height'], q['label'])} · {q['extension'].upper()}",
+              q['filesize'] / 1e6) for q in qualities]
+    return cards or [('En iyi', 'site seçer', 0)]
+
+
+def audio_list(duration):
+    """MP3 sizes from the chosen bitrate; M4A/OPUS keep the site's own audio, about 160 kb/s."""
+    mb = lambda kbps: (duration or 0) * kbps / 8 / 1000  # noqa: E731
+    return [(f'MP3 {r}', 'kb/sn · en iyi MP3' if r == 320 else 'kb/sn', mb(r)) for r in (320, 256, 192, 128)] + [
+        ('M4A', 'özgün · ≈160 kb/sn', mb(160)), ('OPUS', 'özgün · ≈160 kb/sn', mb(160))]
 
 
 def fmt_size(mb):
+    if not mb:
+        return '—'  # the site gave no size and no duration
     return f'{mb / 1000:.2f} GB' if mb >= 1000 else f'{mb:.0f} MB'
 
 
@@ -121,11 +198,16 @@ class AddDialog(QWidget):
     queued = Signal(dict)
     started = Signal(dict)
     closed = Signal()
+    link_changed = Signal(str)  # the user stopped typing a new link: look its formats up
+    to_browser = Signal()       # N5: leave this file to the browser's own download
 
     def __init__(self, parent):
         super().__init__(parent)
         self.setObjectName('scrim')
         self.mode, self.pick = 'video', {'video': 2, 'audio': 0}
+        self.lists = {'video': VIDEO, 'audio': AUDIO}
+        self.duration, self.loading = 348, False  # board sample: 5:48
+        self.extra = {}  # request fields the choice carries on (headers_ref of a browser capture)
         self.cut = False
         self.sub = True
         root = QVBoxLayout(self)
@@ -144,7 +226,7 @@ class AddDialog(QWidget):
         head.setSpacing(10)
         title = QLabel('İndirme ekle')
         title.setStyleSheet('font-size: 17px; font-weight: 700;')
-        chip = QLabel('Eklentiden geldi')
+        self.chip = chip = QLabel('Eklentiden geldi')
         chip.setStyleSheet(f"color: {theme.C['mint_tx']}; border: 1px solid {theme.C['mint_tx']}; "
                            'border-radius: 10px; padding: 1px 8px; font-size: 10.5px; font-weight: 700;')
         close = QPushButton()
@@ -170,6 +252,9 @@ class AddDialog(QWidget):
         self.url.setObjectName('inp')
         self.url.setFont(theme.mono(12.5))
         self.url.setAccessibleName('Bağlantı')
+        self.typing = QTimer(self, singleShot=True, interval=450,
+                             timeout=lambda: self.link_changed.emit(self.url.text().strip()))
+        self.url.textEdited.connect(lambda _: self.typing.start())
         box.addWidget(lab)
         box.addWidget(self.url)
         box.addSpacing(6)
@@ -179,7 +264,8 @@ class AddDialog(QWidget):
         cl = QHBoxLayout(card)
         cl.setContentsMargins(10, 10, 10, 10)
         cl.setSpacing(12)
-        cl.addWidget(Placeholder('[Kapak]', 128, 72), 0, Qt.AlignmentFlag.AlignTop)
+        self.cover = Placeholder('[Kapak]', 128, 72)
+        cl.addWidget(self.cover, 0, Qt.AlignmentFlag.AlignTop)
         info = QVBoxLayout()
         info.setSpacing(3)
         self.vtitle = QLabel('Interstellar — Docking Scene (4K)')
@@ -194,10 +280,30 @@ class AddDialog(QWidget):
         info.addWidget(self.vsrc)
         info.addStretch(1)
         cl.addLayout(info, 1)
-        box.addWidget(card)
+        skel = QFrame()
+        skel.setObjectName('previewCard')
+        sl = QHBoxLayout(skel)
+        sl.setContentsMargins(10, 10, 10, 10)
+        sl.setSpacing(12)
+        sl.addWidget(Skeleton(128, 72, 8), 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        lines = QVBoxLayout()
+        lines.setSpacing(8)
+        lines.setContentsMargins(0, 4, 0, 0)
+        for width, height in ((300, 13), (180, 10), (220, 10)):
+            lines.addWidget(Skeleton(width, height, 6), 0, Qt.AlignmentFlag.AlignLeft)
+        lines.addStretch(1)
+        sl.addLayout(lines, 1)
+        skel.setAccessibleName('Bağlantı inceleniyor')
+        self.preview = QStackedWidget()
+        self.preview.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        self.preview.addWidget(card)
+        self.preview.addWidget(skel)
+        self.preview.addWidget(self._file_card())
+        box.addWidget(self.preview)
         m.addLayout(box)
         # mode + quality grid
-        q = QVBoxLayout()
+        self.media_box = QWidget()
+        q = QVBoxLayout(self.media_box)
         q.setContentsMargins(20, 14, 20, 0)
         q.setSpacing(0)
         bar = QHBoxLayout()
@@ -205,9 +311,9 @@ class AddDialog(QWidget):
         seg, self.mode_buttons = segmented([('video', 'Video'), ('audio', 'Yalnız ses')], self.set_mode)
         self.mode_buttons['video'].setChecked(True)
         bar.addWidget(seg)
-        hint = QLabel('Boyutlar tahminidir; sunucu bildirmezse süre × bit hızından hesaplanır.')
-        hint.setStyleSheet(f"color: {theme.C['tx3']}; font-size: 11.5px;")
-        bar.addWidget(hint)
+        self.hint = QLabel(HINT)
+        self.hint.setStyleSheet(f"color: {theme.C['tx3']}; font-size: 11.5px;")
+        bar.addWidget(self.hint)
         bar.addStretch(1)
         q.addLayout(bar)
         q.addSpacing(10)
@@ -216,7 +322,8 @@ class AddDialog(QWidget):
         for c in range(4):
             self.grid.setColumnStretch(c, 1)
         q.addLayout(self.grid)
-        m.addLayout(q)
+        m.addWidget(self.media_box)
+        m.addWidget(self._file_box())
         self.cards = []
         # options
         opts = QVBoxLayout()
@@ -226,11 +333,13 @@ class AddDialog(QWidget):
         self.sub_switch.setChecked(True)
         self.sub_switch.setAccessibleName('Altyazı')
         self.sub_switch.clicked.connect(lambda on: setattr(self, 'sub', on))
-        opts.addWidget(option_row('Altyazı', 'Türkçe ve İngilizce SRT olarak yanına kaydedilir.', self.sub_switch))
+        self.sub_row = option_row('Altyazı', 'Türkçe ve İngilizce SRT olarak yanına kaydedilir.', self.sub_switch)
+        opts.addWidget(self.sub_row)
         self.cut_switch = Switch()
         self.cut_switch.setAccessibleName('Yalnız bir bölüm')
         self.cut_switch.clicked.connect(self.set_cut)
-        opts.addWidget(option_row('Yalnız bir bölüm', 'Başlangıç ve bitiş arasını indirir.', self.cut_switch))
+        self.cut_row = option_row('Yalnız bir bölüm', 'Başlangıç ve bitiş arasını indirir.', self.cut_switch)
+        opts.addWidget(self.cut_row)
         self.reveal = QFrame()
         rl = QHBoxLayout(self.reveal)
         rl.setContentsMargins(0, 0, 0, 10)
@@ -254,7 +363,11 @@ class AddDialog(QWidget):
         self.reveal.hide()
         opts.addWidget(self.reveal)
         change = QPushButton('Değiştir')
-        opts.addWidget(option_row('Klasör', r'D:\İndirilenler\Video', change, mono_desc=True))
+        change.clicked.connect(self._pick_folder)
+        self.folder = ''
+        folder_row = option_row('Klasör', r'D:\İndirilenler\Video', change, mono_desc=True)
+        self.folder_label = folder_row.findChildren(QLabel)[1]
+        opts.addWidget(folder_row)
         m.addLayout(opts)
         # footer
         foot = QFrame()
@@ -267,14 +380,21 @@ class AddDialog(QWidget):
         keys = QLabel(f"<span style='{self._kbd()}'>Enter</span> hemen indir · "
                       f"<span style='{self._kbd()}'>Esc</span> kapat")
         keys.setStyleSheet(f"color: {theme.C['tx3']}; font-size: 11px;")
-        queue = QPushButton('Sıraya ekle')
-        queue.clicked.connect(lambda: self.queued.emit(self.choice()))
+        self.queue = queue = QPushButton('Sıraya ekle')
+        queue.clicked.connect(lambda: self._go(self.queued))
         self.now = QPushButton('Hemen indir')
         self.now.setProperty('primary', True)
         self.now.setObjectName('startBtn')
         from PySide6.QtGui import QIcon
         self.now.setIcon(QIcon(icon_pixmap('chev', theme.C['on_acc'], 15)))
-        self.now.clicked.connect(lambda: self.started.emit(self.choice()))
+        self.now.clicked.connect(lambda: self._go(self.started))
+        self.browser_btn = QPushButton('Tarayıcıda indir')
+        self.browser_btn.setObjectName('linkBtn')
+        self.browser_btn.setToolTip('SDM indirmez; dosya tarayıcının kendi indirmesine bırakılır')
+        self.browser_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.browser_btn.clicked.connect(self._browser)
+        self.browser_btn.hide()
+        fl.addWidget(self.browser_btn)
         fl.addWidget(self.total)
         fl.addWidget(keys)
         fl.addStretch(1)
@@ -292,15 +412,206 @@ class AddDialog(QWidget):
 
     # ---- state ----
     def _list(self):
-        return VIDEO if self.mode == 'video' else AUDIO
+        return self.lists[self.mode]
 
-    def _rebuild(self):
+    def _fraction(self):
+        """Part of the video the cut keeps: real start/end over the real length, else the board sample."""
+        if not self.cut:
+            return 1
+        from ui.engine_link import seconds
+        try:
+            kept = seconds(self.end_edit.text()) - seconds(self.start_edit.text())
+            return max(0.0, min(1.0, kept / self.duration))
+        except (ValueError, ZeroDivisionError):
+            return CUT_FRACTION
+
+    # ---- file link (N5) ----
+    def _file_card(self):
+        card = QFrame()
+        card.setObjectName('previewCard')
+        lay = QHBoxLayout(card)
+        lay.setContentsMargins(12, 12, 12, 12)
+        lay.setSpacing(14)
+        self.tile = QFrame()
+        self.tile.setObjectName('fileTile')
+        self.tile.setFixedSize(72, 72)
+        tl = QVBoxLayout(self.tile)
+        tl.setContentsMargins(0, 12, 0, 10)
+        tl.setSpacing(4)
+        icon = QLabel()
+        icon.setPixmap(icon_pixmap('file', theme.C['acc'], 22))
+        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.tile_ext = QLabel('FILE')
+        self.tile_ext.setFont(theme.mono(11, True))
+        self.tile_ext.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.tile_ext.setStyleSheet(f"color: {theme.C['acc']};")
+        tl.addWidget(icon)
+        tl.addWidget(self.tile_ext)
+        lay.addWidget(self.tile)
+        col = QVBoxLayout()
+        col.setSpacing(3)
+        self.fsrc = QLabel()
+        self.fsrc.setStyleSheet(f"color: {theme.C['tx3']}; font-size: 11.5px;")
+        self.fname = QLabel()
+        self.fname.setStyleSheet('font-size: 14px; font-weight: 700;')
+        self.fmeta = QLabel()
+        self.fmeta.setStyleSheet(f"color: {theme.C['tx3']}; font-size: 12px;")
+        for w in (self.fsrc, self.fname, self.fmeta):
+            col.addWidget(w)
+        lay.addLayout(col, 1)
+        return card
+
+    def _file_box(self):
+        self.file_box = QWidget()
+        lay = QVBoxLayout(self.file_box)
+        lay.setContentsMargins(20, 14, 20, 0)
+        lay.setSpacing(6)
+        lab = QLabel('Dosya adı')
+        lab.setStyleSheet('font-size: 12px; font-weight: 600;')
+        self.name_edit = QLineEdit()
+        self.name_edit.setObjectName('inp')
+        self.name_edit.setFont(theme.mono(12.5))
+        self.name_edit.setAccessibleName('Dosya adı')
+        self.name_edit.textEdited.connect(self._renamed)
+        lay.addWidget(lab)
+        lay.addWidget(self.name_edit)
+        lay.addSpacing(4)
+        facts = QHBoxLayout()
+        facts.setSpacing(8)
+        self.facts = {}
+        for key, title in (('size', 'Boyut'), ('resume', 'Sürdürme'), ('conn', 'Bağlantı')):
+            box = QFrame()
+            box.setObjectName('fact')
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(12, 10, 12, 10)
+            bl.setSpacing(3)
+            small = QLabel(title)
+            small.setStyleSheet(f"color: {theme.C['tx3']}; font-size: 11px;")
+            value = QLabel()
+            value.setStyleSheet('font-size: 14px; font-weight: 700;')
+            bl.addWidget(small)
+            bl.addWidget(value)
+            facts.addWidget(box, 1)
+            self.facts[key] = value
+        lay.addLayout(facts)
+        self.file_box.hide()
+        return self.file_box
+
+    def _renamed(self, text):
+        self.fname.setText(text)
+        ext = text.rsplit('.', 1)[1][:4].upper() if '.' in text.strip('.') else 'FILE'
+        self.tile_ext.setText(ext)
+
+    def set_file(self, url, found, connections=16):
+        """prepare_transfer() result for a plain file link: name, size, whether the server serves ranges."""
+        if url != self.url.text().strip():
+            return
+        self.loading, self.mode = False, 'file'
+        self.preview.setCurrentIndex(2)
+        self.media_box.hide()
+        self.sub_row.hide()
+        self.cut_row.hide()
+        self.reveal.hide()
+        self.file_box.show()
+        self.browser_btn.setVisible(self.chip.isVisible())
+        self.total.hide()
+        name = found.get('filename') or 'dosya'
+        self.name_edit.setText(name)
+        self._renamed(name)
+        size = found.get('filesize') or 0
+        size_text = fmt_size(size / 1e6) if size else 'Bilinmiyor'
+        resumable = bool(found.get('supports_ranges'))
+        self.fsrc.setText(('Tarayıcıdan yakalandı · ' if self.chip.isVisible() else 'Kaynak: ') + (urlsplit(url).hostname or ''))
+        self.fmeta.setText(f"<span style='font-family:\"{theme.MONO}\"'>{size_text}</span> · "
+                           + ('sunucu parça parça indirmeye izin veriyor' if resumable else 'sunucu tek parça veriyor'))
+        self.facts['size'].setText(size_text)
+        self.facts['size'].setFont(theme.mono(14, True))
+        self.facts['resume'].setText('Destekleniyor' if resumable else 'Yok')
+        self.facts['resume'].setStyleSheet('font-size: 14px; font-weight: 700; color: '
+                                           + (theme.C['mint_tx'] if resumable else theme.C['tx2']) + ';')
+        self.facts['conn'].setText(str(connections if resumable else 1))
+        self.facts['conn'].setFont(theme.mono(14, True))
+        for button in (self.queue, self.now):
+            button.setEnabled(True)
+        self.now.setToolTip('Hemen indir (Enter)')
+        motion.rise_in([self.preview, self.file_box])
+
+    def _media_mode(self):
+        if self.mode == 'file':
+            self.mode = 'audio' if self.mode_buttons['audio'].isChecked() else 'video'
+        self.media_box.show()
+        self.sub_row.show()
+        self.cut_row.show()
+        self.reveal.setVisible(self.cut)
+        self.file_box.hide()
+        self.browser_btn.hide()
+        self.total.show()
+
+    # ---- formats (N4) ----
+    def set_loading(self):
+        self._media_mode()
+        self.loading = True
+        self.preview.setCurrentIndex(1)
+        self.hint.setText(f"<span style='color:{theme.C['acc']}'>●</span> Biçimler alınıyor…")
+        self._clear()
+        for i in range(8):
+            self.grid.addWidget(Skeleton(), i // 4, i % 4)
+        for button in (self.queue, self.now):
+            button.setEnabled(False)
+        self.now.setToolTip('Biçimler gelince açılır')
+        self.total.setText(f"<span style='color:{theme.C['tx3']}; font-size:12px'>Toplam ≈ …</span>")
+
+    def set_formats(self, url, found):
+        """inspect_url() result for `url`; a stale answer (the link changed meanwhile) is dropped."""
+        if url != self.url.text().strip():
+            return
+        self.duration = found.get('duration') or 0
+        qualities = found.get('qualities') or []
+        self.lists = {'video': video_list(qualities), 'audio': audio_list(self.duration)}
+        self.pick = {'video': 0, 'audio': 0}
+        self.vtitle.setText(found.get('title') or 'Video')
+        from PySide6.QtGui import QImage
+        self.cover.set_image(QImage.fromData(found['cover']) if found.get('cover') else None)
+        minutes, secs = divmod(int(self.duration), 60)
+        self.vmeta.setText(f"<span style='font-family:\"{theme.MONO}\"'>{minutes}:{secs:02d}</span>"
+                           if self.duration else 'Süre bilinmiyor')
+        self.vsrc.setText(f"Kaynak: {urlsplit(url).hostname or ''} · {len(qualities)} kalite bulundu")
+        self._ready()
+
+    def set_failed(self, url, text):
+        if url != self.url.text().strip():
+            return
+        self.duration = 0
+        self.lists = {'video': video_list([]), 'audio': audio_list(0)}
+        self.pick = {'video': 0, 'audio': 0}
+        self.vtitle.setText('Biçimler alınamadı')
+        self.cover.set_image(None)
+        self.vmeta.setText(text)
+        self.vsrc.setText('En iyi kalite yine de denenebilir.')
+        self._ready()
+
+    def _ready(self):
+        self._media_mode()
+        self.loading = False
+        self.preview.setCurrentIndex(0)
+        self.hint.setText(HINT)
+        for button in (self.queue, self.now):
+            button.setEnabled(True)
+        self.now.setToolTip('Hemen indir (Enter)')
+        self._rebuild()
+        motion.rise_in([self.preview] + self.cards)
+
+    def _clear(self):
         while self.grid.count():
             w = self.grid.takeAt(0).widget()
             if w:
+                w.hide()  # deleteLater waits for the event loop; never let the old card show under the new one
                 w.deleteLater()
         self.cards = []
-        k = CUT_FRACTION if self.cut else 1
+
+    def _rebuild(self):
+        self._clear()
+        k = self._fraction()
         for i, (label, sub, mb) in enumerate(self._list()):
             card = QualityCard(label, sub, fmt_size(mb * k), i == 0)
             card.clicked.connect(lambda idx=i: self._pick(idx))
@@ -317,38 +628,72 @@ class AddDialog(QWidget):
 
     def set_mode(self, mode):
         self.mode = mode
-        self._rebuild()
+        if not self.loading:
+            self._rebuild()
 
     def set_cut(self, on):
         self.cut = on
         self.reveal.setVisible(on)
         if on:
             motion.rise_in([self.reveal])
-        k = CUT_FRACTION if on else 1
+        k = self._fraction()
         for card, (_, _, mb) in zip(self.cards, self._list()):
             card.set_size(fmt_size(mb * k))
         self._update_total()
 
     def _update_total(self):
+        if self.loading:
+            return
         _, _, mb = self._list()[self.pick[self.mode]]
-        k = CUT_FRACTION if self.cut else 1
+        k = self._fraction()
         self.total.setText(f"<span style='color:{theme.C['tx3']}; font-size:12px'>Toplam ≈ </span>"
                            f"<b style='font-family:\"{theme.MONO}\"; font-size:12px; color:{theme.C['tx']}'>"
                            f"{fmt_size(mb * k)}</b>")
 
     def choice(self):
+        if self.mode == 'file':
+            return dict(url=self.url.text(), mode='file', name=self.name_edit.text().strip(), folder=self.folder,
+                        **self.extra)
         label, _, mb = self._list()[self.pick[self.mode]]
-        return dict(url=self.url.text(), mode=self.mode, quality=label, subtitles=self.sub, cut=self.cut,
-                    start=self.start_edit.text() if self.cut else None, end=self.end_edit.text() if self.cut else None,
-                    size_mb=mb * (CUT_FRACTION if self.cut else 1))
+        return dict(url=self.url.text(), mode=self.mode, folder=self.folder, quality=label, subtitles=self.sub,
+                    cut=self.cut, **self.extra, start=self.start_edit.text() if self.cut else None, end=self.end_edit.text() if self.cut else None,
+                    size_mb=mb * self._fraction())
 
     # ---- show / hide ----
+    def open_with(self, host: QWidget, url='', from_browser=False, extra=None, probe=True):
+        """Open on a real link (clipboard, tray, browser); its formats are looked up at once."""
+        self.chip.setVisible(from_browser)
+        self.extra = dict(extra or {})
+        self.url.setText(url)
+        self.open_over(host)
+        self.typing.stop()
+        if probe:
+            self.link_changed.emit(url.strip())
+
     def open_over(self, host: QWidget):
         self.setGeometry(host.rect())
         self.show()
         self.raise_()
         self.setFocus()
         motion.rise_in([self.modal])
+
+    def set_folder(self, folder):
+        self.folder = folder
+        self.folder_label.setText(folder)
+
+    def _pick_folder(self):
+        from PySide6.QtWidgets import QFileDialog
+        folder = QFileDialog.getExistingDirectory(self, 'Kayıt klasörü', self.folder)
+        if folder:
+            self.set_folder(os.path.normpath(folder))
+
+    def _browser(self):
+        self.to_browser.emit()
+        self.close_dialog()
+
+    def _go(self, signal):
+        signal.emit(self.choice())
+        self.close_dialog()
 
     def close_dialog(self):
         self.hide()
@@ -362,6 +707,7 @@ class AddDialog(QWidget):
         if e.key() == Qt.Key.Key_Escape:
             self.close_dialog()
         elif e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self.started.emit(self.choice())
+            if not self.loading:
+                self._go(self.started)
         else:
             super().keyPressEvent(e)

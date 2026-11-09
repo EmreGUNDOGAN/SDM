@@ -29,13 +29,18 @@ CHIP = {'down': 'İndiriliyor', 'paused': 'Duraklatıldı', 'err': 'Bağlantı k
 CHIP_COLOR = {'down': 'acc_tx', 'paused': 'amber', 'err': 'coral_tx', 'done': 'mint_tx', 'wait': 'tx3'}
 KIND_ICON = {'video': 'video', 'music': 'note', 'file': 'file', 'stream': 'stream'}
 FILTERS = {'Tümü': None, 'Sürenler': {'down', 'wait', 'paused'}, 'Bitenler': {'done'}, 'Hatalar': {'err'}}
+TYPES = ['Tümü', 'Video', 'Müzik', 'Belge', 'Arşiv', 'Program', 'Diğer']  # N8; item['cat'] from the file name
+ALL_QUEUES = 'Tüm kuyruklar'
 LIMITS = [(0, 'Sınırsız'), (10, '10'), (5, '5'), (2, '2 MB/sn')]
 # board 3b grid; None = flexible name column. Size is 124 not 112: the browser lets "1.12 GB / 1.80 GB"
 # overflow into the 12 px gap, Qt clips it, so the column carries that overflow itself.
 COLS = (28, None, 150, 124, 74, 58, 92, 72)
 LINE_MIBS = 25.0  # board 3b: ring = total / 25 MB/s (line capacity; a setting later)
-DEFAULT_SETTINGS = dict(par=2, conn=16, limit=0, clip=True, done_toast=True, verify=True, sleep_after=False,
-                        look='dark', anim=True)
+DEFAULT_SETTINGS = dict(par=2, conn=16, limit=0, clip=True, done_toast=True, verify=True,
+                        look='dark', anim=True, minimized=False, autostart=True, details=True, donewin=True, dup=True,
+                        disk=True, lang='tr', dir='', cats=False, cat_dirs={}, idle_limit=False, idle_min=2, end='none',
+                        cap=True, pause='none', exts=[], sites=[], hud=False, hud_size='normal', sound=False, sound_name='droplet',
+                        auto_update=False, sponsorblock='off', chapters=True, server_date=False, extract=False, extract_dir='')  # N6 page keys; page_data.settings_values gives the real ones
 ACTION_TIPS = {'pause': 'Duraklat', 'play': 'Devam et', 'retry': 'Tekrar dene', 'folder': 'Klasörde göster',
                'remove': 'Listeden kaldır'}
 
@@ -187,6 +192,7 @@ class QueueRow(QFrame):
         self.action.emit(self.id, 'menu')
 
     def update_item(self, it: dict):
+        self.item = it  # N8 filters read queue / cat / name / site
         st = it['state']
         self.kind.setPixmap(icon_pixmap(KIND_ICON.get(it.get('kind', 'file'), 'file'), theme.C['tx2'], 15))
         self.name.setText(it['name'])
@@ -199,7 +205,8 @@ class QueueRow(QFrame):
         self.speed.setText(f'{speed:.1f} MB/sn' if st == 'down' else '—')
         self.eta.setText(fmt_time((it['size'] - it['done']) / speed) if st == 'down' and speed else '—')
         col = theme.C[CHIP_COLOR[st]]
-        self.chip.setText(CHIP[st])
+        self.chip.setText(it.get('chip') or CHIP[st])  # err: the engine's short reason, full sentence as tooltip
+        self.chip.setToolTip(it.get('msg', ''))
         self.chip.setStyleSheet(f'color: {col}; border: 1px solid {col}; border-radius: 10px; padding: 1px 8px;'
                                 'font-size: 10.5px; font-weight: 700;')
         if st != self.state:
@@ -229,6 +236,8 @@ class QueuePage(QWidget):
     clear_done = Signal()
     opened = Signal(int)
     row_action = Signal(int, str)  # restart / top / up / down / hash / remove / pause / play / retry / folder
+    manage_queues = Signal()       # N8 queue menu → N10
+    move_to_queue = Signal(str)    # N8: the selected row goes to the queue shown
 
     def __init__(self):
         super().__init__()
@@ -244,6 +253,7 @@ class QueuePage(QWidget):
         outer.addWidget(self.side, 1, Qt.AlignmentFlag.AlignTop)
         lay.addLayout(self._kpis())
         lay.addLayout(self._qhead())
+        lay.addLayout(self._qfilter())
         table = QFrame()
         table.setObjectName('table')
         self.rows_layout = QVBoxLayout(table)
@@ -336,6 +346,79 @@ class QueuePage(QWidget):
         head.addWidget(clear)
         return head
 
+    def _qfilter(self):
+        """N8 (approved 9 Nov): queue picker (with Kuyrukları yönet / Seçiliyi taşı), search, type chips."""
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.queue_names, self.queue = ['Ana kuyruk'], ALL_QUEUES
+        self.queue_btn = QPushButton(ALL_QUEUES)
+        self.queue_btn.setObjectName('smallBtn')
+        self.queue_btn.setAccessibleName('Kuyruk seç')
+        self.queue_btn.clicked.connect(self._queue_menu)
+        row.addWidget(self.queue_btn)
+        self.search = QLineEdit()
+        self.search.setObjectName('searchBox')
+        self.search.setPlaceholderText('Ad ya da site ara')
+        self.search.setAccessibleName('Kuyrukta ara')
+        self.search.setClearButtonEnabled(True)
+        self.search.setFixedWidth(240)
+        self.search.textChanged.connect(lambda _: self.set_filter(self.filter))
+        row.addWidget(self.search)
+        self.type = 'Tümü'
+        self.type_group = QButtonGroup(self)
+        self.type_buttons = {}
+        for label in TYPES:
+            b = QPushButton(label)
+            b.setObjectName('dayPill')
+            b.setCheckable(True)
+            b.setChecked(label == 'Tümü')
+            b.clicked.connect(lambda _=False, k=label: self._set_type(k))
+            self.type_group.addButton(b)
+            self.type_buttons[label] = b
+            row.addWidget(b)
+        row.addStretch(1)
+        return row
+
+    def set_queues(self, names):
+        self.queue_names = list(names)
+        if self.queue not in self.queue_names:
+            self.pick_queue(ALL_QUEUES)
+
+    def pick_queue(self, name):
+        self.queue = name
+        self.queue_btn.setText(name)
+        self.set_filter(self.filter)
+
+    def _queue_menu(self):
+        from PySide6.QtWidgets import QMenu
+        menu = QMenu(self)
+        menu.setObjectName('trayMenu')
+        for name in [ALL_QUEUES] + self.queue_names:
+            n = sum(1 for r in self.rows.values() if name == ALL_QUEUES or r.item.get('queue') == name)
+            act = menu.addAction(f'{name}\t{n}')
+            act.setCheckable(True)
+            act.setChecked(name == self.queue)
+            act.triggered.connect(lambda _=False, k=name: self.pick_queue(k))
+        menu.addSeparator()
+        menu.addAction('Kuyrukları yönet…').triggered.connect(self.manage_queues.emit)
+        move = menu.addAction('Seçiliyi bu kuyruğa taşı')
+        move.setEnabled(self.queue != ALL_QUEUES)
+        move.triggered.connect(lambda: self.move_to_queue.emit(self.queue))
+        self.queue_menu = menu
+        menu.popup(self.queue_btn.mapToGlobal(self.queue_btn.rect().bottomLeft()))
+
+    def _set_type(self, key):
+        self.type = key
+        self.set_filter(self.filter)
+
+    def _matches(self, row, state=True, kind=True):
+        it = getattr(row, 'item', {})
+        text = self.search.text().strip().lower()
+        return ((not state or FILTERS[self.filter] is None or row.state in FILTERS[self.filter])
+                and (not kind or self.type == 'Tümü' or it.get('cat') == self.type)
+                and (self.queue == ALL_QUEUES or it.get('queue') == self.queue)
+                and (not text or text in f"{it.get('name', '')} {it.get('site', '')}".lower()))
+
     def _foot(self):
         foot = QHBoxLayout()
         foot.setContentsMargins(4, 2, 4, 0)
@@ -424,11 +507,15 @@ class QueuePage(QWidget):
     # ---- data in ----
     def set_filter(self, key):
         self.filter = key
-        allowed = FILTERS[key]
         for row in self.rows.values():
-            row.setVisible(allowed is None or row.state in allowed)
-        for k, b in self.tab_buttons.items():
-            n = sum(1 for r in self.rows.values() if FILTERS[k] is None or r.state in FILTERS[k])
+            row.setVisible(self._matches(row))
+        for k, b in self.tab_buttons.items():  # each count keeps the other filters (queue, search, type)
+            n = sum(1 for r in self.rows.values() if self._matches(r, state=False)
+                    and (FILTERS[k] is None or r.state in FILTERS[k]))
+            b.setText(f'{k}  {n}')
+        for k, b in self.type_buttons.items():
+            n = sum(1 for r in self.rows.values() if self._matches(r, kind=False)
+                    and (k == 'Tümü' or getattr(r, 'item', {}).get('cat') == k))
             b.setText(f'{k}  {n}')
 
     def show_stats(self, total_mibs, peak_mibs, week, limit_mibs=0):
@@ -585,6 +672,7 @@ class QueuePage(QWidget):
 class TopBar(QFrame):
     """Board .top: paste pill (link icon, input, İndir inside), speed-limit segment, pause-all, theme."""
     add = Signal(str)
+    multi = Signal()  # N9 many links at once
     limit_changed = Signal(int)
     pause_all = Signal()
     toggle_theme = Signal()
@@ -614,9 +702,12 @@ class TopBar(QFrame):
         self.go.setIcon(QIcon(icon_pixmap('chev', theme.C['on_acc'], 15)))
         self.go.setIconSize(QSize(15, 15))
         self.go.clicked.connect(self._add)
+        self.more = icon_button('more', 'Çok bağlantı ekle', size=34)  # N9
+        self.more.clicked.connect(self.multi.emit)
         pl.addWidget(link)
         pl.addWidget(self.paste, 1)
         pl.addWidget(self.go)
+        pl.addWidget(self.more)
         lay.addWidget(pill, 1)
         seg, self.limit_buttons = segmented(LIMITS, self._limit)
         seg.setAccessibleName('Hız sınırı')
@@ -705,9 +796,13 @@ class MainWindow(QWidget):
         self.add_dialog = AddDialog(self)
         self.drawer = DetailDrawer(self)
         self.details = {}  # id -> full item dict for the drawer (segments, history, info, log)
+        self.details_provider = None  # F1b: callable(id) -> that dict from real data
+        self.hash_handler = None      # F1b: callable(id) shows the real SHA-256 card
+        self.tools_handler = None     # F1b: callable(ToolsWindow) puts the real workers behind it
+        self.schedule_link = None     # F1b: .plan() / .save_schedule(plan) on the real queue settings
         self.queue.opened.connect(self.open_details)
         self.queue.row_action.connect(self._row_action)
-        self.queue.schedule_btn.clicked.connect(self.open_schedule)
+        self.queue.schedule_btn.clicked.connect(lambda: self.open_schedule())  # clicked(bool) must not become the queue
         self.queue.tools_btn.clicked.connect(self.open_tools)
         self.schedule = self.tools = self.hash_card = None
         self.drawer.closed.connect(self._drawer_closed)
@@ -719,7 +814,7 @@ class MainWindow(QWidget):
         self.queue.side.show()
 
     def open_details(self, item_id):
-        it = self.details.get(item_id)
+        it = self.details_provider(item_id) if self.details_provider else self.details.get(item_id)
         if it is None:
             return
         for rid, row in self.queue.rows.items():
@@ -730,20 +825,28 @@ class MainWindow(QWidget):
         self.drawer.open_over(self, it)
 
     def _row_action(self, item_id, key):
-        if key == 'hash':
+        if key == 'hash' and self.hash_handler:
+            self.hash_handler(item_id)
+        elif key == 'hash':
             it = self.details.get(item_id, {})
             self.hash_card = HashCard(it.get('name', ''), it.get('sha256', '—'))
             self.hash_card.open_over(self)
 
-    def open_schedule(self):
+    def open_schedule(self, queue='Ana kuyruk', files=None):
         from ui.schedule_dialog import ScheduleDialog
-        files = sum(1 for r in self.queue.rows.values() if r.state in ('wait', 'paused'))
-        self.schedule = ScheduleDialog(files=files)
+        if files is None:
+            files = sum(1 for r in self.queue.rows.values() if r.state in ('wait', 'paused'))
+        link = self.schedule_link  # F1b: real plan in, saved plan out
+        self.schedule = ScheduleDialog(queue, files, plan=link.plan(queue) if link else None)
+        if link:
+            self.schedule.saved.connect(lambda plan: link.save_schedule(plan, queue))
         self.schedule.open_over(self)
 
     def open_tools(self):
         from ui.tools_window import ToolsWindow
         self.tools = ToolsWindow()
+        if self.tools_handler:
+            self.tools_handler(self.tools)
         self.tools.show()
         # top-level window: fade only, never moved per frame
         self.tools.setWindowOpacity(0.0)
@@ -760,7 +863,10 @@ class MainWindow(QWidget):
             self.drawer.setGeometry(self.width() - self.drawer.width(), 0, self.drawer.width(), self.height())
 
     def apply_look(self, look):
-        theme.use('dark' if look == 'system' else look)  # 'system' follows Windows later (registry watch)
+        if look == 'system':
+            from theme_catalog import system_color_mode
+            look = system_color_mode()
+        theme.use(look)
         QApplication.instance().setStyleSheet(theme.qss())
         for row in self.queue.rows.values():
             row._shown_actions = None

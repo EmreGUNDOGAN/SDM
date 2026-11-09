@@ -107,6 +107,10 @@ class DownloadTask:
         resume_legacy_parts: bool = False,
         headers_ref: Optional[str] = None,
         preserve_server_date: bool = False,
+        byte_consumer=None,
+        overwrite: bool = False,
+        request_method: str = "GET",
+        request_body: bytes | None = None,
     ):
         self.download_id = download_id
         self.resume_legacy_parts = resume_legacy_parts
@@ -117,7 +121,10 @@ class DownloadTask:
         self.headers = headers or {}
         self.headers_ref = headers_ref
         self.preserve_server_date = preserve_server_date
-        self._private_request = headers_ref is not None or self._drive_url is not None
+        self.byte_consumer = byte_consumer
+        self.overwrite = overwrite
+        self.request_method, self.request_body = request_method, request_body
+        self._private_request = headers_ref is not None or self._drive_url is not None or request_method != 'GET'
         self.speed_limit_kbs = speed_limit_kbs
 
         self.progress_callback = progress_callback
@@ -168,7 +175,8 @@ class DownloadTask:
         return budget_session(self.num_connections, self._stopped,
                               lambda: self.origin_reservation,
                               lambda: self._received_remote_byte,
-                              headers_ref=(lambda: self.headers_ref) if self._private_request else None)
+                              headers_ref=(lambda: self.headers_ref) if self._private_request else None,
+                              consumer=self.byte_consumer)
 
     def _drop_headers(self):
         if self.headers_ref is not None:
@@ -293,7 +301,9 @@ class DownloadTask:
                 inferred_filename = google_drive.export_filename(self._drive_url) or inferred_filename
 
             # If current dest_path is generic or doesn't match inferred, update it
-            if inferred_filename and (self.dest_path.name == "download" or not self.dest_path.suffix):
+            if (inferred_filename and not checkpoint_path(self.dest_path,self.download_id).exists()
+                    and not data_path(self.dest_path).exists()
+                    and (self.dest_path.name == "download" or not self.dest_path.suffix)):
                 new_dest = get_unique_filepath(self.dest_path.parent, inferred_filename)
                 self.dest_path = new_dest
                 if self.metadata_callback:
@@ -452,6 +462,9 @@ class DownloadTask:
             self._storage_failed.clear()
             self._fatal_error.clear()
             self.error_code = None
+            if self.request_method != 'GET':
+                self._run_request()
+                return
             # 1. Inspect remote file if not already known
             if self.filesize <= 0:
                 if not self.inspect_remote_file():
@@ -573,6 +586,7 @@ class DownloadTask:
             self.error_code = self._failure_code(e, self.error_code or fallback)
             self._notify_status(self.status, self.error_message)
         finally:
+            self.request_body = None
             if self.storage is not None:
                 self.storage.close()
             if (self.status in ('Tamamlandı', 'İptal Edildi') or self._cancel_event.is_set()
@@ -582,9 +596,61 @@ class DownloadTask:
                 self._cleanup_parts()
                 self.dest_path.with_name(f'{self.dest_path.name}.sdm-{self.download_id}.temp_final').unlink(missing_ok=True)
 
+    def _request_probed(self):
+        pass  # observation hook shared with the contract adapter.
+
+    def _run_request(self):
+        # One intentional form request. No probe, automatic replay, Range or resume.
+        if self.request_method != 'POST' or self.request_body is None:
+            raise TransferFailure('İstek yeniden yapıştırılmalı.', 'link_expired', False)
+        with self._create_session() as session:
+            response = session.request('POST', self.url, data=self.request_body,
+                headers=self._get_request_headers(), stream=True, timeout=20, allow_redirects=False)
+            with response:
+                self._check_status(response, 200)
+                size = response.headers.get('Content-Length', '')
+                self.filesize = int(size) if size.isdecimal() else 0
+                self.supports_ranges = False
+                self.source = source_metadata(response.headers, self.filesize or None, full_body=True)
+                check_web_page(self.dest_path, response.headers.get('Content-Type', ''))
+                self._request_probed()
+                self.segments = [SegmentInfo(0, 0, self.filesize-1)]
+                self._prepare_storage()
+                segment = self.segments[0]
+                segment.status = 'İndiriliyor';segment.connection_active = True
+                segment.started_at = segment.last_byte_at = time.monotonic()
+                try:
+                    for data in response.iter_content(65536):
+                        if self._stopped():
+                            self.status = 'İptal Edildi' if self._cancel_event.is_set() else 'Duraklatıldı'
+                            return
+                        if not data:continue
+                        if self.filesize and segment.current_byte+len(data)>self.filesize:
+                            raise TransferFailure('Yanıt boyutu geçersiz.', 'protocol_error', False)
+                        self.storage.write(segment.current_byte, data)
+                        segment.downloaded_bytes += len(data)
+                        segment.last_byte_at = time.monotonic()
+                        GLOBAL_LIMITER.consume(len(data), self._stopped)
+                        self._notify_progress()
+                finally:
+                    segment.connection_active = False
+                if self.filesize and segment.downloaded_bytes != self.filesize:
+                    raise TransferFailure('Yanıt tamamlanamadı.', 'transient_network', False)
+                if not self.filesize:
+                    self.filesize = segment.downloaded_bytes
+                    segment.end_byte = self.filesize-1;segment.total_bytes = self.filesize
+                segment.status = 'Tamamlandı'
+                self._checkpoint(force=True)
+                self._finalize_storage()
+                if self._stopped():return
+                self._cleanup_parts()
+                self.status = 'Tamamlandı';self._notify_progress(force=True)
+
     def _prepare_storage(self):
         self._recovered_final = False
-        if self.dest_path.exists() and not recoverable_final(self.dest_path, self.download_id):
+        if self.overwrite and (self.dest_path.is_symlink() or self.dest_path.exists() and not self.dest_path.is_file()):
+            raise FileExistsError('Çıktı sıradan bir dosya değil; dosyalar korundu.')
+        if self.dest_path.exists() and not self.overwrite and not recoverable_final(self.dest_path, self.download_id):
             raise FileExistsError('Çıktı dosyası zaten var; dosyalar korundu.')
         path = checkpoint_path(self.dest_path, self.download_id)
         rows = read_sparse_checkpoint(path, self.filesize) if self.supports_ranges else None
@@ -596,7 +662,7 @@ class DownloadTask:
                 if self.filesize and segment.downloaded_bytes == segment.total_bytes:
                     segment.status = 'Tamamlandı'
             if not self.storage.path.exists():
-                if (self.filesize and all(s.downloaded_bytes == s.total_bytes for s in self.segments)
+                if (not self.overwrite and self.filesize and all(s.downloaded_bytes == s.total_bytes for s in self.segments)
                         and self.dest_path.exists() and self.dest_path.stat().st_size == self.filesize):
                     self._recovered_final = True
                     return
@@ -668,7 +734,12 @@ class DownloadTask:
                 if self.preserve_server_date:
                     from download_dates import apply_server_date
                     apply_server_date(self.storage.path, self.source.get('last_modified'))
-                os.replace(self.storage.path, self.dest_path)
+                if self.overwrite:
+                    from download_destination import publish_replacement
+                    publish_replacement(self.storage.path, self.dest_path)
+                else:
+                    from download_destination import publish_new
+                    publish_new(self.storage.path, self.dest_path)
 
     def _verification_started(self):
         """Adapter observation hook; no UI dependency."""

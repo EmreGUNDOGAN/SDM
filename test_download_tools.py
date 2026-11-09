@@ -144,7 +144,11 @@ class DownloadToolTests(unittest.TestCase):
         self.assertEqual(parsed.body, ('value=' + PRIVATE).encode())
         self.assertNotIn(PRIVATE, repr(parsed))
         with self.assertRaises(ValueError):
-            parsed.to_add(self.root)
+            curl_import.CurlRequest(parsed.url, 'PUT', None, parsed.body).to_add(self.root)
+        command = parsed.to_add(self.root)
+        self.assertEqual(command.method, 'POST')
+        self.assertEqual(command.body, parsed.body)
+        self.assertNotIn(PRIVATE, repr(command))
         self.assertFalse(self.seen)
         parsed.close()
         self.assertIsNone(parsed.body)

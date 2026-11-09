@@ -148,10 +148,15 @@ class TorrentTests(unittest.TestCase):
         self.assertEqual(len(self.saved), 1)
 
     def test_pause_resume_cancel_and_destination_conflict_preserve_files(self):
-        job = self.engine.add(12, lt.make_magnet_uri(self.info), self.root / 'download', speed_limit=8192)
+        # This test exercises payload pause/resume. Metadata exchange has its own magnet test.
+        # Supply known metadata so a slow single-peer handshake cannot consume the pause timeout.
+        source = self.root / 'pause.torrent'
+        source.write_bytes(self.metadata)
+        job = self.engine.add(12, source, self.root / 'download', speed_limit=8192)
         job.start()
+        self.until(lambda: job.configured or job.state == 'failed')
+        self.assertTrue(job.configured, job.snapshot())
         self.connect(job)
-        self.until(lambda: job.configured)
         job.pause()
         self.until(lambda: job.state == 'paused')
         before = job.done

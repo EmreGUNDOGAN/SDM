@@ -240,19 +240,13 @@ class StreamTransportTests(unittest.TestCase):
                 self.assertEqual(fetch_stream_formats('https://cdn.example/empty','https://site.example/watch',kind)['qualities'],[])
 
     def test_stream_queue_dialog_forwards_headers_and_keeps_chosen_filename(self):
-        from capture_dialog import CapturePrompt
-        with tempfile.TemporaryDirectory() as folder:
-            calls=[]
-            spec,headers=stream_spec('https://cdn.example/a.mp4','https://site.example/watch','file')
-            value=lambda v:SimpleNamespace(get=lambda:v)
-            dialog=SimpleNamespace(_done=False,validate=lambda:True,name=value('Chosen.mkv'),folder=value(folder),
-                quality=value('0'),section_fields=None,selected_size=0,
-                request={'url':'https://cdn.example/a.mp4','kind':'video','stream':spec,'headers':headers,'ticket':'fixture'},
-                parent=SimpleNamespace(add_download_from_dialog=lambda *args,**kwargs:calls.append(kwargs) or 1),
-                decision=lambda *a:None,destroy=lambda:None,error=SimpleNamespace(set=lambda v:self.fail(v)))
-            CapturePrompt.choose(dialog,'queue')
-            self.assertEqual((calls[0]['stream'],calls[0]['headers'],calls[0]['selected_height']),(spec,headers,0))
-            self.assertTrue(calls[0]['from_browser']);self.assertFalse(calls[0]['auto_start'])
+        from ui.engine_link import media_command
+        spec,headers=stream_spec('https://cdn.example/a.mp4','https://site.example/watch','file')
+        command=media_command(dict(url='https://cdn.example/a.mp4',mode='video',quality='En iyi',
+            stream_kind='file',page_url=spec['page_url'],name='Chosen.mkv'),tempfile.gettempdir())
+        self.assertEqual((command.stream_kind,command.page_url,command.height),('file',spec['page_url'],None))
+        self.assertEqual(command.file_name,'Chosen.mkv')
+        self.assertEqual(headers,page_headers(command.page_url))
 
     def test_only_canonical_page_origin_and_referer_are_accepted(self):
         self.assertEqual(page_headers('https://EXAMPLE.com:443/a'),
@@ -375,6 +369,32 @@ class RealStreamTests(unittest.TestCase):
         task._run()
         return task
 
+    def test_http_error_releases_body_even_when_exception_is_retained(self):
+        from stream_media import StreamYoutubeDL
+        from yt_dlp.networking.exceptions import HTTPError
+        with StreamYoutubeDL({},page_headers('https://site.example/refused')) as ydl:
+            captured=[];closed=[];request=ydl.stream_session.request
+            def observe(*args,**kwargs):
+                response=request(*args,**kwargs);captured.append(response)
+                close=response.close
+                def close_before_raise():
+                    closed.append(True)
+                    close()
+                response.close=close_before_raise
+                return response
+            def refused(handler):
+                handler.send_response(403);handler.send_header('Content-Length','64');handler.end_headers()
+                handler.wfile.write(b'x'*64)
+            with patch.object(ydl.stream_session,'request',side_effect=observe), \
+                 patch.object(self.server.RequestHandlerClass,'do_GET',refused):
+                # The fixture refuses requests without the expected Referer: real403 body/socket.
+                with self.assertRaises(HTTPError) as held:ydl.urlopen(self.base+'/master.m3u8')
+            self.assertEqual(closed,[True], 'urlopen must explicitly close before raising HTTPError')
+            self.assertTrue(captured)
+            self.assertTrue(captured[0].raw.closed)
+            self.assertTrue(captured[0].raw.lease.closed)
+            self.assertEqual(held.exception.status,403)
+
     def test_real_hls_bridge_download_and_no_cookie_on_redirect_or_fragments(self):
         denied=requests.get(self.base+'/master.m3u8',timeout=5)
         self.assertEqual(denied.status_code,403)
@@ -445,31 +465,32 @@ class RealStreamTests(unittest.TestCase):
 
     def test_queue_persists_headers_and_recreates_guarded_task(self):
         from database import DownloadDatabase
-        from gui import MainWindow
-        from utils import DEFAULT_SETTINGS
+        from media_adapter import MediaAdapter
+        import engine_contract as c
         with tempfile.TemporaryDirectory() as folder,patch.object(DownloadDatabase,'_instance',None):
             db=DownloadDatabase(Path(folder)/'fixture.db')
-            host=SimpleNamespace(db=db,settings=dict(DEFAULT_SETTINGS,disk_check=False,auto_open_details=False),
-                check_duplicate=lambda *a:False,video_tasks={},engine=SimpleNamespace(get_task=lambda did:None),
-                _session_baselines={},_session_received={},refresh_downloads=lambda:None,
-                _on_download_progress=lambda *a:None,_on_download_status_change=lambda *a:None,
-                _on_metadata_updated=lambda *a:None)
             spec,headers=stream_spec(self.base+'/video.mp4',self.page,'file')
-            did=MainWindow.add_download_from_dialog(host,self.base+'/video.mp4','queued.mp4',str(Path(folder)/'queued.mp4'),
-                is_video=True,auto_start=False,from_browser=True,selected_height=0,headers=headers,stream=spec)
+            media=MediaAdapter(db)
+            reply=media.submit(c.AddMedia(url=self.base+'/video.mp4',folder=folder,stream_kind='file',
+                page_url=self.page,file_name='queued.mp4'))
+            self.assertTrue(reply.ok,reply)
+            did=reply.download_id
             record=db.get_download(did)
             self.assertEqual(record['status'],'Kuyrukta')
-            self.assertEqual(json.loads(record['headers']),headers)
+            self.assertEqual(json.loads(record['headers']),{})  # only derived page headers, never persisted secrets.
             self.assertEqual(json.loads(record['options_json'])['stream'],spec)
             self.assertEqual(json.loads(record['options_json'])['output_name'],'queued.mp4')
-            del host.video_tasks[did]  # Simulate application restart; restore from SQLite.
-            self.assertTrue(MainWindow.resume_download(host,did))
-            restored=host.video_tasks[did]
-            self.assertEqual(restored.http_headers,headers)
-            restored._run()
-            self.assertEqual(restored.status,'Tamamlandı',restored.error_message)
-            self.assertEqual(Path(restored.target_filepath).name,'queued.mp4')
-            self.assertEqual(hashlib.sha256(Path(restored.target_filepath).read_bytes()).digest(),hashlib.sha256(self.file).digest())
+            media.close()
+            media=MediaAdapter(db)  # restore queued metadata from SQLite in a new adapter.
+            try:
+                restored=media._task(media.records[did])
+                self.assertEqual(restored.http_headers,headers)
+                restored._run()
+                self.assertEqual(restored.status,'Tamamlandı',restored.error_message)
+                self.assertEqual(Path(restored.target_filepath).name,'queued.mp4')
+                self.assertEqual(hashlib.sha256(Path(restored.target_filepath).read_bytes()).digest(),
+                                 hashlib.sha256(self.file).digest())
+            finally:media.close()
 
 
 if __name__ == '__main__':

@@ -49,13 +49,24 @@ def mono(px: int, bold: bool = False) -> QFont:
     return f
 
 
+USER_ANIMATIONS = True  # E1 Görünüm › Animasyonlar; off wins over Windows
+
+
 def animations_enabled() -> bool:
-    """Respect Windows 'Show animations' (SPI_GETCLIENTAREAANIMATION)."""
+    """Respect Windows 'Show animations' (SPI_GETCLIENTAREAANIMATION) and the user's own switch."""
+    if not USER_ANIMATIONS:
+        return False
     if sys.platform != 'win32':
         return True
     on = ctypes.c_bool(True)
     ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(on), 0)
     return bool(on.value)
+
+
+def faded(hex_color, alpha=0.45):
+    """Board `.btn[disabled]{opacity:.45}` as an rgba colour (QSS has no opacity)."""
+    h = hex_color.lstrip('#')
+    return f'rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{alpha})'
 
 
 def qss() -> str:
@@ -93,6 +104,8 @@ def qss() -> str:
         padding: 0 14px; min-height: 34px; font-weight: 600; }}
     QPushButton:hover {{ border-color: {c['tx3']}; }}
     QPushButton[primary="true"] {{ background: {c['acc']}; color: {c['on_acc']}; border-color: {c['acc']}; }}
+    QPushButton:disabled {{ color: {c['tx3']}; border-color: {c['line']}; }}
+    QPushButton[primary="true"]:disabled {{ background: {faded(c['acc'])}; color: {faded(c['on_acc'])}; border-color: transparent; }}
     QPushButton[tab="true"] {{ min-height: 30px; border-radius: 15px; color: {c['tx2']}; }}
     QPushButton[tab="true"]:checked {{ background: {c['tx']}; color: {c['bg']}; border-color: {c['tx']}; }}
     QToolButton#railItem {{ color: {c['tx3']}; background: transparent; border: 0; border-radius: 12px;
@@ -153,6 +166,11 @@ def qss() -> str:
         min-height: 36px; padding: 0 12px; font-size: 13px; selection-background-color: {c['acc']}; }}
     QLineEdit#inp:hover {{ border-color: {c['tx3']}; }}
     QLineEdit#inp:focus {{ border-color: {c['acc']}; }}
+    QFrame#fileTile {{ background: {faded(c['acc'], 0.14)}; border: 1px solid {faded(c['acc'], 0.35)}; border-radius: 14px; }}
+    QFrame#fact {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 12px; }}
+    QPushButton#linkBtn {{ background: transparent; border: none; color: {c['tx2']}; text-decoration: underline;
+        padding: 0 4px; min-height: 30px; }}
+    QPushButton#linkBtn:hover {{ color: {c['tx']}; }}
     QFrame#qcard {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 12px; }}
     QFrame#qcard:hover {{ border-color: {c['tx3']}; }}
     QFrame#qcard[on="true"] {{ border: 1px solid {c['acc']}; background: rgba(106,168,255,0.10); }}

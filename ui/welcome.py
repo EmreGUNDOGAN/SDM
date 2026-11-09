@@ -16,8 +16,8 @@ from ui.widgets import icon_pixmap
 STEPS = ['Hoş geldin', 'İndirme klasörü', 'Tarayıcı eklentisi', 'Görünüm', 'Hazır']
 DIRS = [('C:\\Kullanıcılar\\…\\İndirilenler', 'Windows varsayılanı'),
         ('D:\\İndirilenler', 'En çok boş yer olan sürücü · 182 GB'), ('Başka bir klasör…', 'Kendin seç')]
-BROWSERS = [('chrome', 'Google Chrome', "Chrome Web Mağazası'ndan"),
-            ('edge', 'Microsoft Edge', "Edge Eklentileri'nden")]
+BROWSERS = [('chrome', 'Google Chrome', 'SDM klasöründen eklenir'),
+            ('edge', 'Microsoft Edge', 'SDM klasöründen eklenir')]  # the extension is not in a web store
 LOOKS = [('dark', 'Koyu', 'Stenwick ailesinin varsayılanı'), ('light', 'Açık', 'Aydınlık ortamlar için'),
          ('system', 'Sisteme uy', 'Windows temasını izler')]
 
