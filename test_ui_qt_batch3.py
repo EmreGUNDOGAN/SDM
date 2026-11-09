@@ -94,7 +94,14 @@ def main():
     d.pin.setChecked(False)
     d.close_btn.left = 0.15
     # Simulate the user moving off this test-owned card; never move the real cursor.
-    QTimer.singleShot(50, lambda: (app.sendEvent(d, QEvent(QEvent.Type.Leave)), d._tick.start()))
+    def away():
+        app.sendEvent(d, QEvent(QEvent.Type.Leave))
+        # The offscreen platform can re-enter the window under its virtual cursor, so the
+        # hover flag is cleared explicitly: the test is about a user who moved away.
+        d.hovered = False
+        d._tick.start()
+
+    QTimer.singleShot(50, away)
     s.hide()
 
     def shoot():
