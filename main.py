@@ -9,6 +9,10 @@ import sys
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     known = {'--background', '--smoke-test', '--package-self-test', '--integration-test'}
+    from file_association import launch_target
+    torrent = launch_target(args)  # 2.0.1: Windows opens SDM with a .torrent file or a magnet link
+    if torrent is not None:
+        args = []
     if any(arg not in known for arg in args):
         raise ValueError('Desteklenmeyen başlangıç seçeneği.')
     isolated = any(flag in args for flag in ('--smoke-test', '--package-self-test', '--integration-test'))
@@ -38,7 +42,7 @@ def main(argv=None):
         if '--smoke-test' not in args:
             from app_instance import SingleInstance
             instance = SingleInstance(CONFIG_DIR, os.environ.get('SDM_INSTANCE_PORT', '49281'))
-            if not instance.acquire():
+            if not instance.acquire(torrent):
                 return 0
         integration = '--integration-test' in args
         if integration and (os.environ.get('SDM_INSTANCE_PORT', '49281') == '49281'
@@ -55,7 +59,7 @@ def main(argv=None):
         from ui.app import main as qt_main
         return qt_main(bridge=bridge, background='--background' in args,
                        app=app, instance=instance, smoke='--smoke-test' in args,
-                       integration=integration)
+                       integration=integration, open_link=torrent)
     finally:
         if bridge is not None:
             bridge.stop()

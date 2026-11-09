@@ -102,6 +102,7 @@ class SettingsPage(QWidget):
     pick_dir = Signal(str)          # '' = download folder; 'extract_dir' = archive output; else a category name
     manage_queues = Signal()
     install_extension = Signal()
+    torrent_default = Signal()      # 2.0.1: register SDM for .torrent/magnet, or open Windows Default apps
     check_update = Signal()
     export_requested = Signal()
     import_requested = Signal()
@@ -206,6 +207,13 @@ class SettingsPage(QWidget):
             self.dir_label.setFont(theme.mono(12))
             lay.addWidget(setting_row('İndirme klasörü', 'Yeni indirmelerin varsayılan yeri.',
                                       self._pair(self.dir_label, 'Değiştir', lambda: self.pick_dir.emit(''))))
+            self.torrent_status = QLabel()
+            self.torrent_btn = QPushButton()
+            self.torrent_btn.clicked.connect(self.torrent_default.emit)
+            lay.addWidget(setting_row('Torrent ve magnet bağlantıları',
+                                      'Dosyaya çift tıkla veya magnet bağlantısına tıkla, SDM indirme ekranı açılsın.',
+                                      self._pair(self.torrent_status, None, None, self.torrent_btn)))
+            self.set_torrent_state(False, True)
             self.par_label = QLabel()
             self.par_label.setFont(theme.mono(13, True))
             step = QWidget()
@@ -341,6 +349,20 @@ class SettingsPage(QWidget):
         seg.setAccessibleName(title)
         self.segs[key] = buttons
         lay.addWidget(setting_row(title, desc, seg))
+
+    def set_torrent_state(self, is_default, available):
+        """Approved 9 Nov: 'SDM'yi varsayılan yap' until SDM opens both; then '✓ SDM açıyor' + Windows ayarları."""
+        if not available:
+            self.torrent_status.setText('Yalnız kurulu SDM’de')
+            self.torrent_status.setStyleSheet(f"color: {theme.C['tx3']};")
+        elif is_default:
+            self.torrent_status.setText('✓ SDM açıyor')
+            self.torrent_status.setStyleSheet(f"color: {theme.C['mint_tx']}; font-weight: 600;")
+        else:
+            self.torrent_status.setText('Başka program açıyor')
+            self.torrent_status.setStyleSheet(f"color: {theme.C['tx3']};")
+        self.torrent_btn.setText('Windows ayarları' if is_default else 'SDM’yi varsayılan yap')
+        self.torrent_btn.setEnabled(available)
 
     def _pair(self, label, text, slot, button=None):
         box = QWidget()

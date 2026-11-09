@@ -117,11 +117,11 @@ class BridgeTests(unittest.TestCase):
             self.assertEqual(response.json()['qualities'][0]['height'], 720)
             self.assertEqual(response.json()['design'], 'atlas')
 
-    def test_design_reaches_extension(self):
-        # The video button styles itself from this (P07 Pano / F07 Yörünge).
+    def test_old_tk_design_never_restyles_the_video_button(self):
+        # 2.0.1: a saved Tk theme (orange Pano / Yörünge) must not reach the extension; one neutral look.
         for design in ('pano', 'yorunge'):
             with self.subTest(design=design), patch('browser_bridge.load_settings', return_value={'design': design}):
-                self.assertEqual(self.request('/settings', body={}).json()['design'], design)
+                self.assertEqual(self.request('/settings', body={}).json()['design'], 'atlas')
 
     def stream_request(self, path='/stream-formats', **fields):
         body=dict(media_url='https://cdn.example/master.m3u8',page_url='https://site.example/watch',
