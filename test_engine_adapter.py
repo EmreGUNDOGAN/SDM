@@ -143,7 +143,12 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(self.adapter.reserve_external(key,queue['name']))
         try:
             did=self.add(name='waiting.bin')
-            self.until(lambda:self.db.get_download(did) is not None)
+            # Add is asynchronous: wait for its entire action, not just the first INSERT.
+            initialized=threading.Event()
+            with self.adapter.condition:
+                self.adapter.actions.append((self.adapter.records[did],initialized.set))
+                self.adapter.condition.notify_all()
+            self.assertTrue(initialized.wait(3),'initial Add action must finish before counting scheduler writes')
             with patch.object(self.adapter,'_insert',wraps=self.adapter._insert) as insert, \
                  patch.object(self.db,'update_adapter_source',wraps=self.db.update_adapter_source) as source, \
                  patch.object(self.adapter,'_save_settings',wraps=self.adapter._save_settings) as save, \

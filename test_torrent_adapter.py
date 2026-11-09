@@ -131,7 +131,9 @@ class TorrentAdapterTests(unittest.TestCase):
         self.tick(lambda:not self.http.external_slots)
 
     def test_http_and_native_torrent_consume_same_queue_and_global_credit(self):
-        did=self.prepare();job=self.connect(did);self.tick(lambda:job.state=='selecting')
+        did=self.prepare();job=self.adapter.records[did].job
+        # Local .torrent metadata needs no peer; connect only when selected payload is wanted.
+        self.tick(lambda:job.state=='selecting')
         settings=dict(self.http.settings)
         settings['speed_limit_kbs']=256
         settings['queues']=[dict(queue,speed_limit_kbs=256) for queue in settings['queues']]
@@ -140,7 +142,7 @@ class TorrentAdapterTests(unittest.TestCase):
         url,_=self.http_source();reply=self.http.submit(c.Add(url,str(self.root),'direct-limited.bin',connections=1))
         self.assertTrue(reply.ok)
         started=time.monotonic();self.http.submit(c.Start(reply.download_id));self.adapter.submit(c.Start(did))
-        self.tick(lambda:job.state=='downloading')
+        self.tick(lambda:job.state=='downloading' and job.handle.status().total_wanted>0)
         job.handle.connect_peer(('127.0.0.1',self.seed.listen_port()))
         self.tick(lambda:job.state=='finished' and any(v.download_id==reply.download_id and v.state==c.State.FINISHED for v in self.http.snapshot()))
         elapsed=time.monotonic()-started
