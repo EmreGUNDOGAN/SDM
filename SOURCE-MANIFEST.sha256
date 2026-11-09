@@ -146,13 +146,13 @@ de49b115f25607b31be89ffd2e00cd9904740e141896c868a9311bfb712492c4  docs/gpt/2.0.0
 b9abcec3b7c7a33a9f263af68b797fb6ad4946304f20f4785fea1b30b973c64b  docs/gpt/2.0.0-A9-inceleme.md
 94ab0387f00b8e4ab3f16f918aea666ac4d95b8f6d4dd31d677de393735614ac  docs/gpt/2.0.0-B1.md
 c28927ecedec14d298a95e244d0d38b7abe3b051e85e07e947b046b83eb15c95  docs/gpt/2.0.0-B3-media-postprocess.md
-5398d64b5250fb5cbf233bcd696412d788239975ed1e4657b2098b53f2fd8403  docs/gpt/2.0.0-CLAUDE-SON-KONTROL.md
+6dddb057823db9061a4755dd9b6ed7f3d709d3b88ecb6462fbdb90d762c0d3b2  docs/gpt/2.0.0-CLAUDE-SON-KONTROL.md
 9509d13340333016c79f026a6b1b1dcdae00044aee353436a6a808ef11862ce7  docs/gpt/2.0.0-D-grubu.md
 e879593d4b3b8f643b4d8dd9a40972cff19757881be4ecba3d0a47517baeef94  docs/gpt/2.0.0-DEEPSEEK-SONUCLAR.md
 2e6599d6df70b06139b99ced44821d0550c55e63bd3d75252daa60772069a543  docs/gpt/2.0.0-E1-E5-oncelik.md
 fdd5ce4cdb784475d8bea9a9bdafd677bd51b8dfe201bcb8ac340882dff9ab13  docs/gpt/2.0.0-F1b-GPT-KAPTAN.md
 2b9c2485bec61ad7219b12c32e0b8567adc2c2a884da800a0600d8eacf96159e  docs/gpt/2.0.0-F1b-N6-dogrulama.md
-fb97a5b1eb32aab662ea0b8e872b102677106daa6de39e58592fdbd006c6a34e  docs/gpt/2.0.0-F1b-PR.md
+343a3360eb4e0689b154570073349514958443aff94710b73a4426c043bb2e93  docs/gpt/2.0.0-F1b-PR.md
 67ef65ade984d13b6e290ff9d29c1f29d874b4e5bd15500cb0534096e4b2d181  docs/gpt/2.0.0-F1b-motor-notu.md
 616ca04122c22d64d5c8e514a7e0eecf53519b872431974e7d2bff1e85b64eb0  docs/gpt/2.0.0-F1b-son-entegrasyon.md
 b9c66fbae7b19c8997b54c3055acff3a529e6e8ee752bce749192590ef6eee13  docs/gpt/2.0.0-a8-a5.md
@@ -161,7 +161,7 @@ e893eb14d3d2eddd72c64f496f78d9dc6b6512da1664aa868c578ddd173d7b7d  docs/gpt/2.0.0
 4f5e1b2ee4764ca72932bc7c8321fe9cd06c494347c398e426cc0df0071dc05d  docs/gpt/2.0.0-claude-cevaplari.md
 11f34a93cd1b08a8f6c80e3446915ce5fca18c48aef7a23b1908629c58e6e985  docs/gpt/2.0.0-claude-icin.md
 701010b58756f1d23d0cd2e540b546a320c4353a35dedcfc3554a6789480f354  docs/gpt/2.0.0-gorev.md
-ad49265de8f8db5ad75e75dd33d14651b5ec800cc88bacd3292a6c52bca0f260  docs/gpt/2.0.0-gpt-kaptan.md
+020dff2b72f7496c69d51f14063494333a6a924ebb13002021d7715bf7d13edf  docs/gpt/2.0.0-gpt-kaptan.md
 2e8cd57d1d3234d4203b8f2dfb57b3ec0c66e0a0a8dc3b8a516ef7c25376823d  docs/gpt/2.0.0-okuma-sorulari-2.md
 fbc548896d93d31bfe89a8b96dfe6dc3990564c140db077e075982f234f548ac  docs/gpt/2.0.0-okuma-sorulari.md
 a64326473809dddc8f37e2f54fd0cf02daf36f46e83f0e44000e5984174712ee  docs/self-hosted-runner.md
@@ -256,7 +256,7 @@ a3e56b60e596ba6037261eb7dac0df59555c026c6544d6d0a5cfd965c4dea4fc  test_extension
 9034e2a72d9f5bad9178da66e45321a00c5584dfb3fc1d82abb2f9a2e5128e22  test_features.py
 7753a5fbb2bdafb9892d5321b6a8ece53dc6797830835c010269662c2de5fb5a  test_google_drive.py
 42a0463fa4a9091bb72467304ad0cdfdf5075a884f72c49afc69cbcd89f6e559  test_installer.py
-606ff79da277e87e509bb38c583d82bdbaa85e029b79c748c1bbcd698ff0123b  test_media_adapter.py
+3e8fdc57a55e3203db57dfaa30f4d7b7fa004d71f0e7d4e854b10cba6d11057e  test_media_adapter.py
 9d70075098beb3ef3869ca27e888930ac899a27471ad87852f20b64d77e1c2a6  test_media_bindings.py
 d51c2c5fc3c9aa0b0b6103a0acaedd9f867d0f2fc7cf82805fc7fffe2d933bea  test_media_postprocess.py
 18d84bbc7df24a8e8284e63801038f47c15aebe1f09c32e1891e50fcb85826fc  test_media_runtime.py

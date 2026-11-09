@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -98,20 +99,36 @@ class MediaAdapterTests(unittest.TestCase):
         self.assertEqual(self.media.submit(c.Start(did)).error_code, c.ErrorCode.UNSUPPORTED)
 
     def test_pause_ends_after_the_worker_stops_and_start_resumes(self):
+        # Range fanout can finish before the consumer polls. Hold one real partial
+        # progress callback so this test pauses a live writer instead of racing Finished.
         self.server.delay = 0.05
-        did = self.add()
-        self.media.submit(c.Start(did))
-        self.until(c.Progress)
-        self.assertTrue(self.media.submit(c.Pause(did)).ok)
-        paused = self.until(c.StateChanged)
-        while paused.state != c.State.PAUSED:
+        partial,release = threading.Event(),threading.Event()
+        progress = self.media._progress
+        def observed(run,did,done,total,speed,eta,status):
+            progress(run,did,done,total,speed,eta,status)
+            if run == 1 and total and 0 < done < total and not partial.is_set():
+                partial.set()
+                if not release.wait(10):raise TimeoutError('pause test did not release its partial transfer')
+        did = self.add(connections=1)
+        with patch.object(self.media,'_progress',side_effect=observed):
+            try:
+                self.assertTrue(self.media.submit(c.Start(did)).ok)
+                self.assertTrue(partial.wait(10),'a real partially written transfer must be observed')
+                current = self.until(c.Progress)
+                self.assertGreater(current.done_bytes,0)
+                self.assertLess(current.done_bytes,current.total_bytes)
+                self.assertTrue(self.media.submit(c.Pause(did)).ok)
+            finally:release.set()
             paused = self.until(c.StateChanged)
-        self.assertFalse(self.media.records[did].task._thread.is_alive())
-        self.server.delay = 0.0
-        self.assertEqual(self.media.submit(c.Start(did)).run_id, 2)
-        done = self.until(c.Finished)
-        self.assertEqual(done.env.run_id, 2)
-        self.assertEqual(Path(done.path).read_bytes(), BODY)
+            while paused.state != c.State.PAUSED:
+                paused = self.until(c.StateChanged)
+            self.assertFalse(self.media.records[did].task._thread.is_alive())
+            self.server.delay = 0.0
+            self.assertEqual(self.media.submit(c.Start(did)).run_id, 2)
+            done = self.until(c.Finished)
+            self.assertEqual(done.env.run_id, 2)
+            self.assertEqual(Path(done.path).read_bytes(), BODY)
+
 
     def test_rows_survive_restart_and_remove_drops_the_record(self):
         did = self.add(audio_codec='mp3', audio_bitrate=192)
