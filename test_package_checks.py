@@ -1,5 +1,6 @@
 import types
 import hashlib
+import importlib.metadata
 import json
 import re
 import unittest
@@ -108,6 +109,23 @@ class FrozenSourceTests(unittest.TestCase):
 
 class PackagedCredentialTests(unittest.TestCase):
     marker=b'-----BEGIN '+b'PRIVATE KEY-----'
+
+    def qt_vendor_files(self):
+        distribution=importlib.metadata.distribution('PySide6_Essentials')
+        for name in ('Qt6Network.dll','plugins/tls/qopensslbackend.dll','plugins/tls/qschannelbackend.dll'):
+            path=Path(distribution.locate_file('PySide6/'+name))
+            yield path,path.read_bytes()
+
+    def test_locked_real_qt_binaries_contain_format_literals_not_private_keys(self):
+        for path,content in self.qt_vendor_files():
+            with self.subTest(binary=path.name):
+                check_package.scan_packaged_credentials(path,content)
+
+    def test_modified_real_qt_binaries_are_rejected_before_literal_exception(self):
+        for path,content in self.qt_vendor_files():
+            with self.subTest(binary=path.name):
+                with self.assertRaisesRegex(ValueError,'vendor binary mismatch'):
+                    check_package.scan_packaged_credentials(path,content+b'changed')
 
     def test_only_exact_vendor_hash_accepts_a_null_terminated_format_literal(self):
         content=b'MZ\0'+self.marker+b'\0format constant'

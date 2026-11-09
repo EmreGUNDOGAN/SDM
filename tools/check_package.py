@@ -26,9 +26,16 @@ REQUIRED=('utils','database','download_engine','video_downloader','browser_bridg
 # Derived from the independently SHA-pinned ffmpeg.zip in prepare_ci_tools.
 # These exact vendor blobs contain NUL-terminated PEM delimiter strings, not
 # key payloads. No other binary/hash or nonterminated key header is exempt.
+# Qt DLLs were independently compared with the official PySide6_Essentials
+# 6.12.0 cp310-abi3-win_amd64 wheel, SHA-256:
+# c9a95102aa23c1f86516a30d5a9be37552d324eee7e567eb7508973f1218cb42
+# Provenance and byte comparisons: docs/gpt/2.0.0-paket-qt-dogrulama.md.
 PEM_LITERAL_BINARIES={
     'ffmpeg.exe':'3256173f3f8bffd7df12227c68adf68025edb1832273a9530688a7bb1ed8edec',
     'ffprobe.exe':'f0d36ecbbdd3bcfac3efa078c96c7271c2e68b3810595552ac3b7f17e9a65c52',
+    'qt6network.dll':'1c7c393b264ae78f4dee211656377a086c4be714bf768d3135f94f11c1d0be61',
+    'qopensslbackend.dll':'94b3492bc4087da2818e2749a5a03f7d810611b2e3648bd8d580ad087363046f',
+    'qschannelbackend.dll':'2915a86a2531e65fd4905f0cc1c8dc353772a4f52aeda5100725dd9249db54d1',
 }
 # This exact upstream module includes a public shared client identifier. Keep
 # site support without treating it as a local/user credential. Any byte change
