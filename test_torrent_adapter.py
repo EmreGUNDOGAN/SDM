@@ -45,6 +45,17 @@ class TorrentAdapterTests(unittest.TestCase):
         job.handle.connect_peer(('127.0.0.1',self.seed.listen_port()))
         return job
 
+    def connect_payload(self,job,limit=None):
+        import libtorrent as lt
+        def ready():
+            if job.state!='downloading' or job.handle is None:
+                return False
+            status=job.handle.status()
+            return (status.total_wanted>0 and status.state==lt.torrent_status.downloading
+                    and (limit is None or job.handle.download_limit()==limit))
+        self.tick(ready)
+        job.handle.connect_peer(('127.0.0.1',self.seed.listen_port()))
+
     def test_magnet_waits_for_file_selection_then_finishes_verified_without_seed(self):
         did=self.prepare(magnet=True);job=self.connect(did)
         self.tick(lambda:job.state=='selecting')
@@ -64,20 +75,18 @@ class TorrentAdapterTests(unittest.TestCase):
         self.assertNotIn('announce',repr(self.db.get_all_downloads()))
 
     def test_stop_retains_partial_data_and_start_rechecks_then_finishes(self):
-        did=self.prepare();job=self.connect(did)
+        did=self.prepare();job=self.adapter.records[did].job
         self.tick(lambda:job.state=='selecting')
         self.adapter.submit(c.SelectTorrent(did,(0,)))
         job.speed_limit=128*1024
         self.adapter.submit(c.Start(did))
-        self.tick(lambda:job.state=='downloading')
-        job.handle.connect_peer(('127.0.0.1',self.seed.listen_port()))
+        self.connect_payload(job,limit=job.speed_limit)
         self.tick(lambda:0<job.done<job.total)
         self.assertTrue(self.adapter.submit(c.Cancel(did,keep_parts=True)).ok)
         self.tick(lambda:job.state=='cancelled' and self.adapter.snapshot()[0].state==c.State.CANCELLED)
         self.assertTrue((job.folder/'fixture.bin').is_file())
         self.assertTrue(self.adapter.submit(c.Start(did)).ok)
-        self.tick(lambda:job.state=='downloading')
-        job.handle.connect_peer(('127.0.0.1',self.seed.listen_port()))
+        self.connect_payload(job)
         self.tick(lambda:job.state=='finished')
         self.assertEqual(hashlib.sha256((job.folder/'fixture.bin').read_bytes()).digest(),hashlib.sha256(fixtures.BODY).digest())
 
@@ -173,10 +182,12 @@ class TorrentAdapterTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256((job.folder/'fixture.bin').read_bytes()).digest(),hashlib.sha256(fixtures.BODY).digest())
 
     def test_incomplete_native_job_reopens_and_rechecks_existing_pieces(self):
-        did=self.prepare();job=self.connect(did);self.tick(lambda:job.state=='selecting')
+        did=self.prepare();job=self.adapter.records[did].job
+        # .torrent metadata is local. Connecting before payload selection can
+        # disconnect the only fixture peer before the native handle is ready.
+        self.tick(lambda:job.state=='selecting')
         self.adapter.submit(c.SelectTorrent(did,(0,)));job.speed_limit=32*1024
-        self.adapter.submit(c.Start(did));self.tick(lambda:job.state=='downloading')
-        job.handle.connect_peer(('127.0.0.1',self.seed.listen_port()))
+        self.adapter.submit(c.Start(did));self.connect_payload(job,limit=job.speed_limit)
         self.tick(lambda:job.done>0 and job.done<job.total)
         self.adapter.submit(c.Pause(did));self.tick(lambda:job.state=='paused');self.adapter.drain()
         self.assertTrue((job.folder/'fixture.bin').exists())
@@ -187,8 +198,7 @@ class TorrentAdapterTests(unittest.TestCase):
         restored=self.adapter.records[did].job
         self.assertEqual(restored.state,'paused')
         self.assertTrue(self.adapter.submit(c.Start(did)).ok)
-        self.tick(lambda:restored.state=='downloading')
-        restored.handle.connect_peer(('127.0.0.1',self.seed.listen_port()))
+        self.connect_payload(restored)
         self.tick(lambda:restored.state=='finished')
         self.assertEqual(hashlib.sha256((restored.folder/'fixture.bin').read_bytes()).digest(),hashlib.sha256(fixtures.BODY).digest())
         self.assertEqual(restored.upload_rate,0)
