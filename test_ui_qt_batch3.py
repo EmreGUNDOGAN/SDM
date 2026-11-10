@@ -7,7 +7,8 @@ import time
 from pathlib import Path
 
 os.environ.setdefault('SDM_DATA_DIR', tempfile.mkdtemp(prefix='sdm-ui-test-'))
-from PySide6.QtCore import QEvent, QTimer  # noqa: E402
+from PySide6.QtCore import QEvent, QObject, QPointF, QTimer  # noqa: E402
+from PySide6.QtGui import QEnterEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from ui import motion, theme  # noqa: E402
@@ -18,6 +19,13 @@ from ui.scan_page import FOUND  # noqa: E402
 
 out = Path('build')
 out.mkdir(exist_ok=True)
+
+
+class IgnoreDesktopEnter(QObject):
+    """Keep desktop and offscreen cursor events out of this scripted scenario."""
+
+    def eventFilter(self, watched, event):
+        return event.type() == QEvent.Type.Enter
 
 
 def main():
@@ -78,6 +86,8 @@ def main():
     assert scan_state('Tarama sonucu tam doğrulanamadı. Kaspersky…') == 'unsure'
     assert scan_state('Kaspersky bulunamadı.') == 'unsure'           # errors never read as clean
     d = DoneWindow(info)
+    cursor_filter = IgnoreDesktopEnter(d)
+    d.installEventFilter(cursor_filter)
     got = []
     d.closed.connect(lambda: got.append('closed'))
     d.scan_requested.connect(lambda: got.append('scan'))
@@ -93,12 +103,14 @@ def main():
     assert d.held()
     d.pin.setChecked(False)
     d.close_btn.left = 0.15
-    # Simulate the user moving off this test-owned card; never move the real cursor.
+    # Exercise the real hover handlers without moving the desktop cursor.
+    point = QPointF()
+    d.enterEvent(QEnterEvent(point, point, point))
+    assert d.hovered and d.held()
+
     def away():
         app.sendEvent(d, QEvent(QEvent.Type.Leave))
-        # The offscreen platform can re-enter the window under its virtual cursor, so the
-        # hover flag is cleared explicitly: the test is about a user who moved away.
-        d.hovered = False
+        assert not d.hovered and not d.held()
         d._tick.start()
 
     QTimer.singleShot(50, away)
