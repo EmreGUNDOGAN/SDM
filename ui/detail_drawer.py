@@ -1,9 +1,9 @@
 """E2 · İndirme ayrıntısı (approved board Ayrinti.dc.html): 440 px drawer that slides in from the right
 over the main window (26 ms·10 = 260 ms, 32 px + fade). Sections and sizes follow the board 1:1."""
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath
-from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-                               QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath
+from PySide6.QtWidgets import (QApplication, QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QPushButton,
+                               QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
 from ui import motion, theme
 from ui.widgets import ChevronBar, icon_pixmap
@@ -211,6 +211,13 @@ class DetailDrawer(QFrame):
         info.addWidget(self.chip, 0, Qt.AlignmentFlag.AlignLeft)
         info.addStretch(1)
         head.addLayout(info, 1)
+        self.pin = QToolButton()
+        self.pin.setObjectName('drawerPin')
+        self.pin.setFixedSize(30, 30)
+        self.pin.setCheckable(True)
+        self.pin.toggled.connect(self.refresh_pin)
+        self.refresh_pin()
+        head.addWidget(self.pin, 0, Qt.AlignmentFlag.AlignTop)
         close = QPushButton()
         close.setObjectName('ibPush')
         close.setFixedSize(30, 30)
@@ -310,6 +317,39 @@ class DetailDrawer(QFrame):
         self.setGraphicsEffect(shadow)
         self.hide()
 
+    def refresh_pin(self, _=False):
+        pinned = self.pin.isChecked()
+        text = 'Sabitlemeyi kaldır · dışarı tıklayınca kapanır' if pinned else 'Sabitle · dışarı tıklayınca açık kalsın'
+        self.pin.setToolTip(text)
+        self.pin.setAccessibleName('Sabitlemeyi kaldır' if pinned else 'Paneli sabitle')
+        self.pin.setIcon(QIcon(icon_pixmap('pin', theme.C['acc_tx' if pinned else 'tx2'], 15)))
+        self.pin.setStyleSheet(
+            f"QToolButton#drawerPin {{background: transparent; border: 1px solid transparent; border-radius: 8px;}}"
+            f"QToolButton#drawerPin:hover {{background: {theme.C['track']};}}"
+            f"QToolButton#drawerPin:checked {{background: {theme.C['track']}; border: 1px solid {theme.C['acc']};}}")
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Queue rows open on mouse press. The same press can still bubble through
+        # their ancestors; only subsequent clicks count as outside clicks.
+        self._opening_press = QApplication.mouseButtons() != Qt.MouseButton.NoButton
+        QApplication.instance().installEventFilter(self)
+
+    def hideEvent(self, event):
+        QApplication.instance().removeEventFilter(self)
+        super().hideEvent(event)
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.MouseButtonRelease:
+            self._opening_press = False
+        if self.isVisible() and not self.pin.isChecked():
+            if event.type() == QEvent.Type.MouseButtonPress and not self._opening_press:
+                if not self.rect().contains(self.mapFromGlobal(event.globalPosition().toPoint())):
+                    self.close_drawer()
+            elif watched is self.window() and event.type() == QEvent.Type.WindowDeactivate:
+                self.close_drawer()
+        return super().eventFilter(watched, event)
+
     def show_item(self, it: dict):
         self.item_id = it['id']
         st = it['state']
@@ -363,6 +403,7 @@ class DetailDrawer(QFrame):
 
     def close_drawer(self):
         self.hide()
+        self.pin.setChecked(False)
         self.closed.emit()
 
     def keyPressEvent(self, e):

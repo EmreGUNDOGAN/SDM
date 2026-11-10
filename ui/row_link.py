@@ -75,6 +75,7 @@ def dropped_links(mime):
 class RowLink(QObject):
     digest = Signal(int, str)   # download id, SHA-256 or '' when the file cannot be read; from the hashing thread
     scanned = Signal(object, str, str)   # completion window, state, short text; from the scanning thread
+    removal_notice = Signal(str, str)
 
     def __init__(self, window, link, settings, shell=None):
         super().__init__(window)
@@ -86,6 +87,11 @@ class RowLink(QObject):
         window.hash_handler = self.show_hash
         window.queue.row_action.connect(self.act)
         window.torrent.row_action.connect(self.act)
+        window.queue.remove_selected.connect(self.ask_remove_many)
+        window.torrent.remove_selected.connect(self.ask_remove_many)
+        for page in (window.queue, window.torrent):
+            page.clear_done.connect(lambda p=page: self.ask_remove_many(tuple(
+                did for did, row in p.rows.items() if row.state == 'done')))
         link.confirm_remove = self.ask_remove
         window.top.multi.connect(lambda: self.open_multi())
         drawer = window.drawer
@@ -94,6 +100,7 @@ class RowLink(QObject):
         drawer.copy_link.connect(self._copy_link)
         self.digest.connect(self._digest)
         self.scanned.connect(lambda win, state, text: win.set_scan(state, text))
+        self.removal_notice.connect(self._say)
         link.finished.connect(self.on_finished)
         window.setAcceptDrops(True)
         window.installEventFilter(self)
@@ -212,7 +219,7 @@ class RowLink(QObject):
         row = self.db.get_download(did) or {}
         name = row.get('filename') or Path(event.path).name
         if self.settings.get('notifications_enabled', True) and self.shell:
-            self.shell.tray.showMessage('İndirme tamamlandı', f'{name} başarıyla indirildi.', self.shell.tray.icon(), 4000)
+            self.shell.tray.show_completion(name, event.path)
         if not self.settings.get('completion_popup', True):
             return
         hist = self.link.hist.get(did, [])
@@ -243,30 +250,67 @@ class RowLink(QObject):
         from utils import save_settings
         self.settings['completion_popup'] = not hidden
         save_settings(self.settings)
+        self.window.settings.set_saved_value('donewin', not hidden)
 
     # ---- N11 remove ----
     def ask_remove(self, did):
         row = self.db.get_download(did) or {}
         finished = row.get('status') == 'Tamamlandı'
         self.remove_dialog = d = RemoveDialog(row.get('filename', ''), size_text(row.get('filesize') or 0), finished)
-        d.confirmed.connect(lambda with_file: self._remove(did, with_file, finished, row.get('filepath', '')))
+        d.confirmed.connect(lambda with_file: self._remove(did, with_file, finished, row.get('filepath', ''), d.permanent.isChecked()))
         d.open_over(self.window)
 
-    def _remove(self, did, with_file, finished, path):
+    def ask_remove_many(self, ids):
+        rows = [self.db.get_download(did) for did in dict.fromkeys(ids)]
+        rows = [row for row in rows if row]
+        if not rows:
+            return
+        total = sum(row.get('filesize') or 0 for row in rows)
+        names = tuple(row.get('filename', '') for row in rows)
+        self.remove_dialog = d = RemoveDialog(f'{len(rows)} öğe seçildi', size_text(total),
+            all(row.get('status') == 'Tamamlandı' for row in rows), names=names)
+        def confirmed(with_file):
+            for row in rows:
+                self._remove(row['id'], with_file, row.get('status') == 'Tamamlandı',
+                             row.get('filepath', ''), d.permanent.isChecked())
+        d.confirmed.connect(confirmed)
+        d.open_over(self.window)
+
+    def _remove(self, did, with_file, finished, path, permanent=False):
         """A finished file goes to the Recycle Bin first; if that fails nothing is removed and the user is told."""
         engine = self.link.owner(did)
-        if with_file and finished and os.path.isfile(path):
-            if not to_recycle_bin(path):
-                return self._say('Kaldırılamadı', 'Dosya Geri Dönüşüm Kutusu\'na taşınamadı; açık olabilir.')
-            return engine.submit(c.Remove(did, delete_files=False))
+        if with_file and finished and not permanent:
+            threading.Thread(target=self._recycle_remove, args=(engine, did), daemon=True, name='SDM-Recycle').start()
+            return
         engine.submit(c.Remove(did, delete_files=with_file))
+
+    def _recycle_remove(self, engine, did):
+        try:
+            from file_removal import validate_file_parents
+            from owned_folders import cleanup_files
+            from ui.remove_dialog import to_recycle_bin_many
+            paths = engine.removal_paths(did)
+            validate_file_parents(paths)
+            if any(p.is_dir() for p in paths):
+                raise OSError('Cannot recycle a base directory')
+            paths = [p for p in paths if p.exists()]
+            ok = to_recycle_bin(str(paths[0])) if len(paths) == 1 else to_recycle_bin_many(paths)
+            if not ok:
+                raise OSError('Recycle operation failed')
+            cleanup_files(paths)
+            engine.submit(c.Remove(did, delete_files=False))
+        except (OSError, RuntimeError, ValueError):
+            self.removal_notice.emit('Kaldırılamadı', 'Dosyalar çöp kutusuna taşınamadı; açık veya kullanımda olabilir.')
 
     # ---- shortcuts and drops ----
     def new_download(self):
         self.window.show_add_dialog()
 
     def remove_open(self):
-        """Del removes the row whose drawer is open (the list has no multi-selection yet)."""
+        """Del removes the explicit selection, or the row whose drawer is open."""
+        page = self.window.torrent if self.window.stack.currentWidget() is self.window.torrent else self.window.queue
+        if page.controls.selecting and page.controls.selected:
+            return self.ask_remove_many(tuple(page.controls.selected))
         drawer = self.window.drawer
         if drawer.isVisible() and not self.window.add_dialog.isVisible():
             did = drawer.item_id

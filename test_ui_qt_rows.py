@@ -102,6 +102,25 @@ class RowTests(unittest.TestCase):
         win.hide_next.setChecked(True)
         self.assertFalse(self.rows.settings['completion_popup'])
 
+    def test_real_download_notification_click_opens_download_folder(self):
+        from types import SimpleNamespace
+        from PySide6.QtWidgets import QSystemTrayIcon
+        from ui.tray import Tray
+        tray = Tray(self.window)
+        self.rows.shell = SimpleNamespace(tray=tray)
+        self.rows.settings['notifications_enabled'] = True
+        with patch.object(QSystemTrayIcon, 'showMessage') as message, patch('os.startfile') as opened:
+            did = self.finished()
+            self.assertTrue(message.called)
+            path = Path(self.adapter.database.get_download(did)['filepath'])
+            self.assertEqual(hashlib.sha256(path.read_bytes()).digest(), hashlib.sha256(BODY).digest())
+            tray.messageClicked.emit()
+            opened.assert_called_once_with(str(path.parent))
+        tray.hide()
+        tray.menu.close()
+        tray.menu.deleteLater()
+        tray.deleteLater()
+
     def test_detail_drawer_reads_real_progress_and_log(self):
         did = self.finished()
         self.window.queue.opened.emit(did)
@@ -186,6 +205,7 @@ class RowTests(unittest.TestCase):
             self.rows.remove_dialog.with_file.setChecked(True)
             self.assertEqual(self.rows.remove_dialog.go.text(), 'Kaldır ve dosyayı sil')
             self.rows.remove_dialog.go.click()
+            self.spin(lambda: recycle.called)
         recycle.assert_called_once_with(str(path))
         self.app.processEvents()
         self.assertFalse(gone(did))  # the bin refused: nothing removed
@@ -193,6 +213,7 @@ class RowTests(unittest.TestCase):
             self.window.queue.row_action.emit(did, 'remove')
             self.rows.remove_dialog.with_file.setChecked(True)
             self.rows.remove_dialog.go.click()
+            self.spin(lambda: gone(did))
         self.spin(lambda: gone(did))
 
 

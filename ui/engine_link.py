@@ -64,7 +64,8 @@ def item(view, speed_bps=0.0, media=False):
                 queue=view.queue, cat=CAT.get(get_category_by_extension(view.file_name), 'Diğer'),
                 fmt=ext[1:].upper(), size=(view.size or 0) / MIB, done=view.done_bytes / MIB,
                 speed=speed_bps / 1e6 if STATE[view.state] == 'down' else 0, state=STATE[view.state],
-                torrent=view.torrent, up=view.upload_bps, peers=view.peers, peers_known=view.peers_known)
+                torrent=view.torrent, up=view.upload_bps, peers=view.peers, peers_known=view.peers_known,
+                stopped=view.state == c.State.CANCELLED)
 
 
 def with_cover(result):
@@ -241,8 +242,14 @@ class EngineLink(QObject):
         engine = self.owner(download_id)
         if key == 'pause':
             engine.submit(c.Pause(download_id))
+        elif key == 'stop':
+            reply = engine.submit(c.Cancel(download_id, keep_parts=True))
+            if not reply.ok and self.notice:
+                self.notice('Durdurulamadı', 'Bu indirme zaten durmuş veya tamamlanmış.')
         elif key in ('play', 'retry'):
-            engine.submit(c.Start(download_id))
+            reply = engine.submit(c.Start(download_id))
+            if not reply.ok and self.notice:
+                self.notice('Başlatılamadı', MESSAGES.get(reply.error_code, 'İndirme başlatılamadı.'))
         elif key == 'remove':
             if self.confirm_remove:
                 return self.confirm_remove(download_id)  # N11: the user decides about the file first
@@ -285,9 +292,8 @@ class EngineLink(QObject):
             elif isinstance(event, c.Removed):
                 for table in (self.speeds, self.progress, self.hist, self.log, self.resumable):
                     table.pop(event.download_id, None)
-                row = self.window.queue.rows.pop(event.download_id, None)
-                if row:
-                    row.deleteLater()
+            elif isinstance(event, c.RemoveFailed) and self.notice:
+                self.notice('Kaldırılamadı', event.message)
         self.refresh()
 
     def refresh(self):
@@ -307,7 +313,8 @@ class EngineLink(QObject):
         free = usage.free / 1e9 if usage else 0
         self.window.queue.show_items([i for i in items if not i['torrent']], self.history, self.today[0], free,
                                      yesterday_gb=self.today[1], disk_used_frac=usage.used / usage.total if usage else None)
-        self.window.torrent.show_items([i for i in items if i['torrent']])
+        self.window.torrent.show_items([i for i in items if i['torrent']], self.history, self.today[0], free,
+                                       yesterday_gb=self.today[1], disk_used_frac=usage.used / usage.total if usage else None)
 
     def _disk_received(self,folder,usage):
         self.disk_running = False

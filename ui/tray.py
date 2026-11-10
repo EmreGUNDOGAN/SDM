@@ -2,6 +2,8 @@
 duraklatıldı (amber + amber dot), hata (coral dot). Colour never speaks alone: the tooltip and the menu header say the
 state in words. Menu: header, SDM'yi aç, Panodaki bağlantıyı indir (Ctrl+Alt+V), Hepsini duraklat/sürdür,
 Hız sınırı ›, Bitince bilgisayarı uyut, Çıkış. Double click opens the main window."""
+import os
+from pathlib import Path
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QSystemTrayIcon, QVBoxLayout, QWidget, QWidgetAction
@@ -55,8 +57,29 @@ class Tray(QSystemTrayIcon):
     sleep_changed = Signal(bool)
     quit_requested = Signal()
 
+    def showMessage(self, *args, **kwargs):
+        self._message_folder = None  # an unrelated notice must not retain a completed download's target
+        return super().showMessage(*args, **kwargs)
+
+    def show_completion(self, name, path):
+        self.showMessage('İndirme tamamlandı', f'{name} başarıyla indirildi. Klasörü açmak için tıkla.', self.icon(), 4000)
+        target = Path(path)
+        self._message_folder = str(target if target.is_dir() else target.parent)
+
+    def _open_message_folder(self):
+        folder, self._message_folder = self._message_folder, None
+        if folder and not os.path.isdir(folder):
+            self.showMessage('Klasör bulunamadı', 'İndirme klasörü artık bu konumda değil.', self.icon(), 3000)
+        elif folder:
+            try:
+                os.startfile(folder)
+            except OSError:
+                self.showMessage('Klasör açılamadı', 'İndirme klasörü şu anda açılamıyor.', self.icon(), 3000)
+
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._message_folder = None
+        self.messageClicked.connect(self._open_message_folder)
         self.state = 'idle'
         self.menu = QMenu()
         self.menu.setObjectName('trayMenu')

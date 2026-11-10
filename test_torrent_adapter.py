@@ -1,8 +1,11 @@
 """Native swarm -> contract/SQLite -> reopen/selection -> native hashes; no seeding or real profile."""
 import hashlib
+import os
 from pathlib import Path
+import tempfile
 import time
 import unittest
+os.environ.setdefault('SDM_DATA_DIR', tempfile.mkdtemp(prefix='sdm-torrent-adapter-test-'))
 import engine_contract as c
 from database import DownloadDatabase
 from engine_adapter import EngineAdapter
@@ -59,6 +62,24 @@ class TorrentAdapterTests(unittest.TestCase):
         self.assertEqual(job.upload_rate,0);self.assertIsNone(job.handle)
         self.assertEqual(self.adapter.snapshot()[0].state,c.State.FINISHED)
         self.assertNotIn('announce',repr(self.db.get_all_downloads()))
+
+    def test_stop_retains_partial_data_and_start_rechecks_then_finishes(self):
+        did=self.prepare();job=self.connect(did)
+        self.tick(lambda:job.state=='selecting')
+        self.adapter.submit(c.SelectTorrent(did,(0,)))
+        job.speed_limit=128*1024
+        self.adapter.submit(c.Start(did))
+        self.tick(lambda:job.state=='downloading')
+        job.handle.connect_peer(('127.0.0.1',self.seed.listen_port()))
+        self.tick(lambda:0<job.done<job.total)
+        self.assertTrue(self.adapter.submit(c.Cancel(did,keep_parts=True)).ok)
+        self.tick(lambda:job.state=='cancelled' and self.adapter.snapshot()[0].state==c.State.CANCELLED)
+        self.assertTrue((job.folder/'fixture.bin').is_file())
+        self.assertTrue(self.adapter.submit(c.Start(did)).ok)
+        self.tick(lambda:job.state=='downloading')
+        job.handle.connect_peer(('127.0.0.1',self.seed.listen_port()))
+        self.tick(lambda:job.state=='finished')
+        self.assertEqual(hashlib.sha256((job.folder/'fixture.bin').read_bytes()).digest(),hashlib.sha256(fixtures.BODY).digest())
 
     def test_selected_job_reopens_from_sanitized_owned_metadata_and_rechecks_files(self):
         did=self.prepare();job=self.connect(did)

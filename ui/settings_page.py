@@ -10,11 +10,12 @@ from ui import motion, theme
 SECTIONS = [('general', 'Genel'), ('dl', 'İndirme'), ('queue', 'Kuyruk'), ('ext', 'Tarayıcı eklentisi'),
             ('look', 'Görünüm'), ('update', 'Güncelleme'), ('backup', 'Yedek')]  # N6 (approved 9 Nov)
 TOGGLES = [('clip', 'Panodaki bağlantıyı yakala', 'Kopyaladığın bağlantı için küçük bir öneri çıkar.'),
-           ('done_toast', 'Bitince bildir', 'Sağ altta kısa bir bildirim gösterir.')]
+           ('done_toast', 'Bitince bildir', 'Sağ altta kısa bir bildirim gösterir.'),
+           ('donewin', 'Bitince Tamamlandı penceresini göster',
+            '“Bir daha gösterme” ile kapatırsan buradan yeniden açabilirsin.')]
 GENERAL = [('minimized', 'Simge durumunda başlat', 'Windows açılınca SDM tepside bekler, pencere açılmaz.'),
            ('autostart', 'Eklenenleri hemen başlat', 'Kapalıyken yeni indirme kuyrukta bekler.'),
            ('details', 'Ayrıntıyı kendiliğinden aç', 'İndirme başlayınca sağdaki ayrıntı paneli açılır.'),
-           ('donewin', 'Bitince Tamamlandı penceresi', 'Kapalıyken yalnız kısa bildirim çıkar.'),
            ('dup', 'Aynı bağlantıyı uyar', 'Daha önce indirilen bağlantıyı eklerken sorar.')]
 CATEGORIES = ('Video', 'Müzik', 'Belgeler', 'Resimler', 'Arşivler', 'Programlar', 'Diğer')
 ENDS = [('none', 'Hiçbir şey'), ('sleep', 'Uyut'), ('shutdown', 'Kapat'), ('lock', 'Kilitle')]
@@ -80,6 +81,7 @@ def segmented(options, on_pick):
 def setting_row(title, desc, control):
     row = QFrame()
     row.setObjectName('setrow')
+    row.setMinimumHeight(72)
     lay = QHBoxLayout(row)
     lay.setContentsMargins(0, 10, 0, 10)
     txt = QVBoxLayout()
@@ -87,6 +89,7 @@ def setting_row(title, desc, control):
     t = QLabel(title)
     t.setStyleSheet('font-weight: 600;')
     d = QLabel(desc)
+    d.setWordWrap(True)
     d.setProperty('role', 'muted')
     d.setStyleSheet('font-size: 11.5px;')
     txt.addWidget(t)
@@ -481,6 +484,11 @@ class SettingsPage(QWidget):
     def set(self, key, value):
         self.cur[key] = value
         self._sync_controls()
+
+    def set_saved_value(self, key, value):
+        """A preference committed elsewhere updates only its own field; keep other unsaved edits."""
+        self.saved_values[key] = value
+        self.set(key, value)
 
     def _pick_look(self, look):
         self.set('look', look)

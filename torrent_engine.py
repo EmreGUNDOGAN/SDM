@@ -52,7 +52,7 @@ class TorrentJob:
 
     def start(self, selected=None):
         with self.engine.lock:
-            if self.engine.stopped.is_set() or self.state in ('finished', 'cancelled', 'failed', 'finishing'):
+            if self.engine.stopped.is_set() or self.state in ('finished', 'failed', 'finishing'):
                 raise ValueError('Bu torrent görevi yeniden başlatılamaz.')
             if self.state == 'pausing':
                 raise ValueError('Torrent henüz duruyor.')
@@ -66,6 +66,11 @@ class TorrentJob:
             if self.state == 'selecting':
                 self.state = 'queued'
                 self.metadata_only = False
+            if self.state == 'cancelled':
+                self.state = 'queued'
+                self.configured = self.disk_ready = False
+                self.allow_existing = True
+                self.charged_bytes = 0
             self.wanted = True
             if self.state == 'paused':
                 self.state = 'queued'
@@ -133,7 +138,10 @@ class TorrentEngine:
             # 2.0.2: no hidden upload cap. Peers serve those who upload; the old fixed 16 KB/s held downloads
             # near 0.24 MiB/s (35 MiB/s without it). SDM never seeds after completion, so upload ends with the download.
             'upload_rate_limit': self.settings['torrent_upload_kbs'] * 1024, 'alert_queue_size': 256})
-        self.session.set_alert_notify(self.changed.set)
+        # Native alert callbacks acquire Python's GIL and can deadlock session
+        # destruction. The existing 50 ms loop already drains all alerts;
+        # Python commands still wake it through self.changed.
+        # https://www.libtorrent.org/python_binding.html#set-alert-notify
         self.thread = threading.Thread(target=self._loop, daemon=True)
         self.thread.start()
 
@@ -215,6 +223,8 @@ class TorrentEngine:
             raise ValueError('Torrent dosya seçimi geçersiz.')
         job.total = sum(size for index, _, size in files if index in selected)
         ensure_space(job.folder / 'torrent-output', job.total, 1)
+        from owned_folders import store
+        store().create_many(job.folder, {safe_member(job.folder, name).parent for index,name,_ in files if index in selected})
         job.files = tuple(files)
         job.handle.prioritize_files([4 if index in selected else 0 for index in range(storage.num_files())])
         job.configured = True
