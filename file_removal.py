@@ -10,6 +10,14 @@ import ctypes
 from ctypes import wintypes
 import errno
 import os
+from pathlib import Path
+
+
+def validate_file_parents(paths):
+    for path in paths:
+        for parent in Path(path).absolute().parents:
+            if parent.is_symlink() or getattr(parent, 'is_junction', lambda: False)():
+                raise OSError('Download parent is a reparse point')
 
 
 def _api():
@@ -40,6 +48,8 @@ def pending_delete(paths):
     Files only, no directory traversal. Missing files are harmless. Reparse
     points are opened themselves, never followed to another download target.
     """
+    paths = tuple(paths)
+    validate_file_parents(paths)
     if os.name != 'nt':
         raise OSError(errno.ENOTSUP, 'Toplu dosya kaldırma Windows gerektirir')
     kernel = _api()

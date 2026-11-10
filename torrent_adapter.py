@@ -36,6 +36,7 @@ class _Record:
     saved: float=0
     progress_at: float=0
     priority_at: float=0
+    removing: bool=False
 
 
 class TorrentAdapter:
@@ -120,6 +121,7 @@ class TorrentAdapter:
         did=getattr(command,'download_id',None);record=self.records.get(did)
         if record is None:return c.Reply(False,error_code=c.ErrorCode.UNKNOWN_DOWNLOAD)
         job=record.job
+        if record.removing:return c.Reply(False,did,error_code=c.ErrorCode.BUSY)
         if isinstance(command,c.SelectTorrent):
             choices=tuple(command.selected)
             allowed={i for i,_,_ in job.files}
@@ -127,7 +129,13 @@ class TorrentAdapter:
             if job.configured:return c.Reply(False,did,error_code=c.ErrorCode.UNSUPPORTED)
             record.selected=choices;job.selected=choices;job.metadata_only=False;self._save(record)
         elif isinstance(command,c.Start):
-            if record.selected is None or job.state in ('finished','failed','cancelled'):return c.Reply(False,did,error_code=c.ErrorCode.UNSUPPORTED)
+            if record.selected is None or job.state in ('finished','failed'):return c.Reply(False,did,error_code=c.ErrorCode.UNSUPPORTED)
+            if job.state=='cancelled':
+                cached=self.cache/f'{did}.torrent'
+                options=json.loads((self.database.get_download(did) or {}).get('options_json') or '{}').get('torrent',{})
+                if hashlib.sha256(cached.read_bytes()).hexdigest()!=options.get('metadata_sha256'):
+                    return c.Reply(False,did,error_code=c.ErrorCode.CHECKSUM_MISMATCH)
+                job.source=str(cached)
             if job.wanted:return c.Reply(True,did,record.run)
             record.run+=1;record.seq=0;record.started=time.monotonic();record.state=c.State.QUEUED
             self._emit(c.StateChanged(self._env(record),c.State.QUEUED))
@@ -155,26 +163,49 @@ class TorrentAdapter:
         else:return c.Reply(False,did,error_code=c.ErrorCode.UNSUPPORTED)
         return c.Reply(True,did,record.run)
 
+    def removal_paths(self,did):
+        with self.lock:
+            record=self.records.get(did)
+            if record is None:return []
+            folder,files,selected=record.job.folder,record.job.files,record.selected
+        return [safe_member(folder,name) for index,name,_ in files if selected is not None and index in selected]
+
     def _pending(self,record):
         job=record.job;command=record.pending;record.pending=None
         if command is None:return
         previous=job.state
         job.cancel()
         if isinstance(command,c.Remove):
-            try:
-                if command.delete_files:
-                    from file_removal import pending_delete
-                    paths=[safe_member(job.folder,name) for index,name,_ in job.files
-                           if record.selected is not None and index in record.selected]
-                    with pending_delete(paths):self.database.delete_download(job.download_id)
-                else:self.database.delete_download(job.download_id)
-            except (OSError,RuntimeError):
+            if command.delete_files:
+                record.removing=True
+                threading.Thread(target=self._delete_payload, args=(record,previous),daemon=True,
+                                 name='SDM-TorrentRemove').start()
+            else:
+                self.database.delete_download(job.download_id)
+                self._removed(record,False)
+
+    def _delete_payload(self,record,previous):
+        job=record.job
+        try:
+            from file_removal import pending_delete
+            from owned_folders import cleanup_files
+            paths=self.removal_paths(job.download_id)
+            with pending_delete(paths):self.database.delete_download(job.download_id)
+            cleanup_files(paths)
+        except (OSError,RuntimeError):
+            with self.lock:
                 job.state=previous
-                self._emit(c.RemoveFailed(job.download_id,c.ErrorCode.DISK_ERROR,MESSAGES[c.ErrorCode.DISK_ERROR]));return
-            self.records.pop(job.download_id,None)
-            try:(self.cache/f'{job.download_id}.torrent').unlink(missing_ok=True)
-            except OSError:pass
-            self._emit(c.Removed(job.download_id,command.delete_files))
+                record.removing=False
+                self._emit(c.RemoveFailed(job.download_id,c.ErrorCode.DISK_ERROR,MESSAGES[c.ErrorCode.DISK_ERROR]))
+            return
+        with self.lock:self._removed(record,True)
+
+    def _removed(self,record,deleted):
+        self.records.pop(record.job.download_id,None)
+        self.views=self._snapshot()
+        try:(self.cache/f'{record.job.download_id}.torrent').unlink(missing_ok=True)
+        except OSError:pass
+        self._emit(c.Removed(record.job.download_id,deleted))
 
     def _metadata(self,record):
         job=record.job;info=job.handle.torrent_file() if job.handle is not None else lt.torrent_info((self.cache/f'{job.download_id}.torrent').read_bytes())
@@ -199,6 +230,7 @@ class TorrentAdapter:
             from transfer_control import GLOBAL_LIMITER
             self.native.session.apply_settings({'download_rate_limit':GLOBAL_LIMITER.rate if self.engine._limits_enabled() else 0})
             for record in list(self.records.values()):
+                if record.removing:continue
                 job=record.job;now=time.monotonic()
                 if job.wanted and job.state=='queued' and now-record.priority_at>=.25:
                     row=self.database.get_download(job.download_id) or {}
@@ -210,7 +242,7 @@ class TorrentAdapter:
                         job.state='failed';job.wanted=False
                 if record.pending is not None and job.state in ('paused','selecting','finished','failed','cancelled'):
                     self._pending(record)
-                    if job.download_id not in self.records:continue
+                    if job.download_id not in self.records or record.removing:continue
                 state=STATES[job.state]
                 changed=state!=record.state
                 if changed:

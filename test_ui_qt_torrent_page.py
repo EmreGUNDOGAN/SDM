@@ -41,20 +41,19 @@ class TorrentPageTests(unittest.TestCase):
                  item(view(2, 'Torrent · bilgiler alınıyor', c.State.QUEUED, True))]
         items[0]['speed'] = 12.4
         page.show_items(items)
-        self.assertEqual(page.table.rowCount(), 2)
-        self.assertEqual(page.table.item(0, 5).text(), '38 / 153')
-        self.assertEqual(page.table.item(0, 4).text(), '1.1 MB/sn')
-        self.assertEqual(page.table.item(1, 7).text(), 'Bilgi alınıyor')
+        self.assertEqual(len(page.rows), 2)
+        self.assertEqual(page.rows[1].peers.text(), '38 / 153')
+        self.assertEqual(page.rows[1].upload.text(), '1.1 MB/sn')
+        self.assertEqual(page.rows[2].chip.text(), 'Bilgi alınıyor')
         page.set_filter('Bitenler')
-        self.assertEqual(page.table.rowCount(), 0)
-        self.assertFalse(page.empty.isHidden())
+        self.assertTrue(all(row.isHidden() for row in page.rows.values()))
 
     def test_row_menu_for_torrent_has_both_speed_menus_and_remove_dialog_key(self):
         it = item(view(1, 'a.iso', c.State.DOWNLOADING, True))
         limits, picked = {}, []
         menu = row_menu(None, picked.append, item=it, limits=limits)
         names = [a.text().split('\t')[0] for a in menu.actions() if not a.isSeparator()]
-        self.assertEqual(names[:2], ['Durdur', 'Klasörü aç'])
+        self.assertEqual(names[:3], ['Duraklat', 'Durdur', 'Klasörü aç'])
         self.assertIn('İndirme hızı', names)
         self.assertIn('Gönderme hızı', names)
         self.assertNotIn('Yeniden başlat', names)
@@ -73,8 +72,8 @@ class TorrentPageTests(unittest.TestCase):
         it = item(view(2, 'b.zip', c.State.PAUSED, False))
         menu = row_menu(None, lambda k: None, item=it, limits={})
         names = [a.text().split('\t')[0] for a in menu.actions() if not a.isSeparator()]
-        self.assertIn('Başlat', names)
-        self.assertNotIn('Durdur', names)
+        self.assertIn('Devam et', names)
+        self.assertFalse(next(a for a in menu.actions() if a.text() == 'Durdur').isEnabled())
         self.assertNotIn('Gönderme hızı', names)
         self.assertIn('Yeniden başlat', names)
 

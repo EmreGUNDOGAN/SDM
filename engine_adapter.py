@@ -905,6 +905,11 @@ class EngineAdapter:
                 *(task.get_part_file(i) for i in range(32)),
                 *([record.path] if include_final else [])]
 
+    def removal_paths(self, did):
+        with self.condition:
+            record = self.records.get(did)
+            return self._files(record, True) if record else []
+
     def _remove(self, record, delete_files):
         # End an active run only after its writers/checkpoint stopped. Removal
         # is then an independent operation; failure cannot reopen that run.
@@ -918,6 +923,8 @@ class EngineAdapter:
             if delete_files:
                 with pending_delete(self._files(record, True)):
                     self.database.delete_download(record.did)
+                from owned_folders import cleanup_files
+                cleanup_files(self._files(record, True))
             else:
                 self.database.delete_download(record.did)
         except Exception as error:

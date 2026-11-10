@@ -37,10 +37,17 @@ def row_menu(parent, on_pick, item=None, limits=None) -> QMenu:
         def plain(key, text, keys=''):
             act = menu.addAction(f'{text}	{keys}' if keys else text)
             act.triggered.connect(lambda _=False, k=key: on_pick(k))
+            return act
         if state in ('paused', 'err'):
-            plain('play', 'Başlat')
+            plain('play', 'Başlat' if item.get('stopped') else 'Devam et')
         if state in ('down', 'wait'):
-            plain('pause', 'Durdur')
+            plain('pause', 'Duraklat')
+        if state in ('down', 'wait', 'paused'):
+            stop = plain('stop', 'Durdur')
+            stop.setEnabled(state in ('down', 'wait'))
+            stop.setToolTip('İşlemi sonlandırır; indirilen dosyalar korunur.' if stop.isEnabled() else
+                            'Bu indirme zaten durmuş. Devam etmek için Devam et seç.')
+        menu.setToolTipsVisible(True)
         if not item.get('torrent'):
             plain('restart', 'Yeniden başlat', 'R')
         plain('folder', 'Klasörü aç')
@@ -69,12 +76,12 @@ def row_menu(parent, on_pick, item=None, limits=None) -> QMenu:
     return menu
 
 
-def column_menu(parent, visible: set, on_toggle) -> QMenu:
+def column_menu(parent, visible: set, on_toggle, columns=COLUMNS) -> QMenu:
     menu = QMenu(parent)
     menu.setObjectName('trayMenu')
     title = menu.addAction('GÖRÜNEN SÜTUNLAR')
     title.setEnabled(False)
-    for name in COLUMNS:
+    for name in columns:
         act = QAction(name, menu, checkable=True, checked=name in visible)
         act.toggled.connect(lambda on, n=name: on_toggle(n, on))
         menu.addAction(act)

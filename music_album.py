@@ -128,7 +128,12 @@ class AlbumDownloadTask(VideoDownloadTask):
             self.status = status;self._notify_status(status)
 
     def _song_metadata(self, did, filename, filepath, filesize, category):
-        parent = Path(filepath).parent
+        path = Path(filepath).absolute()
+        if not path.is_file() or not path.is_relative_to(self.dest_folder.absolute()):
+            return  # temporary yt-dlp paths do not establish payload ownership
+        if getattr(self, 'output_callback', None):
+            self.output_callback(str(path))
+        parent = path.parent
         if parent != self.dest_folder and not self.album_folder:
             self.album_folder = str(parent)
             if self.metadata_callback:

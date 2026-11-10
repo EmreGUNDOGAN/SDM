@@ -3,7 +3,7 @@
 Each Start is a new run of today's VideoDownloadTask. Its callbacks arrive on worker threads and become contract
 events in one queue; drain() hands them to the UI thread. Rows are download_type 'video' in the shared database.
 Ids come from the engine adapter's counter, so a video row never takes an id a direct download already holds.
-A terminal PAUSED/CANCELLED is published only from the worker thread itself, i.e. after yt-dlp stopped."""
+A terminal PAUSED/CANCELLED is published only after joining the worker."""
 from __future__ import annotations
 
 import json
@@ -46,6 +46,8 @@ class _Media:
         self.state, self.queue, self.options, self.connections = state, queue, options, connections
         self.run_id = self.seq = 0
         self.task = None
+        self.removing = None
+        self.stopping_run = None
         self.started = 0.0
 
 
@@ -92,6 +94,8 @@ class MediaAdapter:
         record = self.records.get(getattr(command, 'download_id', None))
         if record is None:
             return c.Reply(False, error_code=c.ErrorCode.UNKNOWN_DOWNLOAD)
+        if record.removing is not None:
+            return c.Reply(False, record.did, error_code=c.ErrorCode.UNSUPPORTED)
         active = record.task is not None and record.state not in TERMINAL
         if isinstance(command, c.Start):
             if record.state == c.State.FINISHED or active:
@@ -141,6 +145,7 @@ class MediaAdapter:
                 raise ValueError('file_name')
         audio = command.audio_codec is not None
         options = {'quality': 'Yalnızca Ses (MP3)' if audio else 'En İyi', 'height': command.height,
+                   'output_base': str(Path(command.folder).absolute()), 'output_files': [],
                    'audio': {'codec': command.audio_codec, 'bitrate': command.audio_bitrate} if audio else None,
                    'section': None if command.start_s is None else
                    {'start': float(command.start_s), 'end': float(command.end_s), 'exact': False}}
@@ -196,6 +201,15 @@ class MediaAdapter:
                           progress_callback=lambda *a: self._progress(run, *a),
                           status_callback=lambda *a: self._status(run, *a),
                           metadata_callback=lambda *a: self._metadata(run, *a))
+        task.output_callback = lambda path: self._remember_output(run, record.did, path)
+        raw_run = task._run
+        def finish_stopped_run():
+            try:
+                raw_run()
+            finally:
+                if task._cancel_flag.is_set():
+                    self._status(run, record.did, 'Duraklatıldı' if task._paused else 'İptal Edildi', '')
+        task._run = finish_stopped_run
         if self.engine is not None:
             run_task=task._run
             def run_with_slot():
@@ -212,22 +226,80 @@ class MediaAdapter:
         return task
 
     def _remove(self, record, delete_files, active):
+        record.removing = delete_files
         if active:
             record.task.cancel()
-        deleted = False
-        if delete_files and record.state == c.State.FINISHED and record.path.is_file():
-            try:
-                record.path.unlink()
-                deleted = True
-            except OSError:
-                self.events.append(c.RemoveFailed(record.did, c.ErrorCode.DISK_ERROR, MESSAGES[c.ErrorCode.DISK_ERROR]))
-                return c.Reply(True, record.did)
-        self.records.pop(record.did)
-        self.pending.pop(record.did, None)
-        record.state = c.State.CANCELLED  # late callbacks of the cancelled run find no record and are dropped
-        self.database.delete_download(record.did)
-        self.events.append(c.Removed(record.did, deleted))
+        worker = getattr(record.task, '_thread', None)
+        if delete_files or worker and worker.is_alive():
+            threading.Thread(target=self._remove_after_worker, args=(record, worker), daemon=True,
+                             name='SDM-MediaRemove').start()
+        else:
+            self._finish_remove(record)
         return c.Reply(True, record.did)
+
+    def _remove_after_worker(self, record, worker):
+        if worker:
+            worker.join()
+        self._finish_remove(record)
+
+    def removal_paths(self, did):
+        from download_cleanup import video_staging
+        with self.lock:
+            record = self.records.get(did)
+            if record is None:
+                return []
+            folder = getattr(record.task, 'dest_folder', record.path.parent)
+            output = record.path
+            options = dict(record.options)
+        stage = video_staging(folder, did)
+        base = Path(options.get('output_base') or output.parent).absolute()
+        paths = [Path(path) for path in options.get('output_files', [])]
+        if not output.is_dir():
+            paths.append(output)
+        elif not paths:
+            raise OSError('No verified album output inventory')
+        if any(not path.absolute().is_relative_to(base) or path.absolute() == base for path in paths):
+            raise OSError('Invalid output inventory')
+        if stage.exists():
+            for root, dirs, files in os.walk(stage, followlinks=False):
+                for candidate in [Path(root), *(Path(root)/d for d in dirs), *(Path(root)/f for f in files)]:
+                    if candidate.is_symlink() or getattr(candidate, 'is_junction', lambda: False)():
+                        raise OSError('Unsafe media staging path')
+                paths.extend(Path(root)/name for name in files)
+        from utils import ensure_config_dir
+        paths.append(ensure_config_dir()/'staging'/f'album-{int(did)}.json')
+        return paths
+
+    def _finish_remove(self, record):
+        from file_removal import pending_delete
+        from download_cleanup import remove_staging, video_staging
+        from owned_folders import cleanup_files
+        delete_files = record.removing
+        try:
+            paths = self.removal_paths(record.did) if delete_files else []
+            if delete_files:
+                with pending_delete(paths):
+                    self.database.delete_download(record.did)
+            else:
+                self.database.delete_download(record.did)
+        except Exception:
+            with self.lock:
+                record.removing = None
+                self.events.append(c.RemoveFailed(record.did, c.ErrorCode.DISK_ERROR, MESSAGES[c.ErrorCode.DISK_ERROR]))
+            return
+        with self.lock:
+            self.records.pop(record.did)
+            self.pending.pop(record.did, None)
+            record.state = c.State.CANCELLED
+        if delete_files:
+            folder = getattr(record.task, 'dest_folder', record.path.parent)
+            try:
+                remove_staging(video_staging(folder, record.did), folder, record.did)
+            except (OSError, RuntimeError):
+                pass
+            cleanup_files(paths)
+        with self.lock:
+            self.events.append(c.Removed(record.did, delete_files))
 
     # ---- task callbacks (worker threads) ----
     def _live(self, run, did):
@@ -245,23 +317,48 @@ class MediaAdapter:
                 record.done, record.size = done, total or record.size
                 self.pending[did] = (record, done, total or None, speed, eta or None)
 
+    def _remember_output(self, run, did, path):
+        with self.lock:
+            record = self._live(run, did)
+            if record is None:
+                return
+            candidate = Path(path).absolute()
+            base = Path(record.options.get('output_base') or record.path.parent).absolute()
+            if candidate == base or not candidate.is_relative_to(base) or not candidate.is_file():
+                return
+            from file_removal import validate_file_parents
+            validate_file_parents([candidate])
+            files = record.options.setdefault('output_files', [])
+            if str(candidate) not in files:
+                files.append(str(candidate))
+                self.database.set_options(did, record.options)
+
     def _metadata(self, run, did, name, path, size, _category):
         with self.lock:
             record = self._live(run, did)
             if record:
+                self._remember_output(run, did, path)
                 record.path, record.size = Path(path), size or record.size
                 self.database.update_download_metadata(did, name, path, size, _category)
                 self.events.append(c.Probed(self._env(record), name, record.size, True))
 
-    def _status(self, run, did, status, _error):
+    def _status_after_stop(self, worker, run, did, status):
+        worker.join()
+        self._status(run, did, status, '', worker_stopped=True)
+
+    def _status(self, run, did, status, _error, *, worker_stopped=False):
         state = STATUS.get(status)
         with self.lock:
             record = self._live(run, did)
             if not record or state is None or state == record.state:
                 return
             worker = getattr(record.task, '_thread', None)
-            if state in (c.State.PAUSED, c.State.CANCELLED) and threading.current_thread() is not worker:
-                return  # pause()/cancel() report at once on the caller's thread; wait for yt-dlp to stop
+            if state in (c.State.PAUSED, c.State.CANCELLED) and not worker_stopped:
+                if threading.current_thread() is worker and record.stopping_run != run:
+                    record.stopping_run = run
+                    threading.Thread(target=self._status_after_stop, args=(worker, run, did, status),
+                                     name=f'MediaStop-{did}', daemon=True).start()
+                return  # caller callbacks are premature; publish after the actual writer exits
             self.pending.pop(did, None)
             record.state = state
             if state == c.State.FINISHED:

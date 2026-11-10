@@ -50,6 +50,9 @@ class PageLink(QObject):
         q.manage_queues.connect(self.open_queues)
         q.move_to_queue.connect(self.move_selected)
         q.set_queues([x['name'] for x in settings['queues']])
+        window.torrent.manage_queues.connect(self.open_queues)
+        window.torrent.move_to_queue.connect(self.move_selected)
+        window.torrent.set_queues([x['name'] for x in settings['queues']])
         self.apply(page.cur)
         window.stats.range_changed.disconnect()  # the board sample
         window.stats.range_changed.connect(self.show_stats)
@@ -196,15 +199,18 @@ class PageLink(QObject):
             return self._refused(title, OSError('Ayarlar diske yazılamadı; klasör izinlerini ve boş alanı kontrol et.'), '')
         self.settings.update(updated)
         self.window.queue.set_queues([q['name'] for q in self.settings['queues']])
+        self.window.torrent.set_queues([q['name'] for q in self.settings['queues']])
         return True
 
     def move_selected(self, queue):
-        """N8 'Seçiliyi bu kuyruğa taşı': the row whose drawer is open (the list has no multi-selection)."""
+        """Move the explicit selection, or the open detail row when not selecting."""
         drawer = self.window.drawer
-        if not drawer.isVisible():
+        page = self.window.torrent if self.window.stack.currentWidget() is self.window.torrent else self.window.queue
+        ids = tuple(page.controls.selected) if page.controls.selecting else (drawer.item_id,) if drawer.isVisible() else ()
+        if not ids:
             return self._refused('Kuyruğa taşı', ValueError('Önce bir indirmeye tıklayıp seç.'), '')
-        reply = self.link.owner(drawer.item_id).submit(c.SetQueue(drawer.item_id, queue))
-        if not reply.ok:
+        replies = [self.link.owner(did).submit(c.SetQueue(did, queue)) for did in ids]
+        if any(not reply.ok for reply in replies):
             self._refused('Kuyruğa taşı', ValueError('Bu indirme taşınamadı.'), '')
 
     def _refused(self, title, error, fallback):
@@ -365,3 +371,7 @@ class PageLink(QObject):
         connected = any(time.monotonic() - v['seen'] < 120 for v in clients.values())
         q.show_footer(connected, self.link.connections, self.link.adapter.max_concurrent, self.link.folder,
                       self.version)
+        t = self.window.torrent
+        t.show_stats(sum(i['speed'] for i in self.link.items if i['torrent']), self.peak, d['week'], self.window.settings.cur['limit'])
+        t.show_breakdown(d['sites'], d['types'], d['success'], None, d['biggest_mib'])
+        t.show_footer(connected, self.link.connections, self.link.adapter.max_concurrent, self.link.folder, self.version)
