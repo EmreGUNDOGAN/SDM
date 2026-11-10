@@ -15,6 +15,16 @@ from queue_rules import default_queue
 
 
 BODY = bytes(range(256)) * 2048
+LOOPBACK_PEER = dict(enable_outgoing_utp=False, enable_incoming_utp=False,
+                     min_reconnect_time=1, peer_connect_timeout=3)
+
+
+def loopback_engine(settings, persist):
+    engine = TorrentEngine(settings, persist=persist, listen_host='127.0.0.1', discovery=False)
+    # Keep the fixture on TCP and let a dropped local peer reconnect within the
+    # existing test deadline; the application retains libtorrent's defaults.
+    engine.session.apply_settings(LOOPBACK_PEER)
+    return engine
 
 
 class TorrentTests(unittest.TestCase):
@@ -32,13 +42,14 @@ class TorrentTests(unittest.TestCase):
         self.metadata = lt.bencode(creator.generate())
         self.info = lt.torrent_info(self.metadata)
         self.seed = lt.session({'listen_interfaces': '127.0.0.1:0', 'enable_dht': False,
-            'enable_lsd': False, 'enable_upnp': False, 'enable_natpmp': False})
+            'enable_lsd': False, 'enable_upnp': False, 'enable_natpmp': False,
+            'unchoke_interval': 1, **LOOPBACK_PEER})
         self.seed_handle = self.seed.add_torrent({'ti': self.info, 'save_path': str(self.seed_folder),
             'flags': lt.torrent_flags.default_flags & ~(lt.torrent_flags.auto_managed | lt.torrent_flags.paused)})
-        self.until(lambda: self.seed_handle.status().is_seeding)
+        self.until(lambda: self.seed.listen_port() > 0 and self.seed_handle.status().is_seeding)
         self.saved = []
-        self.engine = TorrentEngine({'download_dir': str(self.root), 'future_preference': 'preserved'},
-                                    persist=self.saved.append, listen_host='127.0.0.1', discovery=False)
+        self.engine = loopback_engine({'download_dir': str(self.root), 'future_preference': 'preserved'},
+                                      persist=self.saved.append)
         self.stack.callback(self.close_native)
 
     def close_native(self):
@@ -142,8 +153,7 @@ class TorrentTests(unittest.TestCase):
         self.assertFalse(settings['enable_lsd'])
         self.assertFalse(settings['enable_dht'])
         self.engine.close()
-        self.engine = TorrentEngine(self.saved[0], persist=self.saved.append,
-                                    listen_host='127.0.0.1', discovery=False)
+        self.engine = loopback_engine(self.saved[0], persist=self.saved.append)
         self.assertEqual(self.engine.port, port)
         self.assertEqual(len(self.saved), 1)
 
@@ -170,9 +180,10 @@ class TorrentTests(unittest.TestCase):
         target = self.root / 'occupied'
         target.mkdir()
         (target / 'fixture.bin').write_bytes(b'original')
-        other = self.engine.add(13, lt.make_magnet_uri(self.info), target)
+        # A destination conflict needs file metadata, not a second handshake.
+        # Separate tests above still retrieve metadata over a real magnet peer.
+        other = self.engine.add(13, source, target)
         other.start()
-        self.connect(other)
         self.until(lambda: other.state == 'failed')
         self.assertEqual((target / 'fixture.bin').read_bytes(), b'original')
 
@@ -180,8 +191,8 @@ class TorrentTests(unittest.TestCase):
         self.engine.close()
         queue = default_queue()
         queue['limit'], queue['speed_limit_kbs'] = 1, 32
-        self.engine = TorrentEngine({'queues': [queue], 'max_simultaneous_downloads': 1},
-                                    persist=self.saved.append, listen_host='127.0.0.1', discovery=False)
+        self.engine = loopback_engine({'queues': [queue], 'max_simultaneous_downloads': 1},
+                                      persist=self.saved.append)
         source = self.root / 'fixture.torrent'
         source.write_bytes(self.metadata)
         low = self.engine.add(20, source, self.root / 'low')

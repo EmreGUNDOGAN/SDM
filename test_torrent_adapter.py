@@ -64,8 +64,7 @@ class TorrentAdapterTests(unittest.TestCase):
         self.assertEqual(job.files,((0,'fixture.bin',len(fixtures.BODY)),))
         self.assertTrue(self.adapter.submit(c.SelectTorrent(did,(0,))).ok)
         self.assertTrue(self.adapter.submit(c.Start(did)).ok)
-        self.tick(lambda:job.state=='downloading')
-        job.handle.connect_peer(('127.0.0.1',self.seed.listen_port()))
+        self.connect_payload(job)
         self.tick(lambda:job.state in ('finished','failed'))
         self.assertEqual(job.state,'finished')
         self.tick(lambda:self.adapter.snapshot()[0].state==c.State.FINISHED)
@@ -91,20 +90,18 @@ class TorrentAdapterTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256((job.folder/'fixture.bin').read_bytes()).digest(),hashlib.sha256(fixtures.BODY).digest())
 
     def test_selected_job_reopens_from_sanitized_owned_metadata_and_rechecks_files(self):
-        did=self.prepare();job=self.connect(did)
+        did=self.prepare();job=self.adapter.records[did].job
         self.tick(lambda:job.state=='selecting')
         self.adapter.submit(c.SelectTorrent(did,(0,)))
         self.adapter.submit(c.Start(did))
-        self.tick(lambda:job.state=='downloading')
-        job.handle.connect_peer(('127.0.0.1',self.seed.listen_port()))
+        self.connect_payload(job)
         self.tick(lambda:job.state=='finished')
         self.tick(lambda:self.adapter.snapshot()[0].state==c.State.FINISHED)
         cache=self.adapter.cache/f'{did}.torrent'
         import libtorrent as lt
         self.assertEqual(set(lt.bdecode(cache.read_bytes())),{b'info'})
         self.adapter.close()
-        from torrent_engine import TorrentEngine
-        native=TorrentEngine(self.http.settings,persist=lambda _:None,listen_host='127.0.0.1',discovery=False)
+        native=fixtures.loopback_engine(self.http.settings,persist=lambda _:None)
         self.adapter=TorrentAdapter(self.http,native=native);self.addCleanup(self.adapter.close)
         self.assertEqual(self.adapter.snapshot()[0].state,c.State.FINISHED)
         self.assertEqual(self.adapter.snapshot()[0].download_id,did)
@@ -152,9 +149,7 @@ class TorrentAdapterTests(unittest.TestCase):
             self.assertEqual(job.state,'queued')
             self.assertEqual(len(self.http.external_slots),0)
             time.sleep(.01)
-        self.tick(lambda:job.state=='downloading')
-        self.tick(lambda:job.handle.status().total_wanted>0)
-        job.handle.connect_peer(('127.0.0.1',self.seed.listen_port()))
+        self.connect_payload(job)
         self.tick(lambda:job.state=='finished')
         self.assertEqual(hashlib.sha256((self.root/'direct.bin').read_bytes()).digest(),hashlib.sha256(fixtures.BODY).digest())
         self.assertEqual(hashlib.sha256((job.folder/'fixture.bin').read_bytes()).digest(),hashlib.sha256(fixtures.BODY).digest())
@@ -172,8 +167,7 @@ class TorrentAdapterTests(unittest.TestCase):
         url,_=self.http_source();reply=self.http.submit(c.Add(url,str(self.root),'direct-limited.bin',connections=1))
         self.assertTrue(reply.ok)
         started=time.monotonic();self.http.submit(c.Start(reply.download_id));self.adapter.submit(c.Start(did))
-        self.tick(lambda:job.state=='downloading' and job.handle.status().total_wanted>0)
-        job.handle.connect_peer(('127.0.0.1',self.seed.listen_port()))
+        self.connect_payload(job)
         self.tick(lambda:job.state=='finished' and any(v.download_id==reply.download_id and v.state==c.State.FINISHED for v in self.http.snapshot()))
         elapsed=time.monotonic()-started
         self.assertGreaterEqual(elapsed,3.2,'two 512 KiB sources must share 256 KiB/s, not each take 256')
@@ -192,8 +186,7 @@ class TorrentAdapterTests(unittest.TestCase):
         self.adapter.submit(c.Pause(did));self.tick(lambda:job.state=='paused');self.adapter.drain()
         self.assertTrue((job.folder/'fixture.bin').exists())
         self.adapter.close()
-        from torrent_engine import TorrentEngine
-        native=TorrentEngine(self.http.settings,persist=lambda _:None,listen_host='127.0.0.1',discovery=False)
+        native=fixtures.loopback_engine(self.http.settings,persist=lambda _:None)
         self.adapter=TorrentAdapter(self.http,native=native);self.addCleanup(self.adapter.close)
         restored=self.adapter.records[did].job
         self.assertEqual(restored.state,'paused')
