@@ -17,7 +17,7 @@ class ListControls(QObject):
         self.collator.setNumericMode(True)
         self.buttons, self.titles = {}, {}
         keys = ('name', 'progress', 'size', 'speed', 'up', 'peers', 'eta', 'state') if page.torrent_mode else (
-            'name', 'progress', 'size', 'speed', 'eta', 'state')
+            'name', 'date', 'progress', 'size', 'speed', 'eta', 'state')
         for i, key in enumerate(keys, 1):
             old = page.header.cells[i]
             button = QPushButton(old.text())
@@ -142,7 +142,8 @@ class ListControls(QObject):
         self.refresh()
 
     def sort(self, key):
-        self.descending = not self.descending if key == self.sort_key else False
+        # 2.0.4: the first click on Tarih shows the newest first.
+        self.descending = not self.descending if key == self.sort_key else key == 'date'
         self.sort_key = key
         self.refresh()
 
@@ -151,6 +152,8 @@ class ListControls(QObject):
         if key in ('name', 'state'):
             from ui.queue_page import CHIP
             return self.collator.sortKey(it['name'] if key == 'name' else it.get('chip') or CHIP[it['state']])
+        if key == 'date':
+            return it.get('added') or None   # 'YYYY-MM-DD HH:MM:SS' sorts as text
         if key == 'size':
             return it['size'] if it['size'] > 0 else None
         if key == 'progress':

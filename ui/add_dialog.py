@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath
-from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy,
+from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy,
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from ui import motion, theme
@@ -216,6 +216,13 @@ class AddDialog(QWidget):
         self.modal.setObjectName('modal')
         self.modal.setFixedWidth(720)
         self.modal.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Maximum)
+        glow = QGraphicsDropShadowEffect(self.modal)   # 2.0.4 taslak A4: mint glow lifts the window off the app
+        glow.setBlurRadius(44)
+        glow.setOffset(0, 0)
+        tint = QColor(theme.C['mint'])
+        tint.setAlpha(80)
+        glow.setColor(tint)
+        self.modal.setGraphicsEffect(glow)
         root.addWidget(self.modal)
         m = QVBoxLayout(self.modal)
         m.setContentsMargins(0, 0, 0, 0)

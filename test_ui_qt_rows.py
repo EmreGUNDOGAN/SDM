@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 os.environ.setdefault('SDM_DATA_DIR', tempfile.mkdtemp(prefix='sdm-ui-rows-'))
 from PySide6.QtCore import QMimeData, QUrl  # noqa: E402
+from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import engine_adapter as a  # noqa: E402
@@ -99,6 +100,15 @@ class RowTests(unittest.TestCase):
         row = self.adapter.database.get_download(did)
         self.assertEqual(win.name.text(), row['filename'])
         self.assertEqual(win.path.text(), str(self.root))
+        # 2.0.4 taslak C: centred, never closes by itself (the scan verdict stays), remembers where it was dragged.
+        screen = QGuiApplication.primaryScreen().availableGeometry()
+        self.assertLessEqual(abs(win.geometry().center().x() - screen.center().x()), 2)
+        self.assertTrue(win.held() and not win.pin.isVisibleTo(win))
+        win.close_btn.left = 0.05
+        win._step()
+        self.assertTrue(win.isVisible())
+        win.moved.emit(120, 140)
+        self.assertEqual(self.rows.settings['done_position'], [120, 140])
         win.hide_next.setChecked(True)
         self.assertFalse(self.rows.settings['completion_popup'])
 

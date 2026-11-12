@@ -16,6 +16,19 @@ from utils import save_settings
 
 MB = 1_000_000  # tray limits are MB/s
 
+EXIT_WATCHDOG = os.environ.get('SDM_EXIT_WATCHDOG') == '1'  # 2.0.4: armed by main.py's entry; in-process tests never
+EXIT_SECONDS = 15
+
+
+def exit_watchdog(seconds=None):
+    """A quit must end the process: an engine or thread that hangs gets a hard exit, so update and restart work."""
+    import time
+
+    def fire():
+        time.sleep(EXIT_SECONDS if seconds is None else seconds)
+        os._exit(0)
+    threading.Thread(target=fire, name='SDM-ExitWatchdog', daemon=True).start()
+
 
 def activate(hwnd):
     """Bring the window in front of the browser that asked for it (ported from the Tk app_dialogs.activate).
@@ -149,6 +162,8 @@ class Shell(QObject):
             adapter.submit(c.SetUploadLimit(None, kbs * 1024))
 
     def quit(self):
+        if EXIT_WATCHDOG and not self.quitting:
+            exit_watchdog()
         self.quitting = True
         self.tray.hide()
         if self.hud is not None:
@@ -161,6 +176,9 @@ class Shell(QObject):
 
     # ---- clipboard ----
     def _clipboard(self):
+        data = QGuiApplication.clipboard().mimeData()
+        if data is not None and data.hasImage():
+            return   # 2.0.4: right-click "Copy image" is not a download request
         text = (QGuiApplication.clipboard().text() or '').strip()
         if text == self.clip_seen or not self.settings.get('clipboard_monitoring', True):
             return

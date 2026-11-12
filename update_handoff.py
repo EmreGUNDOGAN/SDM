@@ -7,15 +7,23 @@ import sys
 from utils import ensure_config_dir
 
 def quote(value):return "'"+str(value).replace("'","''")+"'"
-def helper_script(installer,app_path,old_pid,state,log):
+def helper_script(installer,app_path,old_pid,state,log,grace=20):
     return f'''$ErrorActionPreference = 'Stop'
 $sdmResult = @{{ok=$false; message='Güncelleme tamamlanamadı'}}
 try {{
   # Poll instead of Get-Process + Wait-Process: SDM exiting between the two made
   # Wait-Process fail with "Cannot find a process" and the update was skipped.
-  $sdmDeadline = (Get-Date).AddSeconds(90)
+  # 2.0.4: a quit that hangs (tray already gone) must not block the update: after the grace period
+  # only that old SDM process is ended by force, then the setup runs and SDM is reopened.
+  $sdmDeadline = (Get-Date).AddSeconds({int(grace)})
+  $sdmForced = $false
   while (Get-Process -Id {int(old_pid)} -ErrorAction SilentlyContinue) {{
-    if ((Get-Date) -gt $sdmDeadline) {{ throw 'SDM 90 saniye içinde kapanmadı' }}
+    if ((Get-Date) -gt $sdmDeadline) {{
+      if ($sdmForced) {{ throw 'SDM kapatılamadı' }}
+      Stop-Process -Id {int(old_pid)} -Force -ErrorAction SilentlyContinue
+      $sdmForced = $true
+      $sdmDeadline = (Get-Date).AddSeconds(10)
+    }}
     Start-Sleep -Milliseconds 200
   }}
   $sdmProcess = Start-Process -FilePath {quote(installer)} -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/SDMNOOPEN=1','/CLOSEAPPLICATIONS',{quote('/LOG="'+str(log)+'"')}) -WindowStyle Hidden -PassThru -Wait

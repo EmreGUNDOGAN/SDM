@@ -392,6 +392,9 @@ class DetailDrawer(QFrame):
 
     def open_over(self, host: QWidget, it: dict):
         self.show_item(it)
+        if self.isVisible():   # 2.0.4: switching rows must not replay the slide-in (looked like close + open)
+            self.raise_()
+            return
         self.setGeometry(host.width() - DRAWER_W, 0, DRAWER_W, host.height())
         self.show()
         self.raise_()

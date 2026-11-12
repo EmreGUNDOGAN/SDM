@@ -2,6 +2,7 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault('SDM_DATA_DIR', tempfile.mkdtemp(prefix='sdm-drawer-test-'))
 from PySide6.QtCore import QEvent, Qt
@@ -88,6 +89,16 @@ class DrawerTests(unittest.TestCase):
                 self.assertEqual(self.window.drawer.item_id, 2)
                 self.assertEqual(self.window.drawer.pin.isChecked(), pinned)
                 self.window.open_details(1)
+
+    def test_switching_rows_on_an_open_drawer_does_not_replay_the_slide(self):
+        # 2.0.4: a pinned drawer flickered (slide-in replayed) when moving from row to row.
+        drawer = self.window.drawer
+        drawer.pin.setChecked(True)
+        spot = drawer.pos()
+        with patch('ui.detail_drawer.motion.animate') as animate:
+            QTest.mouseClick(self.window.queue.rows[2], Qt.MouseButton.LeftButton)
+        self.assertFalse([c for c in animate.call_args_list if c.args and c.args[0] is drawer], 'slide replayed')
+        self.assertEqual((drawer.item_id, drawer.pos(), drawer.isVisible()), (2, spot, True))
 
     def test_deactivation_closes_unpinned_and_hidden_drawer_does_not_filter_clicks(self):
         self.app.sendEvent(self.window, QEvent(QEvent.Type.WindowDeactivate))

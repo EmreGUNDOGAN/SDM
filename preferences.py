@@ -33,6 +33,7 @@ def validate_settings(data):
     if 'language' in result and result['language'] not in ('tr','en'):raise ValueError('Geçersiz dil.')
     if 'hud_text_size' in result and result['hud_text_size'] not in HUD_TEXT_SIZES:raise ValueError('Geçersiz HUD yazı boyutu.')
     if 'hud_position' in result and result['hud_position'] and (len(result['hud_position'])!=2 or any(type(value) is not int or abs(value)>32768 for value in result['hud_position'])):raise ValueError('Geçersiz HUD konumu.')
+    if 'done_position' in result and result['done_position'] and (len(result['done_position'])!=2 or any(type(value) is not int or abs(value)>32768 for value in result['done_position'])):raise ValueError('Geçersiz pencere konumu.')
     if 'queues' in result:
         from queue_rules import validate_queues
         validate_queues(result['queues'])

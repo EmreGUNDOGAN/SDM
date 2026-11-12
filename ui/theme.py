@@ -10,12 +10,14 @@ DARK = {
     'tx': '#EEF2EF', 'tx2': '#C2CBC6', 'tx3': '#8C9892',
     'mint': '#5FC395', 'mint_tx': '#7DD9AE', 'coral': '#E8614D', 'coral_tx': '#F08A78', 'amber': '#F2B84B',
     'acc': '#6AA8FF', 'acc_tx': '#8DBBFF', 'on_acc': '#06101F', 'track': '#232B28',
+    'pop': '#1A2220',  # 2.0.4 taslak A4: raised window surface, clearly lighter than the app
 }
 LIGHT = {
     'bg': '#F1F4F3', 'rail': '#E7ECEA', 'card': '#FFFFFF', 'card2': '#F6F8F7', 'line': '#DAE2DF',
     'tx': '#101614', 'tx2': '#36413D', 'tx3': '#5A6762',
     'mint': '#1F8A5B', 'mint_tx': '#17734B', 'coral': '#C2412D', 'coral_tx': '#A83522', 'amber': '#9A6200',
     'acc': '#1F63D6', 'acc_tx': '#1A55B8', 'on_acc': '#FFFFFF', 'track': '#E3E9E6',
+    'pop': '#FFFFFF',
 }
 C = dict(DARK)
 
@@ -145,7 +147,7 @@ def qss() -> str:
     QLabel#scanMeta {{ font-size: 11px; color: {c['tx3']}; }}
     QLabel#scanTag {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 5px; color: {c['tx2']};
         padding: 2px 6px; }}
-    QFrame#doneWin {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 16px; }}
+    QFrame#doneWin {{ background: {c['pop']}; border: 2px solid {c['mint']}; border-radius: 16px; }}
     QFrame#doneWin QLabel {{ background: transparent; }}
     QFrame#warnBox {{ border: 1px solid rgba(242,184,75,0.5); border-radius: 10px; background: transparent; }}
     QPushButton#ghostBtn {{ background: transparent; border-color: transparent; color: {c['tx2']}; }}
@@ -157,8 +159,8 @@ def qss() -> str:
     QMenu#trayMenu::indicator {{ width: 7px; height: 7px; border-radius: 3px; margin-left: 4px; }}
     QMenu#trayMenu::indicator:checked {{ background: {c['acc']}; }}
     QWidget#trayHead {{ border-bottom: 1px solid {c['line']}; background: transparent; }}
-    QWidget#scrim {{ background: rgba(0,0,0,0.55); }}
-    QFrame#modal {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 16px; }}
+    QWidget#scrim {{ background: rgba(0,0,0,0.72); }}
+    QFrame#modal {{ background: {c['pop']}; border: 2px solid {c['mint']}; border-radius: 16px; }}
     QFrame#modal QLabel {{ background: transparent; }}
     QFrame#modalFoot {{ border-top: 1px solid {c['line']}; background: transparent; }}
     QFrame#previewCard {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 12px; }}

@@ -56,6 +56,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "extract_dir": '',
     "mini_hud": False,
     "hud_position": [],
+    "done_position": [],
     "hud_text_size": "normal",
     "duplicate_warning": True,
     "preserve_server_date": False,

@@ -10,7 +10,7 @@ from ui import motion, theme
 ROW_ACTIONS = [('restart', 'Yeniden başlat', 'R'), None, ('top', 'En üste al', 'Ctrl+↑'), ('up', 'Bir yukarı', '↑'),
                ('down', 'Bir aşağı', '↓'), None, ('hash', 'Hash göster ve doğrula', 'H'), None,
                ('remove', 'Kuyruktan kaldır', 'Del')]
-COLUMNS = ['İlerleme', 'Boyut', 'Hız', 'Kalan', 'Durum']  # grid cells 2..6; Dosya and actions always shown
+COLUMNS = ['Tarih', 'İlerleme', 'Boyut', 'Hız', 'Kalan', 'Durum']  # grid cells 2..6; Dosya and actions always shown
 
 
 def _speed_submenu(menu, title, values, scale, current, record, pick):
