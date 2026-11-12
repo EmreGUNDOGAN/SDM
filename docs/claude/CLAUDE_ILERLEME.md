@@ -9,7 +9,8 @@ Taslak https://claude.ai/artifact/9oTSCyJdpwt1AJHApPyBE5 (`docs/tasarim/taslak-2
 - [x] Virüs taraması: C ile çözüldü (pencere kendiliğinden kapanmaz).
 - [x] Görseli kopyala: `app_shell._clipboard` panoda görsel varsa yok sayar. Test `test_ui_qt_shell` (sahte pano).
 - [x] Güncelleme: `update_handoff` 20 sn sonra yalnız eski PID'i `Stop-Process -Force` (+10 sn), sonra kurar ve SDM'yi açar; `app_shell.exit_watchdog` (main.py girişi `SDM_EXIT_WATCHDOG=1`) çıkıştan 15 sn sonra `os._exit(0)`. Test `test_update_handoff_live` (+asılı süreç durumu).
-- [ ] Tam yerel test (unittest grupları + run_ui_checks) → manifest → kullanıcı commit/PR → Verify → GPT/kullanıcı sürüm.
+- [x] PR #69 (b7cd85b) Verify 43124106715 başarılı, main e9f02f5'e birleşti. Sürüm 2.0.4 kullanıcı onaylı; yayını Claude bitirir (kullanıcı kararı).
+- [ ] Yayın: dal `claude/2.0.4-release` (app_version/extension/package 2.0.4 + RELEASE-NOTES-2.0.4.md + manifest) → PR → Verify → birleşme → `release.yml` publish=true (main) → SDM-Updates herkese açık sürüm (yalnız setup + .sha256 + not) → herkese açık indirme SHA karşılaştırması.
 
 ## ▶ 2.0.2 (9 Kas, kullanıcı onayı; dal `claude/2.0.2-torrent`, klasör `SDM-2.0.2`; tasarımlar artifact YME2HiqJyEZjYBK1nSHurE + G7cyVSFsuymkdgMWLypFWn onaylı)
 - [x] Torrent gönderme sınırı: `torrent_engine.py` sabit 16 KB/s kalktı, `torrent_upload_kbs` (varsayılan 0 = sınırsız, `utils`/`preferences` doğrular).
