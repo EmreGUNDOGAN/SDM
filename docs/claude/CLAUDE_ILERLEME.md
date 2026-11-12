@@ -1,5 +1,18 @@
 # Claude ilerleme — SDM
 
+## ▶ 2.0.5 (12 Kas; dal `claude/2.0.5`, klasör `SDM-2.0.5`, taban main 1725694) — kullanıcı: sürüm 2.0.5, iş ağırlığı orta, kapsam 6 işin hepsi onaylı
+Ayrıntı: [2.0.5_IS_TANIMLARI.md](2.0.5_IS_TANIMLARI.md). Taslak `docs/tasarim/taslak-2.0.5.html` (https://claude.ai/artifact/6EWpf3P7s336Vj27EXjqh4) — **12 Kas: kullanıcı sekme 1-4 onayladı.** Ek kilitler onaylı: NTFS çalıştırma yasağı (Everyone deny X) + Mark of the Web (ZoneId=3).
+- [x] 1 Kara kutu: `blackbox.py` (kayıt `blackbox.json`, `lock` = Zone.Identifier ZoneId=3 + `icacls /deny *S-1-1-0:(X)`, `release`, `destroy`, 6 sa), `engine_adapter.rename_finished`, `ui/blackbox_window.py` (taranırken kapanmaz; vazgeç onayı pencere içinde), `ui/blackbox_link.py` (RowLink.on_finished önce sorar; 60 sn süpürme; açılışta yeniden tarama), `engine_link.add` (`.karakutu` adı, klasör gerçek ada göre), `add_dialog` amber satır + kilit rozeti, kuyrukta kilit rozeti + "Kara kutu"/"Taranıyor" çipi; kalan süre Kalan sütununda (Durum sütunu dar, taslaktan küçük sapma). Gerçek Windows denemesi: kilitli/yeniden adlandırılmış exe çalışmadı (WinError 5), serbest bırakınca çalıştı, MOTW korundu. Test `test_ui_qt_blackbox.py` (gerçek yerel indirme, sahte tarayıcı).
+- [x] 2 Yalnız ses: `app_shell._request` → `add_dialog.prefer(audio, height)`; `set_formats` en yakın yüksekliği seçer. Test `test_ui_qt_shell` (yeni test).
+- [x] 3 Tek adımlı silme: `remove_dialog` `Choice` kartları + `choice`/`permanent`/`pick`; `row_link` `some_finished`; tema `#choice`, `#dangerFill`. Testler `test_ui_qt_remove_choice` (yeni), `test_ui_qt_rows`, `test_ui_qt_list_controls`.
+- [x] 4 `RECYCLE_FLAGS` + `FOF_WANTNUKEWARNING` (test bayrağı doğrular).
+- [x] 5 Pano: varsayılan False, `clipboard_reset_205` işareti `load_settings` içinde bir kez; Ayarlar metni düzeltildi. Test `test_clipboard_default.py`.
+- [x] 6 Torrent Tarih: `TORRENT_COLS`, `QueueRow` her iki türde `date`, başlık/sütun menüsü/sıralama. Torrent aynı DB'yi kullanıyor (`TorrentAdapter.database = engine.database`). Test `test_ui_qt_date_column`.
+- [x] Sürüm 2.0.5 (app_version/eklenti/paket + RELEASE-NOTES-2.0.5.md) bu PR'da; `test_clipboard_default` verify/release listelerine eklendi.
+- [x] Yerel test 12 Kas: birim paketi 390 test (yalnız libtorrent/ffmpeg eksikliği hataları), tüm `test_ui_qt_*` ayrı profillerde (yalnız libtorrent/ffmpeg), `test_source_desktop` build profilinde OK, manifest 427 dosya.
+  DİKKAT: `test_source_desktop.py` SDM_DATA_DIR olmadan çalıştırılırsa gerçek `~/.sdm` içinde `desktop-0` açar — 12 Kas'ta bir kez oldu, main.py reddetti, yalnız oluşan klasör silindi. Her zaman `SDM_DATA_DIR=<repo>/build/...` ile çalıştır.
+- [ ] Kullanıcı commit/PR → Verify → birleşme → release.yml → SDM-Updates (Claude bitirir).
+
 ## ▶ 2.0.4 (11-12 Kas; dal `claude/2.0.4`, klasör `SDM-2.0.4`, taban main ea02d40) — kullanıcı: taslak A4+B+C onaylı, iş ağırlığı orta-yüksek onaylı; sürüm numarası/app_version açık
 Taslak https://claude.ai/artifact/9oTSCyJdpwt1AJHApPyBE5 (`docs/tasarim/taslak-2.0.4.html`).
 - [x] A4 çerçeve: `ui/theme.py` yeni `pop` yüzeyi, `#doneWin` ve `#modal` 2px mint kenar, scrim %72; `add_dialog` mint parıltı (`QGraphicsDropShadowEffect`). Ayrı pencerelerde (doneWin üst düzey) gölge/parıltı yok, yalnız kenar (Qt kısıtı).

@@ -102,6 +102,8 @@ class RowLink(QObject):
         self.scanned.connect(lambda win, state, text: win.set_scan(state, text))
         self.removal_notice.connect(self._say)
         link.finished.connect(self.on_finished)
+        from ui.blackbox_link import BlackBoxLink
+        self.blackbox = BlackBoxLink(self)   # 2.0.5 Kara kutu
         window.setAcceptDrops(True)
         window.installEventFilter(self)
         for keys, call in (('Ctrl+N', lambda: self.new_download()), ('F5', link.refresh),
@@ -215,6 +217,8 @@ class RowLink(QObject):
     def on_finished(self, event):
         from sounds import play_completion
         play_completion(self.settings)
+        if self.blackbox.finished(event):
+            return   # 2.0.5: locked until scanned; the Kara kutu window replaces the completion window
         did = event.env.download_id
         row = self.db.get_download(did) or {}
         name = row.get('filename') or Path(event.path).name
@@ -269,7 +273,7 @@ class RowLink(QObject):
         row = self.db.get_download(did) or {}
         finished = row.get('status') == 'Tamamlandı'
         self.remove_dialog = d = RemoveDialog(row.get('filename', ''), size_text(row.get('filesize') or 0), finished)
-        d.confirmed.connect(lambda with_file: self._remove(did, with_file, finished, row.get('filepath', ''), d.permanent.isChecked()))
+        d.confirmed.connect(lambda with_file: self._remove(did, with_file, finished, row.get('filepath', ''), d.permanent))
         d.open_over(self.window)
 
     def ask_remove_many(self, ids):
@@ -280,11 +284,12 @@ class RowLink(QObject):
         total = sum(row.get('filesize') or 0 for row in rows)
         names = tuple(row.get('filename', '') for row in rows)
         self.remove_dialog = d = RemoveDialog(f'{len(rows)} öğe seçildi', size_text(total),
-            all(row.get('status') == 'Tamamlandı' for row in rows), names=names)
+            all(row.get('status') == 'Tamamlandı' for row in rows), names=names,
+            some_finished=any(row.get('status') == 'Tamamlandı' for row in rows))
         def confirmed(with_file):
             for row in rows:
                 self._remove(row['id'], with_file, row.get('status') == 'Tamamlandı',
-                             row.get('filepath', ''), d.permanent.isChecked())
+                             row.get('filepath', ''), d.permanent)
         d.confirmed.connect(confirmed)
         d.open_over(self.window)
 

@@ -205,6 +205,27 @@ class ShellTests(unittest.TestCase):
         dialog.close_dialog()
         self.assertEqual(self.bridge.decisions, [(first, 'start'), (second, 'cancel')])
 
+    def test_browser_audio_choice_and_height_carry_into_the_dialog(self):
+        # 2.0.5: "Yalnız ses" picked on the page used to open the dialog on the Video tab.
+        dialog = self.window.add_dialog
+        audio = self.bridge.put(kind='video', url='https://www.youtube.com/watch?v=s', height=None, audio=True)
+        self.spin(dialog.isVisible)
+        self.assertEqual(dialog.mode, 'audio')
+        self.assertTrue(dialog.mode_buttons['audio'].isChecked())
+        self.spin(lambda: not dialog.loading)
+        dialog.close_dialog()
+        url = 'https://www.youtube.com/watch?v=h'
+        video = self.bridge.put(kind='video', url=url, height=720, audio=False)
+        self.spin(lambda: dialog.isVisible() and dialog.url.text() == url)
+        self.assertEqual(dialog.mode, 'video')
+        self.spin(lambda: not dialog.loading)
+        dialog.set_formats(url, dict(title='t', duration=60, qualities=[
+            dict(label=f'{h}p', height=h, extension='mp4', filesize=h * 1000) for h in (1080, 720, 480)]))
+        self.assertEqual(dialog.pick['video'], 1)
+        self.assertTrue(dialog.cards[1].isChecked())
+        dialog.close_dialog()
+        self.assertEqual(self.bridge.decisions, [(audio, 'cancel'), (video, 'cancel')])
+
     def test_music_goes_straight_to_the_queue(self):
         with patch.object(self.media, 'submit', return_value=c.Reply(True, 7)) as submit:
             self.bridge.put(kind='music', url='https://music.youtube.com/watch?v=s', bitrate=256, list=False)

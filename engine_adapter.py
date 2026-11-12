@@ -905,6 +905,19 @@ class EngineAdapter:
                 *(task.get_part_file(i) for i in range(32)),
                 *([record.path] if include_final else [])]
 
+    def rename_finished(self, did, path):
+        """2.0.5 Kara kutu: a released file got its real name; keep record, view and database in step."""
+        path = Path(path)
+        with self.condition:
+            record = self.records.get(did)
+            if record is None or record.state != c.State.FINISHED:
+                raise ValueError('Yalnız tamamlanmış indirme yeniden adlandırılır.')
+            record.path = path
+            self.views[did] = replace(self.views[did], file_name=path.name, folder=str(path.parent))
+            total = record.total
+        self.database.update_download_metadata(did, path.name, str(path), total or 0,
+                                               get_category_by_extension(path.name))
+
     def removal_paths(self, did):
         with self.condition:
             record = self.records.get(did)

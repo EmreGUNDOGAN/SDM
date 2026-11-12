@@ -205,6 +205,7 @@ class AddDialog(QWidget):
         super().__init__(parent)
         self.setObjectName('scrim')
         self.mode, self.pick = 'video', {'video': 2, 'audio': 0}
+        self.preferred_height = None   # 2.0.5: the quality the browser card was clicked on
         self.lists = {'video': VIDEO, 'audio': AUDIO}
         self.duration, self.loading = 348, False  # board sample: 5:48
         self.extra = {}  # request fields the choice carries on (headers_ref of a browser capture)
@@ -375,6 +376,15 @@ class AddDialog(QWidget):
         folder_row = option_row('Klasör', r'D:\İndirilenler\Video', change, mono_desc=True)
         self.folder_label = folder_row.findChildren(QLabel)[1]
         opts.addWidget(folder_row)
+        self.blackbox = False   # 2.0.5 Kara kutu (file downloads only; taslak sekme 1)
+        self.box_switch = Switch()
+        self.box_switch.setProperty('tone', 'amber')
+        self.box_switch.setAccessibleName('Kara kutuya indir')
+        self.box_switch.clicked.connect(self.set_blackbox)
+        self.box_row = option_row('Kara kutuya indir',
+                                  'Taranana kadar açılamaz; taranmazsa 6 saatte kalıcı silinir.', self.box_switch)
+        self.box_row.hide()
+        opts.addWidget(self.box_row)
         m.addLayout(opts)
         # footer
         foot = QFrame()
@@ -454,6 +464,12 @@ class AddDialog(QWidget):
         self.tile_ext.setStyleSheet(f"color: {theme.C['acc']};")
         tl.addWidget(icon)
         tl.addWidget(self.tile_ext)
+        self.tile_lock = QLabel(self.tile)   # 2.0.5 Kara kutu badge
+        self.tile_lock.setStyleSheet(f"background: {theme.C['amber']}; border-radius: 11px;")   # beats #modal QLabel
+        self.tile_lock.setPixmap(icon_pixmap('lock', '#1A1405', 12))
+        self.tile_lock.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.tile_lock.setGeometry(50, 50, 22, 22)
+        self.tile_lock.hide()
         lay.addWidget(self.tile)
         col = QVBoxLayout()
         col.setSpacing(3)
@@ -504,6 +520,19 @@ class AddDialog(QWidget):
         self.file_box.hide()
         return self.file_box
 
+    def set_blackbox(self, on):
+        from PySide6.QtGui import QIcon
+        self.blackbox = on
+        self.box_switch.setChecked(on)
+        self.tile_lock.setVisible(on)
+        self.tile_lock.raise_()
+        for w in (self.tile, self.now):
+            w.setProperty('amber', on)
+            w.style().unpolish(w)
+            w.style().polish(w)
+        self.now.setText('Kara kutuya indir' if on else 'Hemen indir')
+        self.now.setIcon(QIcon(icon_pixmap('chev', '#1A1405' if on else theme.C['on_acc'], 15)))
+
     def _renamed(self, text):
         self.fname.setText(text)
         ext = text.rsplit('.', 1)[1][:4].upper() if '.' in text.strip('.') else 'FILE'
@@ -515,6 +544,8 @@ class AddDialog(QWidget):
             return
         self.loading, self.mode = False, 'file'
         self.preview.setCurrentIndex(2)
+        self.box_row.show()
+        self.set_blackbox(False)
         self.media_box.hide()
         self.sub_row.hide()
         self.cut_row.hide()
@@ -547,6 +578,8 @@ class AddDialog(QWidget):
         if self.mode == 'file':
             self.mode = 'audio' if self.mode_buttons['audio'].isChecked() else 'video'
         self.media_box.show()
+        self.box_row.hide()
+        self.blackbox = False
         self.sub_row.show()
         self.cut_row.show()
         self.reveal.setVisible(self.cut)
@@ -576,6 +609,9 @@ class AddDialog(QWidget):
         qualities = found.get('qualities') or []
         self.lists = {'video': video_list(qualities), 'audio': audio_list(self.duration)}
         self.pick = {'video': 0, 'audio': 0}
+        if self.preferred_height and qualities:   # 2.0.5: keep the browser's choice (nearest height)
+            self.pick['video'] = min(range(len(qualities)),
+                                     key=lambda i: abs((qualities[i].get('height') or 0) - self.preferred_height))
         self.vtitle.setText(found.get('title') or 'Video')
         from PySide6.QtGui import QImage
         self.cover.set_image(QImage.fromData(found['cover']) if found.get('cover') else None)
@@ -660,7 +696,7 @@ class AddDialog(QWidget):
     def choice(self):
         if self.mode == 'file':
             return dict(url=self.url.text(), mode='file', name=self.name_edit.text().strip(), folder=self.folder,
-                        **self.extra)
+                        blackbox=self.blackbox, **self.extra)
         label, _, mb = self._list()[self.pick[self.mode]]
         return dict(url=self.url.text(), mode=self.mode, folder=self.folder, quality=label, subtitles=self.sub,
                     cut=self.cut, **self.extra, start=self.start_edit.text() if self.cut else None, end=self.end_edit.text() if self.cut else None,
@@ -670,12 +706,18 @@ class AddDialog(QWidget):
     def open_with(self, host: QWidget, url='', from_browser=False, extra=None, probe=True):
         """Open on a real link (clipboard, tray, browser); its formats are looked up at once."""
         self.chip.setVisible(from_browser)
+        self.preferred_height = None
         self.extra = dict(extra or {})
         self.url.setText(url)
         self.open_over(host)
         self.typing.stop()
         if probe:
             self.link_changed.emit(url.strip())
+
+    def prefer(self, audio, height=None):
+        """2.0.5: the browser's Video / Yalnız ses choice (and the clicked height) carries into this dialog."""
+        self.preferred_height = None if audio else height
+        self.mode_buttons['audio' if audio else 'video'].click()
 
     def open_over(self, host: QWidget):
         self.setGeometry(host.rect())

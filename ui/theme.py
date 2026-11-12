@@ -179,6 +179,8 @@ def qss() -> str:
     QLabel#qsub {{ font-size: 11px; color: {c['tx3']}; }}
     QLabel#bestTag {{ font-size: 9px; font-weight: 800; letter-spacing: 1px; color: {c['mint_tx']}; }}
     QPushButton#startBtn {{ min-height: 42px; padding: 0 20px; font-size: 13.5px; }}
+    QPushButton#startBtn[amber="true"] {{ background: {c['amber']}; border-color: {c['amber']}; color: #1A1405; }}
+    QFrame#fileTile[amber="true"] {{ background: {faded(c['amber'], 0.1)}; border-color: {faded(c['amber'], 0.5)}; }}
     QLabel#h1 {{ font-size: 22px; font-weight: 700; }}
     QLabel#axis {{ font-size: 10.5px; color: {c['tx3']}; }}
     QFrame#siteRow {{ border-radius: 8px; background: transparent; }}
@@ -194,6 +196,25 @@ def qss() -> str:
         padding: 0; }}
     QPushButton#ibPush:hover {{ background: {c['card2']}; border-color: {c['line']}; }}
     QPushButton#dangerBtn {{ color: {c['coral_tx']}; border-color: {c['coral']}; }}
+    QPushButton#dangerFill {{ background: {c['coral']}; color: #1A0603; border-color: {c['coral']}; }}
+    QFrame#doneWin[tone="amber"] {{ border-color: {c['amber']}; }}
+    QFrame#doneWin[tone="coral"] {{ border-color: {c['coral']}; }}
+    QFrame#bbBox {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 11px; }}
+    QFrame#bbBox[tone="amber"] {{ border-color: {faded(c['amber'], 0.4)}; background: {faded(c['amber'], 0.06)}; }}
+    QFrame#bbBox[tone="mint"] {{ border-color: {faded(c['mint'], 0.5)}; background: {faded(c['mint'], 0.07)}; }}
+    QFrame#bbBox[tone="coral"] {{ border-color: {faded(c['coral'], 0.5)}; background: {faded(c['coral'], 0.07)}; }}
+    QFrame#bbTimer {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 10px; }}
+    QFrame#choice {{ background: {c['card2']}; border: 1.5px solid {c['line']}; border-radius: 11px; }}
+    QFrame#choice:hover {{ border-color: {c['tx3']}; }}
+    QFrame#choice[on="true"] {{ border-color: {c['acc']}; background: {faded(c['acc'], 0.07)}; }}
+    QFrame#choice[on="true"][danger="true"] {{ border-color: {c['coral']}; background: {faded(c['coral'], 0.08)}; }}
+    QRadioButton#choiceRadio {{ color: {c['tx']}; font-size: 13.5px; font-weight: 600; spacing: 10px; background: transparent; }}
+    QRadioButton#choiceRadio:disabled {{ color: {c['tx3']}; }}
+    QRadioButton#choiceRadio::indicator {{ width: 14px; height: 14px; border-radius: 9px; border: 2px solid {c['tx3']}; }}
+    QRadioButton#choiceRadio::indicator:checked {{ border-color: {c['acc']};
+        background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5, stop:0 {c['acc']}, stop:0.55 {c['acc']}, stop:0.6 transparent); }}
+    QFrame#choice[danger="true"] QRadioButton#choiceRadio::indicator:checked {{ border-color: {c['coral']};
+        background: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5, stop:0 {c['coral']}, stop:0.55 {c['coral']}, stop:0.6 transparent); }}
     QLabel#whyLine {{ color: {c['tx3']}; background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 8px;
         padding: 6px 8px; }}
     QFrame#offBanner {{ border: 1px solid rgba(242,184,75,0.55); border-radius: 12px; background: rgba(242,184,75,0.08); }}

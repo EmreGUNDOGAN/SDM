@@ -202,8 +202,9 @@ class RowTests(unittest.TestCase):
         self.window.queue.row_action.emit(did, 'remove')
         d = self.rows.remove_dialog
         self.assertFalse(gone(did))  # only the question so far
-        self.assertIn('Geri Dönüşüm', d.why.text())
-        d.go.click()  # unticked: the record goes, the file stays
+        self.assertEqual(d.choice, 'keep')
+        self.assertIn('geri alabilirsin', d.choices[1].text.text())   # a finished file can be restored from the bin
+        d.go.click()  # default choice: the record goes, the file stays
         self.spin(lambda: gone(did))
         self.assertTrue(path.is_file())
         path.unlink()  # the next download of the same address may take the name again
@@ -212,8 +213,8 @@ class RowTests(unittest.TestCase):
         path = Path(self.adapter.database.get_download(did)['filepath'])
         with patch('ui.row_link.to_recycle_bin', return_value=False) as recycle:
             self.window.queue.row_action.emit(did, 'remove')
-            self.rows.remove_dialog.with_file.setChecked(True)
-            self.assertEqual(self.rows.remove_dialog.go.text(), 'Kaldır ve dosyayı sil')
+            self.rows.remove_dialog.pick('bin')
+            self.assertEqual(self.rows.remove_dialog.go.text(), 'Çöp kutusuna gönder')
             self.rows.remove_dialog.go.click()
             self.spin(lambda: recycle.called)
         recycle.assert_called_once_with(str(path))
@@ -221,7 +222,7 @@ class RowTests(unittest.TestCase):
         self.assertFalse(gone(did))  # the bin refused: nothing removed
         with patch('ui.row_link.to_recycle_bin', return_value=True) as recycle:
             self.window.queue.row_action.emit(did, 'remove')
-            self.rows.remove_dialog.with_file.setChecked(True)
+            self.rows.remove_dialog.pick('bin')
             self.rows.remove_dialog.go.click()
             self.spin(lambda: gone(did))
         self.spin(lambda: gone(did))

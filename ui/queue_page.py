@@ -18,7 +18,7 @@ LIMITS = [(0, 'Sınırsız'), (10, '10'), (5, '5'), (2, '2 MB/sn')]
 # board 3b grid; None = flexible name column. Size is 124 not 112: the browser lets "1.12 GB / 1.80 GB"
 # overflow into the 12 px gap, Qt clips it, so the column carries that overflow itself.
 COLS = (28, None, 104, 150, 124, 74, 58, 92, 72)  # 2.0.4: Tarih after Dosya
-TORRENT_COLS = (28, None, 150, 124, 92, 92, 62, 58, 92, 72)
+TORRENT_COLS = (28, None, 104, 150, 124, 92, 92, 62, 58, 92, 72)  # 2.0.5: Tarih here too
 LINE_MIBS = 25.0  # board 3b: ring = total / 25 MB/s (line capacity; a setting later)
 DEFAULT_SETTINGS = dict(par=2, conn=16, limit=0, clip=True, done_toast=True, verify=True,
                         look='dark', anim=True, minimized=False, autostart=True, details=True, donewin=True, dup=True,
@@ -133,6 +133,12 @@ class QueueRow(QFrame):
         self.kind.setObjectName('kind')
         self.kind.setFixedSize(28, 28)
         self.kind.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lock = QLabel(self.kind)   # 2.0.5 Kara kutu badge (taslak sekme 3)
+        self.lock.setStyleSheet(f"background: {theme.C['amber']}; border-radius: 7px;")
+        self.lock.setPixmap(icon_pixmap('lock', '#1A1405', 9))
+        self.lock.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lock.setGeometry(14, 14, 14, 14)
+        self.lock.hide()
         name_box = QWidget()
         nb = QVBoxLayout(name_box)
         nb.setContentsMargins(0, 0, 0, 0)
@@ -174,8 +180,7 @@ class QueueRow(QFrame):
         if torrent:
             self.upload, self.peers = mono_label(12, color='tx2'), mono_label(12, color='tx2')
             self.cells[5:5] = [self.upload, self.peers]
-        else:
-            self.cells[2:2] = [self.date]
+        self.cells[2:2] = [self.date]
         grid_row(self.cells, self, TORRENT_COLS if torrent else COLS)
         self._shown_actions = None
         self.state = None
@@ -221,13 +226,22 @@ class QueueRow(QFrame):
             self.upload.setText(f'{upload/1e6:.1f} MB/sn' if upload >= 1e6 else f'{upload/1000:.0f} KB/sn' if upload else '—')
             self.peers.setText(f"{it.get('peers', 0)} / {it.get('peers_known', 0)}")
         self.eta.setText(fmt_time((it['size'] - it['done']) / speed) if st == 'down' and speed else '—')
-        if not self.torrent:
-            self.date.setText(fmt_added(it.get('added')))
-            self.date.setToolTip(it.get('added') or '')
+        self.date.setText(fmt_added(it.get('added')))
+        self.date.setToolTip(it.get('added') or '')
         col = theme.C[CHIP_COLOR[st]]
         meta = self.torrent and it['name'].startswith('Torrent ·')
         self.chip.setText('Durduruldu' if it.get('stopped') else 'Bilgi alınıyor' if meta else it.get('chip') or CHIP[st])
         self.chip.setToolTip(it.get('msg', ''))
+        locked = st == 'done' and 'blackbox' in it
+        self.lock.setVisible(locked)
+        self.eta.setToolTip('')
+        if locked:   # 2.0.5 Kara kutu: shut until scanned clean; the time left before it is deleted for good
+            left = it['blackbox'] or 0
+            col = theme.C['amber']
+            self.chip.setText('Taranıyor' if it.get('blackbox_scan') else 'Kara kutu')
+            self.chip.setToolTip('Taranana kadar açılamaz; taranmazsa süre bitince kalıcı silinir.')
+            self.eta.setText(f'{left // 3600} sa {left % 3600 // 60} dk')   # Kalan: time until it is deleted
+            self.eta.setToolTip('Taranmazsa bu süre bitince kalıcı silinir.')
         self.chip.setStyleSheet(f'color: {col}; border: 1px solid {col}; border-radius: 10px; padding: 1px 8px;'
                                 'font-size: 10.5px; font-weight: 700;')
         if st != self.state:
@@ -249,7 +263,7 @@ class HeaderRow(QFrame):
         tl.addStretch(1)
         self.columns_btn = icon_button('columns', 'Sütunları seç', 28, 14)  # N1 column chooser
         tl.addWidget(self.columns_btn)
-        titles = ('Torrent', 'İlerleme', 'Boyut', '↓ İndirme', '↑ Gönderme', 'Eşler', 'Kalan', 'Durum') if torrent else (
+        titles = ('Torrent', 'Tarih', 'İlerleme', 'Boyut', '↓ İndirme', '↑ Gönderme', 'Eşler', 'Kalan', 'Durum') if torrent else (
             'Dosya', 'Tarih', 'İlerleme', 'Boyut', 'Hız', 'Kalan', 'Durum')
         self.cells = [QWidget()] + [lbl(t) for t in titles] + [tail]
         grid_row(self.cells, self, TORRENT_COLS if torrent else COLS)
@@ -267,7 +281,7 @@ class QueuePage(QWidget):
     def __init__(self, torrent=False):
         super().__init__()
         self.torrent_mode = torrent
-        self.column_names = ['İlerleme', 'Boyut', '↓ İndirme', '↑ Gönderme', 'Eşler', 'Kalan', 'Durum'] if torrent else COLUMNS
+        self.column_names = ['Tarih', 'İlerleme', 'Boyut', '↓ İndirme', '↑ Gönderme', 'Eşler', 'Kalan', 'Durum'] if torrent else COLUMNS
         outer = QHBoxLayout(self)
         outer.setContentsMargins(16, 12, 16, 16)
         outer.setSpacing(12)

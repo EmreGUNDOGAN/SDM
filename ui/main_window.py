@@ -163,6 +163,7 @@ class MainWindow(QWidget):
         self.drawer = DetailDrawer(self)
         self.details = {}  # id -> full item dict for the drawer (segments, history, info, log)
         self.details_provider = None  # F1b: callable(id) -> that dict from real data
+        self.locked_open = None       # 2.0.5 Kara kutu: callable(id) -> True when it showed its own window
         self.hash_handler = None      # F1b: callable(id) shows the real SHA-256 card
         self.tools_handler = None     # F1b: callable(ToolsWindow) puts the real workers behind it
         self.schedule_link = None     # F1b: .plan() / .save_schedule(plan) on the real queue settings
@@ -184,6 +185,8 @@ class MainWindow(QWidget):
             page.side.show()
 
     def open_details(self, item_id):
+        if self.locked_open and self.locked_open(item_id):
+            return   # 2.0.5 Kara kutu: a locked file opens its Kara kutu window, not the details
         it = self.details_provider(item_id) if self.details_provider else self.details.get(item_id)
         if it is None:
             return
