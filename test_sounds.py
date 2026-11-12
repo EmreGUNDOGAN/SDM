@@ -49,7 +49,8 @@ class SoundTests(unittest.TestCase):
     def test_completion_cue_is_independent_of_popup(self):
         from ui.row_link import RowLink
         owner=SimpleNamespace(settings=dict(completion_sound=True,notifications_enabled=False,completion_popup=False),
-                              db=SimpleNamespace(get_download=lambda did:{}))
+                              db=SimpleNamespace(get_download=lambda did:{}),
+                              blackbox=SimpleNamespace(finished=lambda event:False))  # 2.0.5: not a Kara kutu download
         event=SimpleNamespace(env=SimpleNamespace(download_id=1),path='fixture.bin')
         with patch.object(winsound,'PlaySound') as play:
             RowLink.on_finished(owner,event)

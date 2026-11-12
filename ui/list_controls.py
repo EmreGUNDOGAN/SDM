@@ -16,7 +16,7 @@ class ListControls(QObject):
         self.collator.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         self.collator.setNumericMode(True)
         self.buttons, self.titles = {}, {}
-        keys = ('name', 'progress', 'size', 'speed', 'up', 'peers', 'eta', 'state') if page.torrent_mode else (
+        keys = ('name', 'date', 'progress', 'size', 'speed', 'up', 'peers', 'eta', 'state') if page.torrent_mode else (
             'name', 'date', 'progress', 'size', 'speed', 'eta', 'state')
         for i, key in enumerate(keys, 1):
             old = page.header.cells[i]

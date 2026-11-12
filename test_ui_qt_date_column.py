@@ -55,6 +55,22 @@ class DateColumnTests(unittest.TestCase):
         button.click()
         self.assertEqual(self.order(), [1, 3, 2])
 
+    def test_torrent_list_has_the_same_date_column(self):
+        # 2.0.5: the Torrent page had no Tarih column.
+        page = self.window.torrent
+        items = [dict(it, kind='torrent', torrent=True, up=0, peers=0, peers_known=0) for it in self.items]
+        page.show_items(items)
+        self.assertTrue(page.rows[2].date.text().startswith('Bugün '))
+        self.assertEqual(page.controls.titles['date'], 'TARİH')
+        page.controls.buttons['date'].click()
+        layout = page.rows_layout
+        rows = {row: did for did, row in page.rows.items()}
+        order = [rows[layout.itemAt(i).widget()] for i in range(layout.count()) if layout.itemAt(i).widget() in rows]
+        self.assertEqual(order, [2, 3, 1])
+        page._toggle_column('Tarih', False)
+        self.assertTrue(page.rows[1].date.isHidden())
+        self.assertFalse(page.rows[1].upload.isHidden())
+
     def test_date_column_can_be_hidden_from_the_column_menu(self):
         page = self.window.queue
         page._toggle_column('Tarih', False)

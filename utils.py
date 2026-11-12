@@ -23,7 +23,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "default_connections": 8,
     "speed_limit_kbs": 0,  # 0 means unlimited
     "torrent_upload_kbs": 0,  # 2.0.2: torrent upload cap, 0 means unlimited
-    "clipboard_monitoring": True,
+    "clipboard_monitoring": False,  # 2.0.5: "Copy link address" must not open the add dialog
+    "clipboard_reset_205": True,    # set once the 2.0.5 switch-off has been applied to an older profile
     "start_minimized": False,
     "notifications_enabled": True,
     "auto_start_downloads": True,
@@ -112,6 +113,8 @@ def normalize_download_settings(data):
     if 'torrent_port' in result and (type(result['torrent_port']) is not int
             or result['torrent_port'] != 0 and not 49152 <= result['torrent_port'] <= 65535):
         raise ValueError('Geçersiz torrent bağlantı noktası.')
+    if 'clipboard_reset_205' in result and type(result['clipboard_reset_205']) is not bool:
+        raise ValueError('Geçersiz pano ayarı.')
     if 'queue_end_action' not in result and 'shutdown_after_queue' in result:
         if type(result['shutdown_after_queue']) is not bool:
             raise ValueError('Geçersiz kuyruk bitiş ayarı.')
@@ -163,13 +166,17 @@ def load_settings() -> Dict[str, Any]:
         return copy.deepcopy(DEFAULT_SETTINGS)
     # Migrate BEFORE adding defaults: defaults must not shadow old theme keys.
     from theme_catalog import migrate_settings
+    original = data
+    if 'clipboard_reset_205' not in data:
+        # 2.0.5: clipboard capture is off by default; an older profile is switched off once, later choices stay.
+        data = dict(data, clipboard_monitoring=False, clipboard_reset_205=True)
     try:
         migrated = normalize_download_settings(migrate_settings(data))
     except (ValueError, TypeError):
         return copy.deepcopy(DEFAULT_SETTINGS)
     settings = copy.deepcopy(DEFAULT_SETTINGS)
     settings.update(migrated)
-    if migrated != data and not save_settings(settings):
+    if migrated != original and not save_settings(settings):
         raise OSError('Görünüm ayarı göçü kaydedilemedi.')
     return settings
 

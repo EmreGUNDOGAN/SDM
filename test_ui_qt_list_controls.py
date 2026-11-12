@@ -150,7 +150,7 @@ class RealBulkRemovalTests(unittest.TestCase):
         QTest.mouseClick(controls.remove_button, Qt.MouseButton.LeftButton)
         dialog = self.rows.remove_dialog
         self.assertEqual(dialog.count, 5)
-        self.assertFalse(dialog.with_file.isChecked())
+        self.assertEqual(dialog.choice, 'keep')   # 2.0.5: the safe default
         dialog.go.click()
         self.spin(lambda: not selected.intersection(self.window.queue.rows))
         self.assertEqual(set(self.window.queue.rows), set(ids)-selected)
@@ -165,9 +165,9 @@ class RealBulkRemovalTests(unittest.TestCase):
         other.write_bytes(b'keep')
         self.rows.ask_remove(did)
         dialog = self.rows.remove_dialog
-        self.assertFalse(dialog.permanent.isEnabled())
-        dialog.with_file.setChecked(True)
-        dialog.permanent.setChecked(True)
+        self.assertEqual(dialog.choice, 'keep')
+        dialog.pick('delete')   # 2.0.5: one step, no "with the file" tick first
+        self.assertEqual(dialog.go.text(), 'Kalıcı olarak sil')
         dialog.go.click()
         self.spin(lambda: self.adapter.database.get_download(did) is None)
         self.assertFalse(path.exists())

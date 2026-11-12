@@ -180,7 +180,7 @@ class Shell(QObject):
         if data is not None and data.hasImage():
             return   # 2.0.4: right-click "Copy image" is not a download request
         text = (QGuiApplication.clipboard().text() or '').strip()
-        if text == self.clip_seen or not self.settings.get('clipboard_monitoring', True):
+        if text == self.clip_seen or not self.settings.get('clipboard_monitoring', False):
             return
         self.clip_seen = text
         extensions = [e.lower().lstrip('.') for e in self.settings.get('monitored_extensions', [])]
@@ -232,6 +232,7 @@ class Shell(QObject):
         if kind == 'video':
             self.ticket = request['ticket']
             self.open_link(request['url'], from_browser=True)
+            self.window.add_dialog.prefer(bool(request.get('audio')), request.get('height'))
             return True
         if kind == 'file':  # N5; already inspected by the bridge (with the page's cookie), no second lookup
             self.ticket = request['ticket']

@@ -9,7 +9,7 @@ from ui import motion, theme
 
 SECTIONS = [('general', 'Genel'), ('dl', 'İndirme'), ('queue', 'Kuyruk'), ('ext', 'Tarayıcı eklentisi'),
             ('look', 'Görünüm'), ('update', 'Güncelleme'), ('backup', 'Yedek')]  # N6 (approved 9 Nov)
-TOGGLES = [('clip', 'Panodaki bağlantıyı yakala', 'Kopyaladığın bağlantı için küçük bir öneri çıkar.'),
+TOGGLES = [('clip', 'Panodaki bağlantıyı yakala', 'Kopyaladığın indirme bağlantısı için indirme penceresini açar.'),
            ('done_toast', 'Bitince bildir', 'Sağ altta kısa bir bildirim gösterir.'),
            ('donewin', 'Bitince Tamamlandı penceresini göster',
             '“Bir daha gösterme” ile kapatırsan buradan yeniden açabilirsin.')]
@@ -47,7 +47,7 @@ class Switch(QAbstractButton):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        track = QColor(theme.C['mint']) if self.isChecked() else QColor(theme.C['track'])
+        track = QColor(theme.C[self.property('tone') or 'mint']) if self.isChecked() else QColor(theme.C['track'])
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(track)
         p.drawRoundedRect(QRectF(self.rect()), 11, 11)

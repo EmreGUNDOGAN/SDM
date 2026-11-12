@@ -105,6 +105,9 @@ class EngineLink(QObject):
         self.history = []   # total MB/s per tick, for the queue page sparkline
         self.confirm_remove = None  # F1b N11: callable(id) asks before 'remove'; None removes the record at once
         self.notice = None          # N6: callable(title, text) for short notices (the shell's tray message)
+        self.locked = {}            # 2.0.5 Kara kutu: download id -> record (blackbox.json), kept by BlackBoxLink
+        self.on_blackbox = None     # 2.0.5: callable(id) for a download added with "Kara kutuya indir"
+        self.locked_scans = {}      # 2.0.5: download id -> running Kara kutu scan
         window.add_dialog.started.connect(lambda choice: self.add(choice, start=True))
         window.add_dialog.queued.connect(lambda choice: self.add(choice, start=False))
         window.queue.row_action.connect(self.act)
@@ -135,12 +138,24 @@ class EngineLink(QObject):
                 reply = self.add_command(self.curl.command(choice, folder, self.connections), start)
                 if reply.ok:self.curl.transferred()
                 return reply
+            blackbox = bool(choice.get('blackbox')) and engine is self.adapter
+            name = choice.get('name') or None
+            if blackbox:   # 2.0.5: written as <name>.karakutu from the start; the folder follows the real name
+                import blackbox as bb
+                from utils import download_folder_for, extract_filename_from_url
+                name = name or extract_filename_from_url(url)
+                if folder == self.folder:
+                    folder = str(download_folder_for(name, dict(self.adapter.settings, download_dir=self.folder)))
+                name = bb.locked_name(name)
             command = media_command(choice, folder) if engine is self.media else c.Add(
-                url=url, folder=folder, file_name=choice.get('name') or None, headers_ref=choice.get('headers_ref'),
+                url=url, folder=folder, file_name=name, headers_ref=choice.get('headers_ref'),
                 connections=self.connections, queue=choice.get('queue') or 'Ana kuyruk')
         except ValueError:
             return c.Reply(False, error_code=c.ErrorCode.INVALID_ARGUMENT)
-        return self.add_command(command, start)
+        reply = self.add_command(command, start)
+        if blackbox and reply.ok and self.on_blackbox:
+            self.on_blackbox(reply.download_id)
+        return reply
 
     def add_command(self, command, start):
         if isinstance(command, c.Add):
@@ -312,6 +327,13 @@ class EngineLink(QObject):
                               for engine in self.adapters() for v in engine.snapshot()]
         for it in items:
             it['added'] = self._added(it['id'])
+            record = self.locked.get(it['id'])
+            if record is not None:   # 2.0.5 Kara kutu: real name on screen, seconds left until deletion
+                import blackbox as bb
+                it['name'] = bb.real_name(it['name'])
+                it['fmt'] = os.path.splitext(it['name'])[1][1:].upper()
+                it['blackbox'] = bb.left_seconds(record)
+                it['blackbox_scan'] = it['id'] in self.locked_scans
         self.history = (self.history + [sum(i['speed'] for i in items)])[-20:]
         if not self.disk_running and (self.disk_folder != self.folder or time.monotonic()-self.disk_checked >= 5):
             self.disk_running = True

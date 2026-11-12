@@ -183,7 +183,7 @@ def settings_values(s):
     limit = min(LIMITS, key=lambda v: abs(v - mbs)) if mbs else 0
     return dict(par=max(1, min(8, int(s.get('max_simultaneous_downloads', 3)))),
                 conn=max(1, min(32, int(s.get('default_connections', 8)))), limit=limit,
-                clip=bool(s.get('clipboard_monitoring', True)), done_toast=bool(s.get('notifications_enabled', True)),
+                clip=bool(s.get('clipboard_monitoring', False)), done_toast=bool(s.get('notifications_enabled', True)),
                 verify=bool(s.get('verify_after_download', True)),
                 look=s.get('qt_look', 'dark'), anim=bool(s.get('animations', True)),
                 # N6

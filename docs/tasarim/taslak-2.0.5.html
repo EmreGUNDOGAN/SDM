@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SDM 2.0.5 taslak</title>
+<style>
+:root{--bg:#0B0E0D;--card:#121715;--card2:#171D1B;--pop:#1A2220;--line:#1F2724;--line2:#2E3834;--tx:#EEF2EF;--tx2:#C2CBC6;--tx3:#8C9892;--mint:#5FC395;--mint_tx:#7DD9AE;--coral:#E8614D;--coral_tx:#F08A78;--amber:#F2B84B;--acc:#6AA8FF;--acc_tx:#8DBBFF;--page:#060807}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--page:#060807}}
+:root[data-theme="dark"]{--page:#060807}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--tx);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:18px;margin:0 0 4px}.sub{color:var(--tx3);font-size:13px;margin:0 0 16px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
+.tab{background:var(--card);border:1px solid var(--line2);color:var(--tx2);border-radius:999px;padding:7px 14px;font:600 13px inherit;cursor:pointer;transition:background .18s,color .18s}
+.tab:hover{color:var(--tx)}.tab[aria-selected=true]{background:var(--mint);border-color:var(--mint);color:#06110C}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.pane{display:none}.pane.on{display:block;animation:in .22s ease-out}
+@keyframes in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.note{background:#101512;border:1px solid var(--line);border-radius:10px;padding:10px 14px;color:var(--tx2);font-size:13px;margin-bottom:14px}.note b{color:var(--tx)}
+.stage{position:relative;min-height:470px;border-radius:12px;border:1px solid var(--line2);overflow:hidden;background:radial-gradient(900px 400px at 30% 20%,#1d2b3a,#0d1218);display:flex;align-items:center;justify-content:center;padding:24px 12px}
+.btn{border:1px solid var(--line2);background:#18201C;color:var(--tx);border-radius:17px;padding:7px 15px;font:600 13px inherit;cursor:pointer;transition:background .15s,border-color .15s,transform .1s;display:inline-flex;gap:7px;align-items:center}
+.btn:hover{border-color:#4A5752;background:#1E2723}.btn:active{transform:scale(.97)}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#06101F}.btn.pri:hover{background:#82B6FF}
+.btn.danger{background:var(--coral);border-color:var(--coral);color:#1A0603}.btn.danger:hover{background:#F07462}
+.btn.ghost{background:transparent}.btn[disabled]{opacity:.45;cursor:not-allowed}
+.btn svg{width:14px;height:14px}
+.seg{display:inline-flex;background:var(--card);border:1px solid var(--line2);border-radius:999px;padding:3px;gap:2px;margin:0 0 12px}
+.seg button{all:unset;cursor:pointer;padding:5px 12px;border-radius:999px;font-size:12.5px;font-weight:600;color:var(--tx2);transition:background .15s,color .15s}
+.seg button[aria-pressed=true]{background:var(--tx);color:var(--bg)}
+.mono{font-family:Consolas,ui-monospace,monospace}
+/* window */
+.win{width:480px;max-width:100%;background:var(--pop);border:2px solid var(--mint);border-radius:16px;box-shadow:0 30px 80px rgba(0,0,0,.7);transition:border-color .3s,box-shadow .3s;animation:pop .28s cubic-bezier(.2,.9,.3,1.2)}
+@keyframes pop{from{opacity:0;transform:scale(.95)}}
+.win.amber{border-color:var(--amber);box-shadow:0 0 0 4px rgba(242,184,75,.12),0 30px 80px rgba(0,0,0,.7)}
+.win.coral{border-color:var(--coral);box-shadow:0 0 0 4px rgba(232,97,77,.14),0 30px 80px rgba(0,0,0,.7)}
+.wh{display:flex;gap:12px;align-items:center;padding:16px 16px 12px}
+.tile{width:46px;height:46px;border-radius:11px;display:grid;place-items:center;flex:none;transition:background .3s,border-color .3s}
+.tile svg{width:22px;height:22px}
+.tile.amber{background:rgba(242,184,75,.12);border:1px solid rgba(242,184,75,.45);color:var(--amber)}
+.tile.mint{background:rgba(95,195,149,.13);border:1px solid rgba(95,195,149,.45);color:var(--mint_tx)}
+.tile.coral{background:rgba(232,97,77,.13);border:1px solid rgba(232,97,77,.45);color:var(--coral_tx)}
+.cap{font:700 11px inherit;letter-spacing:.1em}.cap.amber{color:var(--amber)}.cap.mint{color:var(--mint_tx)}.cap.coral{color:var(--coral_tx)}
+.nm{font-size:16px;font-weight:700;word-break:break-all}.pth{font:12px Consolas,monospace;color:var(--tx3)}
+.x{margin-left:auto;align-self:flex-start;background:none;border:0;color:var(--tx3);width:30px;height:30px;border-radius:7px;cursor:pointer;display:grid;place-items:center}.x:hover{background:rgba(255,255,255,.07);color:var(--tx)}.x svg{width:16px;height:16px}
+.box{margin:0 16px 12px;border-radius:11px;padding:12px 14px;border:1px solid var(--line2);background:#121816}
+.box.amber{border-color:rgba(242,184,75,.4);background:rgba(242,184,75,.06)}
+.box.mint{border-color:rgba(95,195,149,.5);background:rgba(95,195,149,.07)}
+.box.coral{border-color:rgba(232,97,77,.5);background:rgba(232,97,77,.07)}
+.box b{display:block;margin-bottom:2px}.box small{color:var(--tx2);font-size:12.5px}
+.bar{height:6px;border-radius:3px;background:#232B28;margin-top:10px;overflow:hidden;position:relative}
+.bar i{position:absolute;inset:0;width:40%;border-radius:3px;background:linear-gradient(90deg,transparent,var(--acc),transparent);animation:sweep 1.3s ease-in-out infinite}
+@keyframes sweep{from{left:-40%}to{left:100%}}
+.timer{display:flex;align-items:center;gap:10px;margin:0 16px 12px;padding:9px 12px;border-radius:10px;background:#0F1412;border:1px solid var(--line);font-size:12.5px;color:var(--tx2)}
+.timer svg{width:16px;height:16px;color:var(--amber);flex:none}.timer b{color:var(--tx);font-family:Consolas,monospace;font-size:13px}
+.ft{display:flex;gap:8px;justify-content:flex-end;padding:0 16px 16px;flex-wrap:wrap}
+.lockhint{font-size:11.5px;color:var(--tx3);padding:0 16px 10px;text-align:right}
+.confirm{position:absolute;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;border-radius:12px}
+.confirm.on{display:flex;animation:in .18s ease-out}
+.confirm .win{width:360px;border-color:var(--coral)}
+/* add dialog snippet */
+.modal{width:560px;max-width:100%;background:var(--pop);border:2px solid var(--mint);border-radius:16px;padding:18px;box-shadow:0 0 0 4px rgba(95,195,149,.14),0 0 40px rgba(95,195,149,.16),0 28px 70px rgba(0,0,0,.85)}
+.field{height:40px;border-radius:10px;background:#0E1311;border:1px solid var(--line);display:flex;align-items:center;padding:0 12px;font:13px Consolas,monospace;color:var(--tx2);margin-bottom:12px;overflow:hidden;white-space:nowrap}
+.file{display:flex;gap:12px;align-items:center;background:var(--card2);border:1px solid var(--line);border-radius:11px;padding:10px 12px;margin-bottom:12px}
+.file .tile{width:40px;height:40px;background:rgba(106,168,255,.12);border:1px solid rgba(106,168,255,.4);color:var(--acc_tx);font:700 11px Consolas,monospace}
+.opt{display:flex;gap:12px;align-items:center;padding:10px 4px;border-top:1px solid var(--line)}
+.opt .t{flex:1}.opt .t b{display:block;font-size:13.5px}.opt .t small{color:var(--tx3);font-size:12px}
+.sw{width:40px;height:22px;border-radius:11px;background:#2A3430;border:0;position:relative;cursor:pointer;transition:background .2s;flex:none}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#C9D2CD;transition:left .2s,background .2s}
+.sw[aria-checked=true]{background:var(--amber)}.sw[aria-checked=true]::after{left:21px;background:#1A1405}
+.opt .ic{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;background:rgba(242,184,75,.1);color:var(--amber);flex:none}.opt .ic svg{width:16px;height:16px}
+.bbnote{max-height:0;overflow:hidden;transition:max-height .25s ease,opacity .25s;opacity:0;font-size:12px;color:var(--tx2);padding-left:46px}
+.bbnote.on{max-height:80px;opacity:1;padding-bottom:6px}
+/* real add dialog (file mode, as SDM 2.0.4 draws it) */
+.ad{width:720px;max-width:100%;background:var(--pop);border:2px solid var(--mint);border-radius:16px;padding:16px 22px 18px;box-shadow:0 0 0 4px rgba(95,195,149,.14),0 0 40px rgba(95,195,149,.16),0 28px 70px rgba(0,0,0,.85)}
+.adh{display:flex;align-items:center;justify-content:space-between;font-size:17px;font-weight:700;margin-bottom:8px}
+.lb{font-size:12.5px;font-weight:700;margin:4px 0 8px}
+.fld{height:38px;border-radius:10px;background:#141B19;border:1px solid var(--line);display:flex;align-items:center;padding:0 14px;font-size:13px;color:var(--tx);margin-bottom:14px;overflow:hidden;white-space:nowrap}
+.pv{display:flex;gap:14px;align-items:center;background:#161D1B;border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:14px}
+.pv b{display:block;font-size:14px;margin:6px 0}.pv small{display:block;color:var(--tx3);font-size:12px}
+.pvt{width:72px;height:72px;border-radius:12px;background:#233040;border:1px solid #33475C;color:var(--acc_tx);display:grid;place-items:center;align-content:center;gap:4px;font:700 11px inherit;position:relative;flex:none;transition:background .25s,border-color .25s,color .25s}
+.pvt svg{width:20px;height:20px}
+.pvt.amber{background:rgba(242,184,75,.1);border-color:rgba(242,184,75,.5);color:var(--amber)}
+.lk2{position:absolute;right:-6px;bottom:-6px;width:22px;height:22px;border-radius:50%;background:var(--amber);color:#1A1405;display:grid;place-items:center;transform:scale(0);transition:transform .25s cubic-bezier(.2,.9,.3,1.3)}
+.lk2 svg{width:12px;height:12px}.pvt.amber .lk2{transform:scale(1)}
+.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:6px}
+.facts div{background:#161D1B;border:1px solid var(--line);border-radius:10px;padding:8px 12px}.facts small{display:block;color:var(--tx3);font-size:11.5px}.facts b{font-size:14px}
+.orow{display:flex;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.orow .t{flex:1}.orow .t b{display:block;font-size:13.5px}.orow .t small{color:var(--tx3);font-size:12px}
+.new{font-size:10px;font-weight:700;letter-spacing:.06em;color:var(--amber);border:1px solid rgba(242,184,75,.5);border-radius:6px;padding:0 5px;margin-left:6px;vertical-align:2px}
+.btn.pill{background:#0E1311;border-color:#0E1311;border-radius:20px;padding:9px 14px}
+.btn.big{border-radius:20px;padding:11px 22px;font-size:14px}
+.btn.amberbtn{background:var(--amber);border-color:var(--amber);color:#1A1405}
+.adf{display:flex;gap:10px;align-items:center;border-top:1px solid var(--line);padding-top:14px;margin-top:4px}.adf small{flex:1;color:var(--tx3);font-size:11.5px}
+#bbrow .sw[aria-checked=false]{background:#1E2724}
+.bbnote{padding-left:0}
+@media(max-width:620px){.facts{grid-template-columns:1fr}.adf{flex-wrap:wrap}}
+/* row */
+.tbl{width:100%;max-width:900px;background:var(--card);border:1px solid var(--line2);border-radius:12px;overflow:hidden}
+.hd,.rw{display:grid;grid-template-columns:1fr 104px 90px 170px;gap:12px;padding:0 14px;align-items:center}
+.hd{height:38px;border-bottom:1px solid var(--line);font:700 11px inherit;letter-spacing:.06em;color:var(--tx3)}
+.rw{height:56px;border-bottom:1px solid var(--line);font-size:13px;transition:background .15s;cursor:pointer}.rw:hover{background:#151B19}
+.rw .n{display:flex;gap:10px;align-items:center;min-width:0}.rw .n b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}.rw small{color:var(--tx3)}
+.ft2{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;flex:none;font:700 10px Consolas,monospace;position:relative;background:var(--card2);border:1px solid var(--line);color:var(--tx3)}
+.ft2 .lk{position:absolute;right:-5px;bottom:-5px;width:16px;height:16px;border-radius:50%;background:var(--amber);color:#1A1405;display:grid;place-items:center}.ft2 .lk svg{width:10px;height:10px}
+.chip{font-size:11.5px;font-weight:700;border-radius:10px;padding:2px 9px;justify-self:start;display:inline-flex;gap:5px;align-items:center;white-space:nowrap}
+.chip.amber{border:1px solid rgba(242,184,75,.6);color:var(--amber);background:rgba(242,184,75,.08)}
+.chip.mint{border:1px solid var(--mint_tx);color:var(--mint_tx)}
+.chip.run{border:1px solid rgba(106,168,255,.6);color:var(--acc_tx)}
+.chip svg{width:11px;height:11px}
+@media(max-width:700px){.hd,.rw{grid-template-columns:1fr 150px}.hd>*:nth-child(2),.rw>*:nth-child(2),.hd>*:nth-child(3),.rw>*:nth-child(3){display:none}}
+/* remove */
+.choices{display:grid;gap:8px;margin:12px 0 14px}
+.ch{display:flex;gap:12px;align-items:flex-start;padding:11px 12px;border-radius:11px;border:1.5px solid var(--line2);background:#141A18;cursor:pointer;transition:border-color .15s,background .15s}
+.ch:hover{border-color:#4A5752}
+.ch .rd{width:18px;height:18px;border-radius:50%;border:2px solid #56645F;flex:none;margin-top:1px;display:grid;place-items:center;transition:border-color .15s}
+.ch .rd::after{content:"";width:8px;height:8px;border-radius:50%;background:transparent;transition:background .15s}
+.ch b{display:block;font-size:13.5px}.ch small{color:var(--tx3);font-size:12px}
+.ch[aria-checked=true]{border-color:var(--acc);background:rgba(106,168,255,.07)}.ch[aria-checked=true] .rd{border-color:var(--acc)}.ch[aria-checked=true] .rd::after{background:var(--acc)}
+.ch.del[aria-checked=true]{border-color:var(--coral);background:rgba(232,97,77,.08)}.ch.del[aria-checked=true] .rd{border-color:var(--coral)}.ch.del[aria-checked=true] .rd::after{background:var(--coral)}
+.ch[aria-disabled=true]{opacity:.45;cursor:not-allowed}
+.rmhead{font-size:16px;font-weight:700}.rmfile{display:flex;justify-content:space-between;gap:10px;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-top:10px;font:12.5px Consolas,monospace}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<symbol id="lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></symbol>
+<symbol id="ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></symbol>
+<symbol id="bad" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9.5 9.5l5 5M14.5 9.5l-5 5"/></symbol>
+<symbol id="q" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M12 8v5M12 16h.01"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 6h6l2 2h10v11H3z"/></symbol>
+<symbol id="redo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-3-6.2M20 4v5h-5"/></symbol>
+</svg>
+<div class="wrap">
+<h1>SDM 2.0.5 · taslak</h1>
+<p class="sub">Tıklanabilir taslak. Kara kutu penceresinde üstteki düğmelerle durumları değiştir.</p>
+<div class="tabs" role="tablist">
+<button class="tab" role="tab" aria-selected="true" data-p="p1">1 · Kara kutu seçeneği</button>
+<button class="tab" role="tab" aria-selected="false" data-p="p2">2 · Kara kutu penceresi</button>
+<button class="tab" role="tab" aria-selected="false" data-p="p3">3 · Listede kilitli dosya</button>
+<button class="tab" role="tab" aria-selected="false" data-p="p4">4 · Tek adımlı silme</button>
+</div>
+
+<section class="pane on" id="p1">
+<div class="note"><b>Bugünkü İndirme ekle penceresi (dosya).</b> Tek fark: Klasör'ün altına yeni satır <b>Kara kutuya indir</b>. Açınca dosya simgesine kilit gelir, ana düğme amber "Kara kutuya indir" olur. Varsayılan kapalı. Video/müzik/torrent'te bu satır yok.</div>
+<div class="stage"><div class="ad">
+<div class="adh"><span>İndirme ekle</span><button class="x" aria-label="Kapat"><svg><use href="#close"/></svg></button></div>
+<div class="lb">Bağlantı</div>
+<div class="fld">https://files.example.org/kurulum/oyun-yukleyici.exe</div>
+<div class="pv"><div class="pvt" id="pvt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></svg><span>EXE</span><span class="lk2" id="pvlk"><svg><use href="#lock"/></svg></span></div><div><small>Kaynak: files.example.org</small><b>oyun-yukleyici.exe</b><small>48 MB · sunucu parça parça indirmeye izin veriyor</small></div></div>
+<div class="lb">Dosya adı</div>
+<div class="fld">oyun-yukleyici.exe</div>
+<div class="facts"><div><small>Boyut</small><b class="mono">48 MB</b></div><div><small>Sürdürme</small><b style="color:var(--mint_tx)">Destekleniyor</b></div><div><small>Bağlantı</small><b class="mono">16</b></div></div>
+<div class="orow"><div class="t"><b>Klasör</b><small>D:\İndirilenler\Video</small></div><button class="btn pill">Değiştir</button></div>
+<div class="orow" id="bbrow"><div class="t"><b>Kara kutuya indir <span class="new">YENİ</span></b><small id="bbsmall">Taranana kadar açılamaz; taranmazsa 6 saatte kalıcı silinir.</small></div><button class="sw" role="switch" aria-checked="false" aria-label="Kara kutuya indir" id="bbsw"></button></div>
+<div class="bbnote" id="bbnote">İndirme bitince Kaspersky ile kendiliğinden taranır. Temiz çıkmadan dosya açılmaz; 6 saat içinde taranmazsa <b style="color:var(--tx)">kalıcı silinir</b>.</div>
+<div class="adf"><small>Enter hemen indir · Esc kapat</small><button class="btn pill">Sıraya ekle</button><button class="btn pri big" id="bbgo">⌄ Hemen indir</button></div>
+</div></div>
+</section>
+
+<section class="pane" id="p2">
+<div class="note"><b>İndirme bitince ortada açılır, tarama kendiliğinden başlar.</b> Tarama sürerken kapat düğmesi yok, Esc çalışmaz; tek çıkış <b>Vazgeç ve kalıcı sil</b> (bir kez daha sorar). Kenar rengi durumu söyler: amber kilitli, yeşil temiz, kırmızı tehdit.</div>
+<div class="seg" role="group" aria-label="Durum">
+<button aria-pressed="true" data-s="run">Taranıyor</button><button aria-pressed="false" data-s="clean">Temiz</button><button aria-pressed="false" data-s="threat">Tehdit</button><button aria-pressed="false" data-s="unsure">Emin olunamadı</button>
+</div>
+<div class="stage" id="bbstage"><div class="win amber" id="bbwin"></div>
+<div class="confirm" id="cf"><div class="win"><div class="wh"><div class="tile coral"><svg><use href="#trash"/></svg></div><div><div class="cap coral">KALICI SİLME</div><div class="nm" style="font-size:15px">Tarama durdurulsun ve dosya silinsin mi?</div></div></div>
+<div class="box" style="margin-top:0"><small>Dosya çöp kutusuna gitmez, geri alınamaz.</small></div>
+<div class="ft"><button class="btn ghost" id="cfno">Taramaya dön</button><button class="btn danger" id="cfyes">Kalıcı sil</button></div></div></div>
+</div>
+</section>
+
+<section class="pane" id="p3">
+<div class="note"><b>Kuyrukta.</b> Kilitli dosyanın simgesinde kilit, Durum'da amber <b>Kara kutu · kalan süre</b>. Satıra çift tıklamak dosyayı açmaz, Kara kutu penceresini açar. Temiz çıkınca normal satıra döner.</div>
+<div class="stage" style="min-height:300px"><div class="tbl">
+<div class="hd"><span>DOSYA</span><span>TARİH</span><span>BOYUT</span><span>DURUM</span></div>
+<div class="rw"><div class="n"><div class="ft2">EXE<span class="lk"><svg><use href="#lock"/></svg></span></div><div style="min-width:0"><b>oyun-yukleyici.exe</b><small>files.example.org</small></div></div><span class="mono" style="color:var(--tx2)">Bugün 14:20</span><span class="mono" style="color:var(--tx2)">48,2 MB</span><span class="chip amber"><svg><use href="#lock"/></svg>Kara kutu · <span id="rowt">5 sa 12 dk</span></span></div>
+<div class="rw"><div class="n"><div class="ft2">ZIP<span class="lk" style="background:var(--acc)"><svg><use href="#shield"/></svg></span></div><div style="min-width:0"><b>yama-paketi.zip</b><small>cdn.example.net</small></div></div><span class="mono" style="color:var(--tx2)">Bugün 13:05</span><span class="mono" style="color:var(--tx2)">212 MB</span><span class="chip run"><svg><use href="#shield"/></svg>Kara kutu · taranıyor</span></div>
+<div class="rw"><div class="n"><div class="ft2">PDF</div><div style="min-width:0"><b>kilavuz.pdf</b><small>docs.example.org</small></div></div><span class="mono" style="color:var(--tx2)">Dün 22:41</span><span class="mono" style="color:var(--tx2)">3,4 MB</span><span class="chip mint">Tamamlandı</span></div>
+</div></div>
+</section>
+
+<section class="pane" id="p4">
+<div class="note"><b>Tek adım.</b> Üç seçenekten biri seçilir, düğme seçime göre değişir. Varsayılan en güvenlisi; Enter dosyaya dokunmaz. Bitmemiş indirmede çöp kutusu seçeneği kapalıdır (yarım parçalar oraya gitmez).</div>
+<div class="seg" role="group" aria-label="Örnek"><button aria-pressed="true" data-f="1">Bitmiş dosya</button><button aria-pressed="false" data-f="0">Bitmemiş indirme</button></div>
+<div class="stage"><div class="win" style="border-color:var(--mint);padding:18px 18px 16px;width:500px">
+<div class="rmhead">İndirmeyi kaldır</div>
+<div class="rmfile"><span id="rmname">film-arsivi.mkv</span><span style="color:var(--tx3)">8,4 GB</span></div>
+<div class="choices" role="radiogroup" aria-label="Ne olsun?">
+<div class="ch" role="radio" aria-checked="true" tabindex="0" data-c="keep"><span class="rd"></span><div><b>Yalnız listeden kaldır</b><small>Dosya klasöründe kalır.</small></div></div>
+<div class="ch" role="radio" aria-checked="false" tabindex="-1" data-c="bin" id="chbin"><span class="rd"></span><div><b>Çöp kutusuna gönder</b><small id="binnote">Oradan geri alabilirsin. Çöp kutusuna sığmayacak kadar büyükse Windows önce sorar.</small></div></div>
+<div class="ch del" role="radio" aria-checked="false" tabindex="-1" data-c="del"><span class="rd"></span><div><b>Kalıcı olarak sil</b><small>Geri alınamaz.</small></div></div>
+</div>
+<div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn ghost">Vazgeç</button><button class="btn pri" id="rmgo">Listeden kaldır</button></div>
+</div></div>
+</section>
+</div>
+<script>
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.setAttribute('aria-selected',x===t));document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id===t.dataset.p))});
+const sw=document.getElementById('bbsw');sw.onclick=()=>{const on=sw.getAttribute('aria-checked')!=='true';sw.setAttribute('aria-checked',on);document.getElementById('bbnote').classList.toggle('on',on);const g=document.getElementById('bbgo');g.textContent=on?'⌄ Kara kutuya indir':'⌄ Hemen indir';g.classList.toggle('pri',!on);g.classList.toggle('amberbtn',on);document.getElementById('pvt').classList.toggle('amber',on)};
+let left=6*3600-48,state='run';
+const fmt=s=>{const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return h+':'+String(m).padStart(2,'0')+':'+String(x).padStart(2,'0')};
+const icon=id=>'<svg><use href="#'+id+'"/></svg>';
+const head=(tone,ic,cap)=>'<div class="wh"><div class="tile '+tone+'">'+icon(ic)+'</div><div style="min-width:0"><div class="cap '+tone+'">'+cap+'</div><div class="nm">oyun-yukleyici.exe</div><div class="pth">İndirilenler › oyun-yukleyici.exe'+(state==='clean'?'':'.karakutu')+'</div></div>';
+const timer='<div class="timer">'+icon('clock')+'<span>Taranmazsa kalıcı silinir: <b id="tm">'+fmt(left)+'</b></span></div>';
+function draw(){const w=document.getElementById('bbwin');let h='';
+if(state==='run'){w.className='win amber';h=head('amber','lock','KARA KUTU · KİLİTLİ')+'</div><div class="box amber"><b>Kaspersky ile taranıyor…</b><small>Tarama bitmeden dosya açılamaz ve bu pencere kapanmaz.</small><div class="bar"><i></i></div></div>'+timer+'<div class="ft"><button class="btn ghost" id="abort">'+icon('trash')+'Vazgeç ve kalıcı sil</button></div><div class="lockhint">Kapat düğmesi tarama bitince gelir</div>';}
+if(state==='clean'){w.className='win';h=head('mint','ok','KARA KUTU · TEMİZ')+'<button class="x" aria-label="Kapat">'+icon('close')+'</button></div><div class="box mint"><b>Tehdit bulunmadı</b><small>Kilit kalktı; dosya gerçek adına döndü ve açılabilir.</small></div><div class="ft"><button class="btn ghost">'+icon('folder')+'Klasörde göster</button><button class="btn pri">Aç</button></div>';}
+if(state==='threat'){w.className='win coral';h=head('coral','bad','KARA KUTU · TEHDİT')+'<button class="x" aria-label="Kapat">'+icon('close')+'</button></div><div class="box coral"><b>Tehdit bulundu — dosya kalıcı silindi</b><small>Ayrıntı Kaspersky raporunda. Bilgisayarında bu dosyadan iz kalmadı.</small></div><div class="ft"><button class="btn">Kapat</button></div>';}
+if(state==='unsure'){w.className='win amber';h=head('amber','q','KARA KUTU · KİLİTLİ')+'<button class="x" aria-label="Kapat">'+icon('close')+'</button></div><div class="box amber"><b>Tarama sonucu doğrulanamadı</b><small>Dosya temiz sayılmadı, kilitli kalıyor. Kaspersky açık mı kontrol edip tekrar tara.</small></div>'+timer+'<div class="ft"><button class="btn ghost">'+icon('trash')+'Şimdi sil</button><button class="btn pri">'+icon('redo')+'Tekrar tara</button></div>';}
+w.innerHTML=h;const a=document.getElementById('abort');if(a)a.onclick=()=>document.getElementById('cf').classList.add('on');w.style.animation='none';w.offsetHeight;w.style.animation='';}
+document.getElementById('cfno').onclick=()=>document.getElementById('cf').classList.remove('on');
+document.getElementById('cfyes').onclick=()=>{document.getElementById('cf').classList.remove('on');state='threat';setSeg('threat');draw();document.querySelector('#bbwin .box b').textContent='Vazgeçildi — dosya kalıcı silindi';document.querySelector('#bbwin .box small').textContent='Tarama durduruldu.';document.querySelector('#bbwin .cap').textContent='KARA KUTU · SİLİNDİ'};
+function setSeg(s){document.querySelectorAll('#p2 .seg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.s===s))}
+document.querySelectorAll('#p2 .seg button').forEach(b=>b.onclick=()=>{state=b.dataset.s;setSeg(state);draw()});
+setInterval(()=>{left=Math.max(0,left-1);const t=document.getElementById('tm');if(t)t.textContent=fmt(left);document.getElementById('rowt').textContent=Math.floor(left/3600)+' sa '+Math.floor(left%3600/60)+' dk'},1000);
+draw();
+let finished=true;const go=document.getElementById('rmgo');
+function pick(c){document.querySelectorAll('.ch').forEach(x=>{const on=x===c;x.setAttribute('aria-checked',on);x.tabIndex=on?0:-1});const k=c.dataset.c;go.className='btn '+(k==='del'?'danger':k==='bin'?'':'pri');go.textContent=k==='keep'?'Listeden kaldır':k==='bin'?'Çöp kutusuna gönder':'Kalıcı olarak sil'}
+document.querySelectorAll('.ch').forEach(c=>{c.onclick=()=>{if(c.getAttribute('aria-disabled')!=='true')pick(c)};c.onkeydown=e=>{const all=[...document.querySelectorAll('.ch')].filter(x=>x.getAttribute('aria-disabled')!=='true');let i=all.indexOf(c);if(e.key==='ArrowDown'||e.key==='ArrowRight'){i=(i+1)%all.length}else if(e.key==='ArrowUp'||e.key==='ArrowLeft'){i=(i-1+all.length)%all.length}else return;e.preventDefault();pick(all[i]);all[i].focus()}});
+document.querySelectorAll('#p4 .seg button').forEach(b=>b.onclick=()=>{finished=b.dataset.f==='1';document.querySelectorAll('#p4 .seg button').forEach(x=>x.setAttribute('aria-pressed',x===b));const bin=document.getElementById('chbin');bin.setAttribute('aria-disabled',!finished);document.getElementById('binnote').textContent=finished?'Oradan geri alabilirsin. Çöp kutusuna sığmayacak kadar büyükse Windows önce sorar.':'Bitmemiş indirmenin yarım parçaları çöp kutusuna gitmez.';document.getElementById('rmname').textContent=finished?'film-arsivi.mkv':'film-arsivi.mkv · %42';if(!finished&&bin.getAttribute('aria-checked')==='true')pick(document.querySelector('.ch[data-c=keep]'));document.querySelector('.ch.del small').textContent=finished?'Geri alınamaz.':'Yarım parçalar da silinir. Geri alınamaz.'});
+</script>
+</body>
+</html>
