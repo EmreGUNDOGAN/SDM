@@ -11,7 +11,7 @@ Ayrıntı: [2.0.5_IS_TANIMLARI.md](2.0.5_IS_TANIMLARI.md). Taslak `docs/tasarim/
 - [x] Sürüm 2.0.5 (app_version/eklenti/paket + RELEASE-NOTES-2.0.5.md) bu PR'da; `test_clipboard_default` verify/release listelerine eklendi.
 - [x] Yerel test 12 Kas: birim paketi 390 test (yalnız libtorrent/ffmpeg eksikliği hataları), tüm `test_ui_qt_*` ayrı profillerde (yalnız libtorrent/ffmpeg), `test_source_desktop` build profilinde OK, manifest 427 dosya.
   DİKKAT: `test_source_desktop.py` SDM_DATA_DIR olmadan çalıştırılırsa gerçek `~/.sdm` içinde `desktop-0` açar — 12 Kas'ta bir kez oldu, main.py reddetti, yalnız oluşan klasör silindi. Her zaman `SDM_DATA_DIR=<repo>/build/...` ile çalıştır.
-- [ ] Kullanıcı commit/PR → Verify → birleşme → release.yml → SDM-Updates (Claude bitirir).
+- [x] 12 Kas yayımlandı: PR #72 (369a366) Verify 43232905465 geçti, main ce52468, release run 43234668510, özel v2.0.5, herkese açık SDM-Updates v2.0.5 Latest; hesapsız indirme SHA eşleşti, 2.0.4→2.0.5 güncelleme seçimi doğrulandı. Kullanıcı kurup deneyecek.
 
 ## ▶ 2.0.4 (11-12 Kas; dal `claude/2.0.4`, klasör `SDM-2.0.4`, taban main ea02d40) — kullanıcı: taslak A4+B+C onaylı, iş ağırlığı orta-yüksek onaylı; sürüm numarası/app_version açık
 Taslak https://claude.ai/artifact/9oTSCyJdpwt1AJHApPyBE5 (`docs/tasarim/taslak-2.0.4.html`).
