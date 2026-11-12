@@ -1,5 +1,16 @@
 # Claude ilerleme — SDM
 
+## ▶ 2.0.4 (11-12 Kas; dal `claude/2.0.4`, klasör `SDM-2.0.4`, taban main ea02d40) — kullanıcı: taslak A4+B+C onaylı, iş ağırlığı orta-yüksek onaylı; sürüm numarası/app_version açık
+Taslak https://claude.ai/artifact/9oTSCyJdpwt1AJHApPyBE5 (`docs/tasarim/taslak-2.0.4.html`).
+- [x] A4 çerçeve: `ui/theme.py` yeni `pop` yüzeyi, `#doneWin` ve `#modal` 2px mint kenar, scrim %72; `add_dialog` mint parıltı (`QGraphicsDropShadowEffect`). Ayrı pencerelerde (doneWin üst düzey) gölge/parıltı yok, yalnız kenar (Qt kısıtı).
+- [x] B Tarih sütunu: `ui/row_menu.COLUMNS` + `queue_page` (COLS, `fmt_added`, Türkçe büyük harf `lbl`), `list_controls` 'date' (ilk tık yeniden eskiye), `engine_link._added` (`date_added` bir kez okunur). Sıralama seçimi oturum boyu; diske yazılmıyor. Test `test_ui_qt_date_column.py`.
+- [x] C Teslim edildi: `row_link` ortada açar, `done_position` hatırlar (`utils`/`preferences`), `DoneWindow.present(auto_close=False)` kendiliğinden kapanmaz, "Açık kalsın" gizli, sürüklenir (`moved`). HUD konumu zaten hatırlanıyordu. Test `test_ui_qt_rows`.
+- [x] Sağ panel: `detail_drawer.open_over` görünürken kaydırmayı tekrar oynatmaz. Test `test_ui_qt_drawer`.
+- [x] Virüs taraması: C ile çözüldü (pencere kendiliğinden kapanmaz).
+- [x] Görseli kopyala: `app_shell._clipboard` panoda görsel varsa yok sayar. Test `test_ui_qt_shell` (sahte pano).
+- [x] Güncelleme: `update_handoff` 20 sn sonra yalnız eski PID'i `Stop-Process -Force` (+10 sn), sonra kurar ve SDM'yi açar; `app_shell.exit_watchdog` (main.py girişi `SDM_EXIT_WATCHDOG=1`) çıkıştan 15 sn sonra `os._exit(0)`. Test `test_update_handoff_live` (+asılı süreç durumu).
+- [ ] Tam yerel test (unittest grupları + run_ui_checks) → manifest → kullanıcı commit/PR → Verify → GPT/kullanıcı sürüm.
+
 ## ▶ 2.0.2 (9 Kas, kullanıcı onayı; dal `claude/2.0.2-torrent`, klasör `SDM-2.0.2`; tasarımlar artifact YME2HiqJyEZjYBK1nSHurE + G7cyVSFsuymkdgMWLypFWn onaylı)
 - [x] Torrent gönderme sınırı: `torrent_engine.py` sabit 16 KB/s kalktı, `torrent_upload_kbs` (varsayılan 0 = sınırsız, `utils`/`preferences` doğrular).
   Ölçüm (GPT, 153 eş): 0,24 → 35,26 MiB/s. Bu işte yerelde libtorrent yok → motor testi atlanır, CI'da koşar.

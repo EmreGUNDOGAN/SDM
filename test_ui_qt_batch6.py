@@ -47,7 +47,8 @@ def main():
     q._picked(3, 'down')
     assert order() == [1, 3, 2]
     q._toggle_column('Hız', False)
-    assert not q.header.cells[4].isVisibleTo(q.header) and not q.rows[1].cells[4].isVisibleTo(q.rows[1])
+    # 2.0.4: Tarih sits after Dosya, so Hız is grid cell 5.
+    assert not q.header.cells[5].isVisibleTo(q.header) and not q.rows[1].cells[5].isVisibleTo(q.rows[1])
     q._toggle_column('Hız', True)
     q.show()
     digest = '9f2c4e1a7b03d85c6e2f1a9b4c7d0e3f5a8b2c6d9e1f4a7b0c3d6e9f2a5b8c1d'

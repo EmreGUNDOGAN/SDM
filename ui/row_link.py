@@ -8,7 +8,7 @@ import threading
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QKeySequence, QShortcut
 
 import antivirus
@@ -238,10 +238,22 @@ class RowLink(QObject):
         win.reveal.connect(lambda: subprocess.Popen(['explorer', '/select,', os.path.normpath(event.path)]))
         win.hide_next_changed.connect(self._popup_pref)
         win.closed.connect(lambda: setattr(self, 'done', None))
-        screen = QGuiApplication.primaryScreen().availableGeometry()
+        win.moved.connect(self._done_moved)
         win.adjustSize()
-        win.move(screen.right() - win.width() - 20, screen.bottom() - win.height() - 20)
-        win.present()
+        # 2.0.4 (taslak C): centred and prominent; a dragged window opens where it was left.
+        spot = self.settings.get('done_position') or []
+        if len(spot) == 2 and QGuiApplication.screenAt(QPoint(*spot)) is not None:
+            win.move(*spot)
+        else:
+            screen = QGuiApplication.primaryScreen().availableGeometry()
+            win.move(screen.center().x() - win.width() // 2, screen.center().y() - win.height() // 2)
+        win.present(countdown=False, auto_close=False)
+
+    def _done_moved(self, x, y):
+        from utils import save_settings
+        updated = dict(self.settings, done_position=[x, y])
+        if save_settings(updated):
+            self.settings.update(updated)
 
     def _scan_worker(self, win, path):
         self.scanned.emit(win, *antivirus.scan(path))

@@ -243,6 +243,7 @@ class Indet(QWidget):
 
 
 class DoneWindow(QFrame):
+    moved = Signal(int, int)  # 2.0.4: dragged by the user; the caller remembers the spot
     open_file = Signal()
     reveal = Signal()
     scan_requested = Signal()
@@ -259,6 +260,8 @@ class DoneWindow(QFrame):
         self.setFixedWidth(540)
         self.pinned = self.hovered = False
         self.scan = 'idle'
+        self.auto = True      # 2.0.4: the centred window never closes by itself (present(auto_close=False))
+        self._grab = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -409,14 +412,14 @@ class DoneWindow(QFrame):
 
     # ---- countdown ----
     def held(self):
-        return self.pinned or self.hovered or self.scan == 'scanning'
+        return not self.auto or self.pinned or self.hovered or self.scan == 'scanning'
 
     def _refresh_hold(self):
         h = self.held()
         self.close_btn.held = h
         self.close_btn.setToolTip('Kapat' if h else f'Kapat · {int(self.close_btn.left + 0.99)} sn sonra kendiliğinden')
         self.close_btn.update()
-        if h and self.isVisible():
+        if h and self.isVisible() and self.auto:
             self.hold_hint.setText('Açık kalacak' if self.pinned else
                                    'Tarama bitene dek açık' if self.scan == 'scanning' else 'Duraklatıldı')
             self.hold_hint.adjustSize()
@@ -481,7 +484,12 @@ class DoneWindow(QFrame):
         self.indet.setGeometry(0, self.card.height() - 2, self.card.width(), 2)
 
     # ---- show / hide ----
-    def present(self, countdown=True):
+    def present(self, countdown=True, auto_close=True):
+        self.auto = auto_close
+        self.pin.setVisible(auto_close)   # "Açık kalsın" means nothing when it never closes by itself
+        if not auto_close:
+            self.close_btn.left = 0.0    # no emptying ring: a plain close button
+            self._refresh_hold()
         self.show()
         self.tile.play()
         self.stripe.play()
@@ -490,6 +498,23 @@ class DoneWindow(QFrame):
         self.indet.setGeometry(0, self.card.height() - 2, self.card.width(), 2)
         if countdown:
             self._tick.start()
+
+    # ---- drag (2.0.4): grab any empty spot; buttons keep their own clicks ----
+    def mousePressEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._grab = e.globalPosition().toPoint() - self.pos()
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self._grab is not None:
+            self.move(e.globalPosition().toPoint() - self._grab)
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if self._grab is not None:
+            self._grab = None
+            self.moved.emit(self.x(), self.y())
+        super().mouseReleaseEvent(e)
 
     def close_window(self):
         self._tick.stop()

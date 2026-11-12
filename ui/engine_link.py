@@ -296,9 +296,22 @@ class EngineLink(QObject):
                 self.notice('Kaldırılamadı', event.message)
         self.refresh()
 
+    def _added(self, did):
+        """2.0.4 Tarih sütunu: date_added read once per download (rows refresh every 200 ms)."""
+        cache = self.__dict__.setdefault('added_cache', {})
+        if did not in cache:
+            try:
+                row = self.adapter.database.get_download(did)
+            except Exception:
+                row = None
+            cache[did] = (row or {}).get('date_added')
+        return cache[did]
+
     def refresh(self):
         self.items = items = [item(v, self.speeds.get(v.download_id, 0.0), engine is self.media)
                               for engine in self.adapters() for v in engine.snapshot()]
+        for it in items:
+            it['added'] = self._added(it['id'])
         self.history = (self.history + [sum(i['speed'] for i in items)])[-20:]
         if not self.disk_running and (self.disk_folder != self.folder or time.monotonic()-self.disk_checked >= 5):
             self.disk_running = True

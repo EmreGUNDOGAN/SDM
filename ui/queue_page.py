@@ -17,7 +17,7 @@ ALL_QUEUES = 'Tüm kuyruklar'
 LIMITS = [(0, 'Sınırsız'), (10, '10'), (5, '5'), (2, '2 MB/sn')]
 # board 3b grid; None = flexible name column. Size is 124 not 112: the browser lets "1.12 GB / 1.80 GB"
 # overflow into the 12 px gap, Qt clips it, so the column carries that overflow itself.
-COLS = (28, None, 150, 124, 74, 58, 92, 72)
+COLS = (28, None, 104, 150, 124, 74, 58, 92, 72)  # 2.0.4: Tarih after Dosya
 TORRENT_COLS = (28, None, 150, 124, 92, 92, 62, 58, 92, 72)
 LINE_MIBS = 25.0  # board 3b: ring = total / 25 MB/s (line capacity; a setting later)
 DEFAULT_SETTINGS = dict(par=2, conn=16, limit=0, clip=True, done_toast=True, verify=True,
@@ -51,8 +51,24 @@ def row_actions(state: str) -> list:
     return first.get(state, []) + ['remove']
 
 
+def fmt_added(stamp) -> str:
+    """'2026-11-12 14:20:05' -> 'Bugün 14:20' / 'Dün 22:41' / '8 Kas' (2.0.4 Tarih sütunu)."""
+    import datetime as dt
+    try:
+        when = dt.datetime.strptime(str(stamp)[:19], '%Y-%m-%d %H:%M:%S')
+    except ValueError:
+        return '—'
+    days = (dt.date.today() - when.date()).days
+    if days == 0:
+        return f'Bugün {when:%H:%M}'
+    if days == 1:
+        return f'Dün {when:%H:%M}'
+    month = ('Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara')[when.month - 1]
+    return f'{when.day} {month}' + ('' if when.year == dt.date.today().year else f' {when.year}')
+
+
 def lbl(text: str) -> QLabel:
-    w = QLabel(text.upper())
+    w = QLabel(text.replace('i', 'İ').upper())   # Turkish capitals: Tarih -> TARİH, İndirme -> İNDİRME
     w.setProperty('role', 'lbl')
     return w
 
@@ -139,6 +155,7 @@ class QueueRow(QFrame):
         pl.addWidget(self.bar)
         pl.addWidget(self.pct)
         pl.addStretch(1)
+        self.date = mono_label(12, color='tx2')   # 2.0.4 taslak B: when it was added
         self.size = mono_label(12, color='tx2')
         self.speed = mono_label(12, color='tx2')
         self.eta = mono_label(12, color='tx2')
@@ -157,6 +174,8 @@ class QueueRow(QFrame):
         if torrent:
             self.upload, self.peers = mono_label(12, color='tx2'), mono_label(12, color='tx2')
             self.cells[5:5] = [self.upload, self.peers]
+        else:
+            self.cells[2:2] = [self.date]
         grid_row(self.cells, self, TORRENT_COLS if torrent else COLS)
         self._shown_actions = None
         self.state = None
@@ -202,6 +221,9 @@ class QueueRow(QFrame):
             self.upload.setText(f'{upload/1e6:.1f} MB/sn' if upload >= 1e6 else f'{upload/1000:.0f} KB/sn' if upload else '—')
             self.peers.setText(f"{it.get('peers', 0)} / {it.get('peers_known', 0)}")
         self.eta.setText(fmt_time((it['size'] - it['done']) / speed) if st == 'down' and speed else '—')
+        if not self.torrent:
+            self.date.setText(fmt_added(it.get('added')))
+            self.date.setToolTip(it.get('added') or '')
         col = theme.C[CHIP_COLOR[st]]
         meta = self.torrent and it['name'].startswith('Torrent ·')
         self.chip.setText('Durduruldu' if it.get('stopped') else 'Bilgi alınıyor' if meta else it.get('chip') or CHIP[st])
@@ -228,7 +250,7 @@ class HeaderRow(QFrame):
         self.columns_btn = icon_button('columns', 'Sütunları seç', 28, 14)  # N1 column chooser
         tl.addWidget(self.columns_btn)
         titles = ('Torrent', 'İlerleme', 'Boyut', '↓ İndirme', '↑ Gönderme', 'Eşler', 'Kalan', 'Durum') if torrent else (
-            'Dosya', 'İlerleme', 'Boyut', 'Hız', 'Kalan', 'Durum')
+            'Dosya', 'Tarih', 'İlerleme', 'Boyut', 'Hız', 'Kalan', 'Durum')
         self.cells = [QWidget()] + [lbl(t) for t in titles] + [tail]
         grid_row(self.cells, self, TORRENT_COLS if torrent else COLS)
 

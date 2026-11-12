@@ -68,4 +68,5 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
+    os.environ['SDM_EXIT_WATCHDOG'] = '1'  # 2.0.4: quitting always ends this process (updates reopen SDM)
     sys.exit(main())

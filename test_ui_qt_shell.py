@@ -173,6 +173,23 @@ class ShellTests(unittest.TestCase):
         self.app.processEvents()
         self.assertFalse(dialog.isVisible())
 
+    def test_copy_image_is_not_a_download_request(self):
+        # 2.0.4: right-click "Copy image" puts the picture and its address on the clipboard.
+        from types import SimpleNamespace
+        dialog = self.window.add_dialog
+        def board(image):
+            return SimpleNamespace(mimeData=lambda: SimpleNamespace(hasImage=lambda: image),
+                                   text=lambda: 'https://cdn.example.org/photo.jpg')
+        with patch('ui.app_shell.QGuiApplication.clipboard', lambda: board(True)):
+            self.shell._clipboard()
+        self.app.processEvents()
+        self.assertFalse(dialog.isVisible())
+        self.settings['monitored_extensions'] = ['jpg']
+        with patch('ui.app_shell.QGuiApplication.clipboard', lambda: board(False)):
+            self.shell._clipboard()   # the same address copied as text is still a link
+        self.spin(dialog.isVisible)
+        dialog.close_dialog()
+
     def test_browser_video_waits_on_the_dialog_and_gets_one_decision(self):
         dialog = self.window.add_dialog
         first = self.bridge.put(kind='video', url='https://www.youtube.com/watch?v=a', height=720, audio=False)
