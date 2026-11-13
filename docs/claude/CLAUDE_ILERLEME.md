@@ -1,5 +1,11 @@
 # Claude ilerleme — SDM
 
+## ▶ Açık konular (13 Kas 2026, devir)
+- [ ] **SDM-Updates herkese açık:** kullanıcı 13 Kas'ta öğrendi (setup bağlantıyı bilen herkesçe indirilebilir; kaynak/sır yok). Seçenekler sunuldu: A böyle kalsın (öneri), B depoyu gizle (güncelleyici token ister, Ayarlar'da token alanı yok → yeni sürüm gerekir), C paketteki Python kodunu karartma. **Karar bekleniyor.**
+- [ ] **Kara kutu görünmüyor sorusu:** kullanıcı 2.0.5'te "kara kutu indirme neden yok?" dedi. Seçenek bilerek yalnız düz dosya indirmede (video/müzik/torrent yok; dosya bilgisi gelince Klasör altında). Kullanıcıdan ne indirdiği/ekran görüntüsü istendi — **cevap yok**. Öneri: video/müzik için Kara kutu sonraki sürüm.
+- Kız arkadaşı için kurulum: herkese açık `SDM-Updates/releases/latest` bağlantısı verildi (gizli depoya kimse eklenmez).
+- 2.0.5 yayında ve kullanıcı "sorunsuz" dedi (13 Kas).
+
 ## ▶ 2.0.5 (12 Kas; dal `claude/2.0.5`, klasör `SDM-2.0.5`, taban main 1725694) — kullanıcı: sürüm 2.0.5, iş ağırlığı orta, kapsam 6 işin hepsi onaylı
 Ayrıntı: [2.0.5_IS_TANIMLARI.md](2.0.5_IS_TANIMLARI.md). Taslak `docs/tasarim/taslak-2.0.5.html` (https://claude.ai/artifact/6EWpf3P7s336Vj27EXjqh4) — **12 Kas: kullanıcı sekme 1-4 onayladı.** Ek kilitler onaylı: NTFS çalıştırma yasağı (Everyone deny X) + Mark of the Web (ZoneId=3).
 - [x] 1 Kara kutu: `blackbox.py` (kayıt `blackbox.json`, `lock` = Zone.Identifier ZoneId=3 + `icacls /deny *S-1-1-0:(X)`, `release`, `destroy`, 6 sa), `engine_adapter.rename_finished`, `ui/blackbox_window.py` (taranırken kapanmaz; vazgeç onayı pencere içinde), `ui/blackbox_link.py` (RowLink.on_finished önce sorar; 60 sn süpürme; açılışta yeniden tarama), `engine_link.add` (`.karakutu` adı, klasör gerçek ada göre), `add_dialog` amber satır + kilit rozeti, kuyrukta kilit rozeti + "Kara kutu"/"Taranıyor" çipi; kalan süre Kalan sütununda (Durum sütunu dar, taslaktan küçük sapma). Gerçek Windows denemesi: kilitli/yeniden adlandırılmış exe çalışmadı (WinError 5), serbest bırakınca çalıştı, MOTW korundu. Test `test_ui_qt_blackbox.py` (gerçek yerel indirme, sahte tarayıcı).
