@@ -48,7 +48,7 @@ def prepare_inno():
 
 def main():
     TOOLS.mkdir(exist_ok=True);CACHE.mkdir(exist_ok=True)
-    ffmpeg=fetch('https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip','ffmpeg.zip','60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba')
+    ffmpeg=fetch('https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip','ffmpeg.zip','60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba')
     with zipfile.ZipFile(ffmpeg) as archive:
         for name in ['ffmpeg.exe','ffprobe.exe','LICENSE','README.txt']:
             entry=next(p for p in archive.namelist() if p.endswith('/'+name))
