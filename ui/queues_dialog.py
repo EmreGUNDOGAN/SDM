@@ -10,11 +10,10 @@ from queue_rules import default_queue
 from ui import motion, theme
 from ui.add_dialog import option_row
 from ui.schedule_dialog import summary
-from ui.settings_page import segmented
+from ui.limits import LimitChoice
 from ui.widgets import icon_pixmap
 
 MAIN = 'Ana kuyruk'
-SPEEDS = [(0, 'Sınırsız'), (5, '5'), (2, '2'), (1, '1 MB/sn')]  # MB/s; stored as speed_limit_kbs = MB * 1000
 
 
 def plan_line(q):
@@ -85,9 +84,10 @@ class QueuesDialog(QFrame):
         row = option_row('Aynı anda indirme', 'Bu kuyruktan en çok kaç dosya birlikte iner.', box)
         row.setObjectName('plainRow')
         r.addWidget(row)
-        seg, self.speed_buttons = segmented(SPEEDS, self._speed)
-        seg.setAccessibleName('Kuyruk hız sınırı')
-        row = option_row('Kuyruk hız sınırı', 'Bu kuyruğun toplamı; genel sınır ayrıca geçerli.', seg)
+        self.speed = LimitChoice()  # 2.0.6: the shared Sınırsız · 10 · 5 · 2 MB/sn · Özel list
+        self.speed.seg.setAccessibleName('Kuyruk hız sınırı')
+        self.speed.picked.connect(self._speed)
+        row = option_row('Kuyruk hız sınırı', 'Bu kuyruğun toplamı; genel sınır ayrıca geçerli.', self.speed.seg)
         row.setObjectName('plainRow')
         r.addWidget(row)
         plan = QFrame()
@@ -158,9 +158,7 @@ class QueuesDialog(QFrame):
         self.name.setText(q['name'])
         self.name.setReadOnly(self.sel == 0)  # Ana kuyruk keeps its name: new downloads land there
         self.limit.setText(str(q['limit']))
-        mb = q.get('speed_limit_kbs', 0) // 1000
-        for v, b in self.speed_buttons.items():
-            b.setChecked(v == mb)
+        self.speed.set(round(q.get('speed_limit_kbs', 0) / 1000, 1))  # stored as speed_limit_kbs = MB * 1000
         self.plan.setText(plan_line(q))
         n = self._count(self.sel)
         self.delete.setEnabled(self.sel != 0)
@@ -177,7 +175,7 @@ class QueuesDialog(QFrame):
         self.limit.setText(str(q['limit']))
 
     def _speed(self, mb):
-        self.queues[self.sel]['speed_limit_kbs'] = mb * 1000
+        self.queues[self.sel]['speed_limit_kbs'] = round(mb * 1000)
 
     def add_queue(self):
         names = {q['name'] for q in self.queues}

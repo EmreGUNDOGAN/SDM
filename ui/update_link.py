@@ -22,8 +22,11 @@ def note_lines(body, limit=5):
     return [line for line in lines if line][:limit] or ['Sürüm notu yok.']
 
 
-def notes_url(version):
-    from updater import API
+def notes_url(version, private=False):
+    from updater import API, PRIVATE_API, PRIVATE_TAG
+    if private:  # 2.0.6: the shared private repository's tag; the page opens for the signed-in owner only
+        return PRIVATE_API.replace('api.github.com/repos/', 'github.com/') + '/releases/tag/' + quote(
+            PRIVATE_TAG + version.lstrip('v'), safe='')
     return API.replace('api.github.com/repos/', 'github.com/') + '/releases/tag/' + quote(version, safe='')
 
 
@@ -33,6 +36,7 @@ class UpdateLink(QObject):
     ready = Signal(object)           # verified setup path
     failed = Signal(str)
     checked = Signal(str)            # N6 "Güncellemeyi denetle": the result line, only for a check the user asked for
+    key_checked = Signal(str, object, str)  # 2.0.6 Sına: state ('ok' / 'bad'), days left, message
 
     def __init__(self, window, link, shell, settings):
         super().__init__(window)
@@ -42,6 +46,10 @@ class UpdateLink(QObject):
         self.loaded.connect(lambda got, total: self.dialog and self.dialog.set_phase(1, got / total if total else 0))
         self.ready.connect(self._ready)
         self.failed.connect(self._failed)
+        pages = getattr(window, 'pages', None)
+        if pages is not None:  # 2.0.6 Ayarlar › Güncelleme anahtarı
+            self.key_checked.connect(pages._key_checked)
+            window.settings.show_key('saved' if self.has_key() else 'none')
         from update_handoff import read_result
         result = read_result()
         if result:
@@ -50,22 +58,53 @@ class UpdateLink(QObject):
         if settings.get('update_check_on_start'):
             QTimer.singleShot(CHECK_DELAY_MS, self.check)
 
+    # ---- 2.0.6 update key ----
+    def has_key(self):
+        from updater import load_token
+        try:
+            return bool(load_token())
+        except Exception:
+            return False
+
+    def test_key(self, text):
+        """Save a pasted key (DPAPI), then try it in the background; '' tries the saved one."""
+        from updater import UpdateError, save_token
+        if text:
+            try:
+                save_token(text)
+            except UpdateError as error:
+                return self.key_checked.emit('bad', None, str(error))
+            except Exception:
+                return self.key_checked.emit('bad', None, 'Anahtar bu bilgisayarda saklanamadı.')
+        threading.Thread(target=self._test_key, daemon=True, name='SDM-UpdateKey').start()
+
+    def _test_key(self):
+        from updater import GitHubUpdater, load_token
+        try:
+            ok, days = GitHubUpdater(load_token()).key_days()
+        except Exception:
+            ok, days = False, None
+        self.key_checked.emit('ok' if ok else 'bad', days, '')
+
+    def remove_key(self):
+        from updater import save_token
+        save_token('')
+
     def check(self, manual=False):
         threading.Thread(target=self._check, args=(manual,), daemon=True, name='SDM-UpdateCheck').start()
 
     def _check(self, manual=False):
-        from updater import API, GitHubUpdater
+        from updater import GitHubUpdater, load_token
         say = self.checked.emit if manual else (lambda _: None)
         try:
-            updater = GitHubUpdater()
-            update = updater.check()
+            try:
+                token = load_token()
+            except Exception:
+                token = ''  # unreadable on this account: the public repository still works
+            updater = GitHubUpdater(token)
+            update = updater.check()  # 2.0.6: carries the release notes
             if not update:
                 return say('Güncel · son denetim ' + time.strftime('%H:%M'))  # quiet on start
-            try:
-                with updater._get(API + '/releases/tags/' + quote(update['version'], safe='')) as response:
-                    update = dict(update, notes=response.json().get('body', ''))
-            except Exception:
-                update = dict(update, notes='')
             say('Yeni sürüm: ' + update['version'])
             self.found.emit(updater, update)
         except Exception as error:  # an automatic check never interrupts the user; a manual one says why
@@ -78,7 +117,7 @@ class UpdateLink(QObject):
         d.setWindowTitle('Yeni sürüm hazır')
         d.start.connect(self._download)
         d.later.connect(d.close)
-        d.notes.connect(lambda: QDesktopServices.openUrl(QUrl(notes_url(update['version']))))
+        d.notes.connect(lambda: QDesktopServices.openUrl(QUrl(notes_url(update['version'], bool(updater.token)))))
         d.install.connect(self._install)
         d.adjustSize()
         area = QGuiApplication.primaryScreen().availableGeometry()

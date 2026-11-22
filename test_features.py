@@ -12,7 +12,7 @@ from download_cleanup import delete_download_files
 from download_engine import DownloadTask
 from preferences import export_settings,import_settings
 from utils import DEFAULT_SETTINGS
-from updater import GitHubUpdater,UpdateError,API,save_token,load_token
+from updater import GitHubUpdater,UpdateError,API,PRIVATE_API,save_token,load_token
 
 
 class FeatureTests(unittest.TestCase):
@@ -72,7 +72,7 @@ class FeatureTests(unittest.TestCase):
     def test_update_token_is_encrypted(self):
         with tempfile.TemporaryDirectory() as folder,patch('updater.ensure_config_dir',return_value=Path(folder)):
             save_token('test-token-123');self.assertEqual(load_token(),'test-token-123')
-            self.assertNotIn(b'test-token-123',(Path(folder)/'github-update-token.bin').read_bytes())
+            self.assertNotIn(b'test-token-123',(Path(folder)/'update-key.bin').read_bytes())
             save_token('');self.assertEqual(load_token(),'')
 
     def test_updater_rejects_wrong_size_and_digest(self):
@@ -92,9 +92,13 @@ class FeatureTests(unittest.TestCase):
         session=MagicMock();first=MagicMock(status_code=302,headers={'Location':'https://release-assets.githubusercontent.com/x'})
         second=MagicMock(status_code=200);session.get.side_effect=[first,second]
         updater=GitHubUpdater(token='private-token',session=session)
-        updater._get(API+'/releases/assets/1',True)
-        self.assertNotIn('Authorization',session.get.call_args_list[0].kwargs['headers'])
-        self.assertNotIn('Authorization',session.get.call_args_list[1].kwargs['headers'])
+        with self.assertRaises(UpdateError):updater._get(API+'/releases/assets/1',True)  # 2.0.6: a key reads only the private repository
+        updater._get(PRIVATE_API+'/releases/assets/1',True)
+        self.assertEqual(session.get.call_args_list[0].kwargs['headers']['Authorization'],'Bearer private-token')
+        self.assertNotIn('Authorization',session.get.call_args_list[1].kwargs['headers'])  # never to the redirect
+        session.get.side_effect=[MagicMock(status_code=200)]
+        GitHubUpdater(session=session)._get(API+'/releases/latest')
+        self.assertNotIn('Authorization',session.get.call_args_list[2].kwargs['headers'])  # no key: public, anonymous
 
 
 class ParallelVideoTests(unittest.TestCase):

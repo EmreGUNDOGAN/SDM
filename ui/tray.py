@@ -5,21 +5,23 @@ Hız sınırı ›, Bitince bilgisayarı uyut, Çıkış. Double click opens the
 import os
 from pathlib import Path
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QColor, QCursor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QSystemTrayIcon, QVBoxLayout, QWidget, QWidgetAction
 
 from ui import theme
+from ui.limits import CUSTOM, PRESETS, ask_custom, fmt, is_preset
 from ui.widgets import icon_pixmap
 
-COLORS = {'idle': '#8C9892', 'down': '#6AA8FF', 'paused': '#F2B84B', 'err': '#6AA8FF'}
+COLORS = {'idle': '#5FC395', 'down': '#6AA8FF', 'paused': '#F2B84B', 'err': '#6AA8FF'}  # 2.0.6: idle = the mark's mint
 DOTS = {'paused': '#F2B84B', 'err': '#E8614D'}
-LIMITS = ((0, 'Sınırsız'), (10, '10 MB/sn'), (5, '5 MB/sn'), (2, '2 MB/sn'), (1, '1 MB/sn'))  # MB/s
+LIMITS = tuple(PRESETS)  # MB/s; 2.0.6: the shared list + Özel… (the old 1 MB/sn is a custom value now)
 # 2.0.2 (approved board YME2HiqJyEZjYBK1nSHurE): torrent upload, KB/s; 0 = unlimited (default).
 UPLOADS = ((0, 'Sınırsız'), (5000, '5 MB/sn'), (1000, '1 MB/sn'), (512, '512 KB/sn'), (128, '128 KB/sn'))
 
 
 def tray_pixmap(state, size=32, plate=False, dpr=2.0):
-    """The chevron mark in the state colour; a dot bottom-right for paused/error. `plate` = the 32 px legend tile."""
+    """The chevron mark in the state colour; a dot bottom-right for paused/error. `plate` = the family tile
+    (2.0.6: the tray icon uses it too, like the app icon)."""
     pm = QPixmap(int(size * dpr), int(size * dpr))
     pm.setDevicePixelRatio(dpr)
     pm.fill(Qt.GlobalColor.transparent)
@@ -28,7 +30,7 @@ def tray_pixmap(state, size=32, plate=False, dpr=2.0):
     if plate:
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor('#1A1F1D'))
-        p.drawRoundedRect(QRectF(0, 0, size, size), 6, 6)
+        p.drawRoundedRect(QRectF(0, 0, size, size), size * 56 / 256, size * 56 / 256)
     glyph = size * (0.55 if plate else 0.68)
     k = glyph / 24
     ox, oy = (size - glyph) / 2, (size - glyph) / 2
@@ -52,7 +54,7 @@ class Tray(QSystemTrayIcon):
     open_main = Signal()
     paste_link = Signal()
     toggle_pause = Signal()
-    limit_changed = Signal(int)
+    limit_changed = Signal(float)  # MB/s
     upload_changed = Signal(int)    # KB/s, torrents only
     sleep_changed = Signal(bool)
     quit_requested = Signal()
@@ -114,7 +116,9 @@ class Tray(QSystemTrayIcon):
         paste.setShortcutVisibleInContextMenu(True)
         self.menu.addSeparator()
         self.pause_act = self.menu.addAction(ic('pause'), 'Hepsini duraklat', self.toggle_pause.emit)
-        self.limit_menu, self.limit_acts = self._choices(ic('arrow_down'), LIMITS, lambda v: self.set_limit(v, emit=True))
+        self.limit, self.custom_limit = 0, None
+        self.limit_menu, self.limit_acts = self._choices(ic('arrow_down'), LIMITS + ((CUSTOM, 'Özel…'),),
+                                                         self._pick_limit)
         self.upload_menu, self.upload_acts = self._choices(ic('arrow_up'), UPLOADS, lambda v: self.set_upload(v, emit=True))
         self.sleep_act = self.menu.addAction(ic('moon'), 'Bitince bilgisayarı uyut')
         self.sleep_act.setCheckable(True)
@@ -149,7 +153,7 @@ class Tray(QSystemTrayIcon):
 
     def set_state(self, state, head, tip):
         self.state = state
-        self.setIcon(QIcon(tray_pixmap(state, 32)))
+        self.setIcon(QIcon(tray_pixmap(state, 32, plate=True)))
         self.setToolTip(tip)
         self.head_state.setText(head)
         self.head_icon.setPixmap(tray_pixmap(state, 34, plate=True))
@@ -157,9 +161,24 @@ class Tray(QSystemTrayIcon):
         self.pause_act.setText('Hepsini sürdür' if paused else 'Hepsini duraklat')
         self.pause_act.setIcon(QIcon(icon_pixmap('play' if paused else 'pause', theme.C['tx3'], 16)))
 
+    def _pick_limit(self, value):
+        if value != CUSTOM:
+            return self.set_limit(value, emit=True)
+        self.set_limit(self.limit)  # stays on the real value until a custom one is applied
+        ask_custom(QCursor.pos(), self.custom_limit, lambda mb: self.set_limit(mb, emit=True))
+
     def set_limit(self, value, emit=False):
-        self.limit_acts[value].setChecked(True)
-        self.limit_menu.setTitle(f"İndirme hızı\t{dict(LIMITS).get(value, f'{value} MB/sn')} ›")
+        self.limit = value
+        if is_preset(value):
+            self.limit_acts[value].setChecked(True)
+            self.limit_acts[CUSTOM].setText('Özel…')
+            title = dict(LIMITS)[value]
+        else:
+            self.custom_limit = value
+            self.limit_acts[CUSTOM].setChecked(True)
+            self.limit_acts[CUSTOM].setText(f'Özel · {fmt(value)} MB/sn')
+            title = f'{fmt(value)} MB/sn'
+        self.limit_menu.setTitle(f"İndirme hızı\t{title} ›")
         if emit:
             self.limit_changed.emit(value)
 

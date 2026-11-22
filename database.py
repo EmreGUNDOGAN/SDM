@@ -10,10 +10,12 @@ from pathlib import Path
 import sqlite3
 import threading
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlsplit
 
 from utils import ensure_config_dir
 
 DB_PATH = ensure_config_dir() / "downloads.db"
+ARCHIVED = ('Tamamlandı', 'Hata', 'İptal Edildi')  # ended rows İstatistik counts (stats.DONE, FAILED, CANCELLED)
 
 
 class DownloadDatabase:
@@ -79,6 +81,24 @@ class DownloadDatabase:
                 if 'source_json' not in columns:
                     cursor.execute("ALTER TABLE downloads ADD COLUMN source_json TEXT NOT NULL DEFAULT '{}'")
                     conn.commit()
+                # 2.0.6: what İstatistik needs of a removed download, so removing never lowers the statistics.
+                # Only the site (scheme + host) of the link is kept, no folder.
+                cursor.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS stats_archive (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        url TEXT NOT NULL DEFAULT '',
+                        filename TEXT NOT NULL DEFAULT '',
+                        filesize INTEGER DEFAULT 0,
+                        category TEXT NOT NULL DEFAULT 'Diğer',
+                        download_type TEXT DEFAULT 'direct',
+                        status TEXT NOT NULL,
+                        date_added TEXT NOT NULL,
+                        date_completed TEXT
+                    )
+                    """
+                )
+                conn.commit()
             finally:
                 conn.close()
 
@@ -192,6 +212,15 @@ class DownloadDatabase:
             with closing(self._get_connection()) as conn:
                 return dict(conn.execute('SELECT id,priority FROM downloads'))
 
+    def get_stats_archive(self) -> List[Dict[str, Any]]:
+        """Removed downloads, as İstatistik rows (2.0.6); never shown in the queue or Geçmiş."""
+        with self._db_lock:
+            conn = self._get_connection()
+            try:
+                return [dict(r) for r in conn.execute('SELECT * FROM stats_archive ORDER BY id')]
+            finally:
+                conn.close()
+
     def get_all_downloads(self, category: Optional[str] = None, search_term: Optional[str] = None) -> List[Dict[str, Any]]:
         """Fetch all downloads with optional filtering by category and search keyword."""
         with self._db_lock:
@@ -289,11 +318,20 @@ class DownloadDatabase:
                 conn.close()
 
     def delete_download(self, download_id: int) -> bool:
-        """Delete a download record by ID."""
+        """Delete a download record by ID; an ended one is first copied to `stats_archive` (same transaction)."""
         with self._db_lock:
             conn = self._get_connection()
             try:
                 cursor = conn.cursor()
+                row = cursor.execute("SELECT url, filename, filesize, category, download_type, status, date_added, "
+                                     "date_completed FROM downloads WHERE id = ?", (download_id,)).fetchone()
+                if row is not None and row['status'] in ARCHIVED:
+                    parts = urlsplit(str(row['url'] or ''))
+                    site = f'{parts.scheme}://{parts.hostname}/' if parts.scheme and parts.hostname else ''
+                    cursor.execute("INSERT INTO stats_archive (url, filename, filesize, category, download_type, status, "
+                                   "date_added, date_completed) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                                   (site, row['filename'], row['filesize'], row['category'], row['download_type'],
+                                    row['status'], row['date_added'], row['date_completed']))
                 cursor.execute("DELETE FROM downloads WHERE id = ?", (download_id,))
                 conn.commit()
                 return cursor.rowcount > 0

@@ -66,7 +66,8 @@ class PageDataTests(unittest.TestCase):
         s = dict(max_simultaneous_downloads=12, default_connections=8, speed_limit_kbs=4800, design='atlas',
                  color_mode='light', clipboard_monitoring=False)
         v = p.settings_values(s)
-        self.assertEqual((v['par'], v['conn'], v['limit'], v['clip'], v['look']), (8, 8, 5, False, 'dark'))
+        # 2.0.6: a limit outside the presets is kept exactly (Özel · 4,8), no longer rounded to 5
+        self.assertEqual((v['par'], v['conn'], v['limit'], v['clip'], v['look']), (8, 8, 4.8, False, 'dark'))
         out = p.settings_saved(dict(v, limit=2, look='light', anim=False), s)
         self.assertEqual((out['speed_limit_kbs'], out['qt_look'], out['animations']), (2000, 'light', False))
         self.assertEqual((out['design'], out['color_mode']), ('atlas', 'light'))  # the Tk keys stay as they were

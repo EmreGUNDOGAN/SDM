@@ -87,7 +87,7 @@ class Shell(QObject):
         self.tray.paste_link.connect(self.paste)
         self.tray.toggle_pause.connect(lambda: self.link.resume_all() if self.tray.state == 'paused'
                                        else self.link.pause_all())
-        self.tray.limit_changed.connect(lambda mb: self.link.adapter.submit(c.SetSpeedLimit(None, mb * MB)))
+        self.tray.limit_changed.connect(lambda mb: self.link.adapter.submit(c.SetSpeedLimit(None, round(mb * MB))))
         self.tray.set_upload(settings.get('torrent_upload_kbs', 0))
         self.tray.upload_changed.connect(self.set_torrent_upload)
         self.tray.quit_requested.connect(self.quit)
@@ -114,25 +114,34 @@ class Shell(QObject):
 
     # ---- desktop HUD (E8) ----
     def show_hud(self):
-        """Open at the saved spot when it is still on a screen, otherwise the primary screen's bottom-right."""
+        """2.0.6: created with the setting, shown only while a download is live (`_tick`)."""
         self.hud = Hud()
         self.hud.set_scale(self.settings.get('hud_text_size', 'normal'))
         self.hud.toggle_pause.connect(self.tray.toggle_pause.emit)
         self.hud.moved.connect(self._hud_moved)
-        self.hud.show_state(*hud_state(self.link.items))
-        self.hud.adjustSize()
+        state = hud_state(self.link.items)
+        self.hud.show_state(*state)
+        self.place_hud()
+        self.hud.set_live(state[1] + state[2] > 0)
+
+    def place_hud(self):
+        """At the spot the user dropped it while that is still on a screen, otherwise the chosen corner
+        (Ayarlar › HUD konumu, default bottom right) of the primary screen."""
+        if self.hud is None:
+            return
         spot = self.settings.get('hud_position') or []
-        if len(spot) == 2 and QGuiApplication.screenAt(QPoint(*spot)) is not None:
-            self.hud.move(*spot)
-        else:
-            area = QGuiApplication.primaryScreen().availableGeometry()
-            self.hud.move(area.right() - self.hud.width() - 20, area.bottom() - self.hud.height() - 20)
-        self.hud.show()
+        on_screen = len(spot) == 2 and QGuiApplication.screenAt(QPoint(*spot)) is not None
+        screen = QGuiApplication.screenAt(QPoint(*spot)) if on_screen else QGuiApplication.primaryScreen()
+        self.hud.place(screen.availableGeometry(), self.settings.get('hud_corner', 'br') or 'br',
+                       QPoint(*spot) if on_screen else None)
 
     def _hud_moved(self, x, y):
-        updated = dict(self.settings, hud_position=[x, y])
+        """Remembered when the user lets go; the corner choice gives way to the dropped spot."""
+        updated = dict(self.settings, hud_position=[x, y], hud_corner='')
         if save_settings(updated):
             self.settings.update(updated)
+            self.window.settings.set_saved_value('hud_corner', '')
+            self.place_hud()  # re-anchor to the nearest corner
         else:
             self._say('Ayarlar kaydedilmedi', 'HUD konumu diske yazılamadı.')
 
@@ -195,7 +204,9 @@ class Shell(QObject):
         self.tray.set_state(*self.link.summary())
         self.window.top.set_any_paused(self.tray.state == 'paused')
         if self.hud is not None:
-            self.hud.show_state(*hud_state(self.link.items))
+            state = hud_state(self.link.items)
+            self.hud.show_state(*state)
+            self.hud.set_live(state[1] + state[2] > 0)  # 2.0.6: only while something downloads, waits or is paused
         if (getattr(self.window, 'integration_test', False) and self.ticket is not None
                 and self.window.add_dialog.isVisible() and self.window.add_dialog.now.isEnabled()):
             self.window.add_dialog.now.click()  # explicit isolated installer test mode only.

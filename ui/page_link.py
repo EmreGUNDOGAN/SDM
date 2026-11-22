@@ -38,6 +38,8 @@ class PageLink(QObject):
         page.install_extension.connect(self.install_extension)
         page.torrent_default.connect(self.make_torrent_default)
         page.check_update.connect(self.check_update)
+        page.key_test.connect(self.test_key)
+        page.key_remove.connect(self.remove_key)  # UpdateLink (made after this) wires key_checked back here
         from PySide6.QtGui import QGuiApplication
         # Re-read on coming back to SDM: the user may have just picked an app in Windows Default apps. A bound slot
         # (not a lambda) so Qt drops the connection when this link and its window are destroyed.
@@ -81,6 +83,10 @@ class PageLink(QObject):
     def rows(self):
         return self.db.get_all_downloads()
 
+    def stats_rows(self):
+        """2.0.6: İstatistik and the queue side panel also count removed downloads (stats_archive)."""
+        return self.db.get_all_downloads() + self.db.get_stats_archive()
+
     # ---- E1 ----
     def save_settings(self, values):
         """Validated + taken by the running engine (E1/E3/E4 keys) before it is written; refused = the page reverts."""
@@ -114,6 +120,23 @@ class PageLink(QObject):
             self._update_wired = True
         page.set_update_status('GitHub denetleniyor…', busy=True)
         updates.check(manual=True)
+
+    # ---- 2.0.6 update key ----
+    def test_key(self, text):
+        updates = getattr(self.window, 'updates', None)
+        if updates is not None:
+            updates.test_key(text)
+
+    def remove_key(self):
+        updates = getattr(self.window, 'updates', None)
+        if updates is not None:
+            updates.remove_key()
+        self.window.settings.show_key('none')
+
+    def _key_checked(self, state, days, message):
+        self.window.settings.show_key(state, days, message or None)
+        if state == 'ok':
+            self.check_update()  # a working key: look for a release there right away
 
     def _app_state(self, state):
         from PySide6.QtCore import Qt
@@ -249,8 +272,8 @@ class PageLink(QObject):
     def apply(self, values):
         self.link.adapter.max_concurrent = values['par']
         self.link.connections = values['conn']
-        self.window.top.limit_buttons[values['limit']].setChecked(True)
-        self.link.adapter.submit(c.SetSpeedLimit(None, values['limit'] * MB))
+        self.window.top.limit.set(values['limit'])
+        self.link.adapter.submit(c.SetSpeedLimit(None, round(values['limit'] * MB)))
         theme.USER_ANIMATIONS = values['anim']
         self.settings['clipboard_monitoring'] = values['clip']
         self.link.folder = self.settings['download_dir']
@@ -263,6 +286,8 @@ class PageLink(QObject):
             elif not values['hud'] and shell.hud is not None:
                 shell.hud.close()
                 shell.hud = None
+            elif shell.hud is not None:
+                shell.place_hud()  # a new corner (the save cleared the dropped spot)
             if shell.hud is not None:
                 shell.hud.set_scale(values['hud_size'])
 
@@ -287,7 +312,7 @@ class PageLink(QObject):
 
     def show_stats(self, rng):
         self.window.stats_range = rng
-        self.window.stats.show_data(page_data.stats_board(self.rows(), rng))
+        self.window.stats.show_data(page_data.stats_board(self.stats_rows(), rng))
 
     def show_history(self):
         self.window.history.show_data(*page_data.history_board(self.rows()))
@@ -360,7 +385,7 @@ class PageLink(QObject):
         due = page_data.once_due(self.settings, datetime.now())
         if due:
             self.commit(due, 'Zamanlama')  # a one-off schedule's day is over: it switches itself off
-        d = page_data.queue_side(self.rows())
+        d = page_data.queue_side(self.stats_rows())
         self.link.today = (d['today_gb'], d['yesterday_gb'] or None)
         speed = sum(i['speed'] for i in self.link.items)
         self.peak = max(self.peak, speed)

@@ -124,6 +124,12 @@ def qss() -> str:
     QPushButton#secBtn:hover {{ background: {c['card']}; color: {c['tx']}; }}
     QPushButton#secBtn:checked {{ background: {c['card']}; color: {c['tx']}; border-left: 3px solid {c['acc']}; }}
     QFrame#seg {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 17px; }}
+    QFrame#hudScreen {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 9px; }}
+    QPushButton#hudCorner {{ min-height: 0; padding: 0; background: transparent; border: 1px dashed {c['tx3']};
+        border-radius: 6px; }}
+    QPushButton#hudCorner:hover {{ border: 1px solid {c['mint']}; }}
+    QPushButton#hudCorner:checked {{ border: 2px solid {c['mint']}; background: {faded(c['mint'], 0.22)}; }}
+    QPushButton#hudCorner:disabled {{ border-color: {c['line']}; background: transparent; }}
     QPushButton#segBtn {{ border: 0; min-height: 28px; border-radius: 14px; padding: 0 11px; color: {c['tx3']};
         background: transparent; font-size: 11.5px; font-weight: 700; }}
     QPushButton#segBtn:checked {{ background: {c['card2']}; color: {c['tx']}; }}

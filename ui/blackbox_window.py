@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ui import motion, theme
-from ui.widgets import ElideLabel, icon_pixmap
+from ui.widgets import ElideLabel, PopupFrame, icon_pixmap
 
 TONE = {'scanning': 'amber', 'unsure': 'amber', 'clean': 'mint', 'threat': 'coral', 'gone': 'coral'}
 TONE_TX = {'amber': 'amber', 'mint': 'mint_tx', 'coral': 'coral_tx'}
@@ -70,7 +70,7 @@ class Sweep(QWidget):
         p.drawRoundedRect(QRectF(x, 0, w, self.height()), 3, 3)
 
 
-class BlackBoxWindow(QFrame):
+class BlackBoxWindow(PopupFrame):
     abort = Signal()        # "Vazgeç ve kalıcı sil" confirmed while scanning
     rescan = Signal()
     delete_now = Signal()
@@ -81,7 +81,6 @@ class BlackBoxWindow(QFrame):
 
     def __init__(self, name, folder):
         super().__init__()
-        self.setObjectName('doneWin')
         self.setWindowTitle('Kara kutu')
         self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint)
         self.setFixedWidth(500)
@@ -186,6 +185,7 @@ class BlackBoxWindow(QFrame):
         for w in (self, self.box):
             w.style().unpolish(w)
             w.style().polish(w)
+        self.update()  # PopupFrame paints the toned border itself
         self.tile.setPixmap(icon_pixmap(ICON[state], color, 22))
         self.tile.setStyleSheet(f"background: {theme.faded(theme.C[tone], 0.12)}; border: 1px solid "
                                 f"{theme.faded(theme.C[tone], 0.45)}; border-radius: 11px;")

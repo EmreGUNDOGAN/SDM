@@ -1,7 +1,9 @@
 """E8 · Küçük HUD (approved board Hud.dc.html): 250 px always-on-top glass card, dark on every desktop.
 Two chevrons drop at a speed-bound rate (amber and still when paused), speed + summary + percent, a 3 px bar.
-Hover or "Açık tut" widens it to 300 px and slides the action row open. No file list; never takes focus."""
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+Hover or "Açık tut" widens it to 300 px and slides the action row open. No file list; never takes focus.
+2.0.6: shown only while a download is live (fades in / out) and pinned to a screen corner (Ayarlar › HUD konumu,
+default bottom right); a card dragged elsewhere stays pinned to the corner it is nearest to while it grows."""
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
@@ -78,6 +80,8 @@ class Hud(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.anchor = 'br'  # which corner stays put while the card grows: t/b + l/r
+        self._fade = None
         self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
                             | Qt.WindowType.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -162,20 +166,63 @@ class Hud(QWidget):
         self.sub.setStyleSheet(f'color: {TX2}; font-size: {11 * self.k:.0f}px; background: transparent;')
         self.pct.setFont(theme.mono(13 * self.k, True))
         self.eta.setFont(theme.mono(11 * self.k))
+        corner = self._corner()
         self.setFixedWidth(round((WIDE if self.pinned or self.hovered else NARROW) * self.k))
         self.adjustSize()
+        self._keep(corner)
+
+    # ---- place / show (2.0.6) ----
+    def _corner(self):
+        g = self.geometry()
+        return QPoint(g.right() if 'r' in self.anchor else g.left(), g.bottom() if 'b' in self.anchor else g.top())
+
+    def _keep(self, corner):
+        """Move so the anchored corner stays at `corner` (the card grows away from the screen edge)."""
+        self.move(corner.x() - self.width() + 1 if 'r' in self.anchor else corner.x(),
+                  corner.y() - self.height() + 1 if 'b' in self.anchor else corner.y())
+
+    def place(self, area, corner='br', spot=None, margin=20):
+        """Into `corner` of the screen `area`, or at a dragged `spot` anchored to its nearest corner."""
+        self.adjustSize()
+        if spot is not None:
+            self.move(spot)
+            mid = self.geometry().center()
+            corner = ('b' if mid.y() > area.center().y() else 't') + ('r' if mid.x() > area.center().x() else 'l')
+            self.anchor = corner
+            return
+        self.anchor = corner
+        self.move(area.right() - self.width() - margin + 1 if 'r' in corner else area.left() + margin,
+                  area.bottom() - self.height() - margin + 1 if 'b' in corner else area.top() + margin)
+
+    def set_live(self, on):
+        """Shown only while a download is live; fades (jumps when animations are off)."""
+        if on == (self.isVisible() and self._fade != 'out'):
+            return
+        start = self.windowOpacity() if self.isVisible() else 0.0
+        self._fade = 'in' if on else 'out'
+        if on:
+            self.setWindowOpacity(start)
+            self.show()
+        motion.retarget(self, 'fade', start, 1.0 if on else 0.0, 180 if on else 140, self.setWindowOpacity)
+        if not on:
+            QTimer.singleShot(150 if theme.animations_enabled() else 0, self, self._hide_if_out)
+
+    def _hide_if_out(self):
+        if self._fade == 'out':
+            self.hide()
+            self._fade = None
 
     # ---- expand / collapse ----
     def _expand(self, on):
         start_w, start_h = self.width(), self.more.maximumHeight()
         end_w, end_h = (round(WIDE * self.k), self.more.sizeHint().height()) if on else (round(NARROW * self.k), 0)
-        right = self.geometry().right()
+        corner = self._corner()
 
         def step(v):
             self.setFixedWidth(round(start_w + (end_w - start_w) * v))
             self.more.setMaximumHeight(round(start_h + (end_h - start_h) * v))
-            self.move(right - self.width() + 1, self.y())  # grow leftwards, stay pinned to the screen edge
             self.adjustSize()
+            self._keep(corner)  # grow away from the screen edge, the anchored corner stays put
         motion.animate(self, 0.0, 1.0, 260, step)
 
     def toggle_pin(self):

@@ -2,10 +2,11 @@
 hash, remove), header column chooser, and the hash card (SHA-256, re-verify, copy). Menus are QMenu, so arrow keys,
 Enter and Esc work natively."""
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QGuiApplication
+from PySide6.QtGui import QAction, QActionGroup, QCursor, QGuiApplication
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QVBoxLayout
 
 from ui import motion, theme
+from ui.limits import ask_custom, fmt
 
 ROW_ACTIONS = [('restart', 'Yeniden başlat', 'R'), None, ('top', 'En üste al', 'Ctrl+↑'), ('up', 'Bir yukarı', '↑'),
                ('down', 'Bir aşağı', '↓'), None, ('hash', 'Hash göster ve doğrula', 'H'), None,
@@ -13,9 +14,12 @@ ROW_ACTIONS = [('restart', 'Yeniden başlat', 'R'), None, ('top', 'En üste al',
 COLUMNS = ['Tarih', 'İlerleme', 'Boyut', 'Hız', 'Kalan', 'Durum']  # grid cells 2..6; Dosya and actions always shown
 
 
-def _speed_submenu(menu, title, values, scale, current, record, pick):
-    """'İndirme hızı ›' / 'Gönderme hızı ›': one checked radio per value; `scale` turns the label unit into bytes/s."""
-    sub = menu.addMenu(f"{title}	{dict(values).get(current // scale if scale else 0, 'Özel')} ›")
+def _speed_submenu(menu, title, values, scale, current, record, pick, custom=False):
+    """'İndirme hızı ›' / 'Gönderme hızı ›': one checked radio per value; `scale` turns the label unit into bytes/s.
+    `custom` (2.0.6, download speed): + Özel…, the shared box for a value the user types (MB/s)."""
+    preset = any(value * scale == current for value, _ in values)
+    shown = dict(values).get(current // scale, 'Özel') if preset else f'Özel · {fmt(current / scale)}' if custom else 'Özel'
+    sub = menu.addMenu(f"{title}	{shown} ›")
     sub.setObjectName('trayMenu')
     group = QActionGroup(sub)
     for value, label in values:
@@ -23,6 +27,17 @@ def _speed_submenu(menu, title, values, scale, current, record, pick):
         act.triggered.connect(lambda _=False, v=value * scale: (record(v), pick(v)))
         group.addAction(act)
         sub.addAction(act)
+    if custom:
+        act = QAction('Özel…' if preset else f'Özel · {fmt(current / scale)} MB/sn', sub, checkable=True,
+                      checked=not preset)
+        group.addAction(act)
+        sub.addAction(act)
+
+        def chosen(mb):
+            v = round(mb * scale)
+            record(v)
+            pick(v)
+        act.triggered.connect(lambda: ask_custom(QCursor.pos(), None if preset else current / scale, chosen))
 
 
 def row_menu(parent, on_pick, item=None, limits=None) -> QMenu:
@@ -53,7 +68,7 @@ def row_menu(parent, on_pick, item=None, limits=None) -> QMenu:
         plain('folder', 'Klasörü aç')
         menu.addSeparator()
         _speed_submenu(menu, 'İndirme hızı', LIMITS, 1_000_000, mine['dl'], lambda v: mine.update(dl=v),
-                       lambda v: on_pick(f'dl:{v}'))
+                       lambda v: on_pick(f'dl:{v}'), custom=True)
         if item.get('torrent'):
             _speed_submenu(menu, 'Gönderme hızı', UPLOADS, 1024, mine['ul'], lambda v: mine.update(ul=v),
                            lambda v: on_pick(f'ul:{v}'))
