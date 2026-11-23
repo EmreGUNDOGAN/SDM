@@ -95,7 +95,7 @@ jobs:
           name: browser-previews
           path: build/phase3-extension-*.png
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 2
 
   windows-ui:
     runs-on: [self-hosted, Windows, X64, sdm-ui]
@@ -148,7 +148,7 @@ jobs:
             build/*.png
             build/*.json
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 2
 
   dialog-and-browser-previews:
     # Needs PNGs from both jobs: Qt dialogs (SDM runner) and browser previews (hosted).

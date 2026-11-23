@@ -42,6 +42,7 @@ Bu dosya SDM deposundaki bütün çalışmalar için geçerli kural kitabıdır.
 - Kullanıcının son talimatıyla kalan 0.5.0 aşamalarında Verify başlayınca bağlantı verilir ve sonuç yardımcı tarafından takip edilir; bu noktada kullanıcıdan "bitti/devam" beklenmez. Başarısız koşumlar araştırılıp düzeltilir ve yeniden doğrulanır.
 - Her Verify sonucu ve doğruladığı commit kontrol edilir. Başarılı olmayan kaynak yayımlanmaz. Setup, doğrulanmış uygulama kodundan üretilir. Birleştirme ve yayın hakkındaki ayrı kurallar korunur.
 - Verify sonrasında uygulama/test/CI kodu değişirse önceki başarı yeterli sayılmaz. Yalnız son doğrulama belgeleri ve manifest değişmişse bu fark açıkça kaydedilir; aynı uygulama için tam test gereksiz yere yeniden başlatılmaz.
+- Verify'ın yüklediği test çıktıları 2 gün saklanır (`retention-days: 2`). Kota dolarsa önce eski artifact'lar silinir; bu durumda testler geçmiş, yalnız yükleme düşmüşse bu açıkça kaydedilir.
 
 ## Windows paketi doğrulaması
 - Derlenen paket ayrıca doğrulanır: uygulamanın açılışı, masaüstü/ML kontrolleri, tray'den tam çıkış, yeniden açılış ve güncelleyicinin kapatma yardımcısı geçici profillerde sınanır.
