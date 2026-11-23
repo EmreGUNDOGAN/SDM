@@ -16,7 +16,8 @@ from ui.add_dialog import AddDialog
 from ui.detail_drawer import DetailDrawer
 from ui.history_page import HistoryPage
 from ui.row_menu import COLUMNS, HashCard, column_menu, row_menu
-from ui.settings_page import SettingsPage, segmented
+from ui.limits import LimitChoice
+from ui.settings_page import SettingsPage
 from ui.music_page import MusicPage, board_demo as music_demo
 from ui.scan_page import ScanPage
 from ui.stats_page import StatsPage, board_demo
@@ -26,14 +27,14 @@ from ui.widgets import ChevronBar, ElideLabel, Rail, Ring, Sparkline, StackBar, 
 PAGES = [('queue', 'Kuyruk'), ('torrent', 'Torrent'), ('history', 'Geçmiş'), ('music', 'Müzik'), ('scan', 'Tarayıcı'),
          ('stats', 'İstatistik'), ('settings', 'Ayarlar')]
 from ui.queue_page import (QueuePage, QueueRow, HeaderRow, CHIP, CHIP_COLOR, KIND_ICON, FILTERS, TYPES,
-                           ALL_QUEUES, LIMITS, COLS, LINE_MIBS, DEFAULT_SETTINGS, ACTION_TIPS,
+                           ALL_QUEUES, COLS, LINE_MIBS, DEFAULT_SETTINGS, ACTION_TIPS,
                            fmt_size, fmt_time, row_actions, lbl, mono_label, icon_button, grid_row)
 
 class TopBar(QFrame):
     """Board .top: paste pill (link icon, input, İndir inside), speed-limit segment, pause-all, theme."""
     add = Signal(str)
     multi = Signal()  # N9 many links at once
-    limit_changed = Signal(int)
+    limit_changed = Signal(float)  # MB/s; 2.0.6 Özel may be 3.5
     pause_all = Signal()
     toggle_theme = Signal()
 
@@ -45,9 +46,11 @@ class TopBar(QFrame):
         lay.setSpacing(10)
         pill = QFrame()
         pill.setObjectName('pasteWrap')
-        pill.setFixedHeight(42)  # board .paste-wrap min-height 42, button 34 inside, 4 px padding
+        pill.setFixedHeight(42)  # board .paste-wrap min-height 42
         pl = QHBoxLayout(pill)
-        pl.setContentsMargins(14, 4, 4, 4)
+        # 2.0.6 (kullanıcı 63.png): İndir really draws 36 px (style min-height 34 + its border); a 34 px slot let it
+        # hang 2 px low. A 36 px slot with 2 px padding inside the 1 px border leaves 3 px above, below and right.
+        pl.setContentsMargins(14, 2, 2, 2)
         pl.setSpacing(8)
         link = QLabel()
         link.setPixmap(icon_pixmap('link', theme.C['tx3'], 16))
@@ -58,7 +61,7 @@ class TopBar(QFrame):
         self.paste.returnPressed.connect(self._add)
         self.go = QPushButton('İndir')
         self.go.setProperty('primary', True)
-        self.go.setFixedHeight(34)
+        self.go.setFixedHeight(36)
         self.go.setIcon(QIcon(icon_pixmap('chev', theme.C['on_acc'], 15)))
         self.go.setIconSize(QSize(15, 15))
         self.go.clicked.connect(self._add)
@@ -69,10 +72,10 @@ class TopBar(QFrame):
         pl.addWidget(self.go)
         pl.addWidget(self.more)
         lay.addWidget(pill, 1)
-        seg, self.limit_buttons = segmented(LIMITS, self._limit)
-        seg.setAccessibleName('Hız sınırı')
-        self.limit_buttons[0].setChecked(True)
-        lay.addWidget(seg)
+        self.limit = LimitChoice()
+        self.limit.seg.setAccessibleName('Hız sınırı')
+        self.limit.picked.connect(self.limit_changed.emit)
+        lay.addWidget(self.limit.seg)
         self.pause_btn = icon_button('pause', 'Hepsini duraklat')
         self.pause_btn.clicked.connect(self.pause_all.emit)
         self.theme_btn = icon_button('sun', 'Açık / koyu tema')
@@ -85,9 +88,6 @@ class TopBar(QFrame):
         if text:
             self.add.emit(text)
             self.paste.clear()
-
-    def _limit(self, v):
-        self.limit_changed.emit(v)
 
     def set_any_paused(self, paused: bool):
         key, tip = ('play', 'Hepsini sürdür') if paused else ('pause', 'Hepsini duraklat')

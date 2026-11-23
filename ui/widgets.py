@@ -8,6 +8,28 @@ from ui import motion, theme
 STATE_COLOR = {'down': 'acc', 'paused': 'amber', 'err': 'coral', 'done': 'mint', 'wait': 'tx3'}
 
 
+class PopupFrame(QFrame):
+    """Frameless rounded popup (`doneWin`: completion, Kara kutu, queue end). 2.0.6: a translucent window that paints
+    its own antialiased card, so the corners outside the 16 px radius stay clear (the style sheet cannot paint a
+    translucent top-level window, and an opaque one shows square corners). `tone` amber / coral tints the border;
+    `edge` (a theme key, 1 px) is for neutral popups such as the Özel speed box."""
+
+    def __init__(self, edge=None):
+        super().__init__()
+        self.setObjectName('doneWin')
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.edge = edge
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        tone = self.property('tone')
+        key = self.edge or (tone if tone in ('amber', 'coral') else 'mint')
+        p.setPen(QPen(QColor(theme.C[key]), 1 if self.edge else 2))
+        p.setBrush(QColor(theme.C['pop']))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 15, 15)
+
+
 class ChevronBar(QWidget):
     """Progress bar whose chevron stripes flow at a rate bound to the download speed (SDM signature).
     Flow stops when paused/finished/failed or when animations are off."""
@@ -405,30 +427,15 @@ def tile(label: str) -> tuple[QFrame, QVBoxLayout]:
 
 
 class Logo(QWidget):
-    """Vizör corners (Stenwick family) around the SDM chevrons."""
+    """The rail logo: the app mark (2.0.6 Stenwick family tile, option B)."""
 
     def __init__(self, size=40, parent=None):
         super().__init__(parent)
         self.setFixedSize(size, size)
 
     def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        s = self.width()
-        k = s * 0.2
-        p.setPen(QPen(QColor(theme.C['mint']), 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        for x, y, dx, dy in ((1, 1, 1, 1), (s - 1, 1, -1, 1), (1, s - 1, 1, -1), (s - 1, s - 1, -1, -1)):
-            p.drawLine(QPointF(x, y), QPointF(x + dx * k, y))
-            p.drawLine(QPointF(x, y), QPointF(x, y + dy * k))
-        p.setPen(QPen(QColor(theme.C['acc']), 2.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
-                      Qt.PenJoinStyle.RoundJoin))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        u = s / 24
-        for y0 in (6, 13):
-            path = QPainterPath(QPointF(6 * u, y0 * u))
-            path.lineTo(12 * u, (y0 + 5) * u)
-            path.lineTo(18 * u, y0 * u)
-            p.drawPath(path)
+        from ui.brand import paint_mark
+        paint_mark(QPainter(self), self.width(), 'light' if theme.C.get('bg') == theme.LIGHT.get('bg') else 'main')
 
 
 # Stroke icons from the approved canvas, 24x24 path data (M/L/H/V only, absolute).

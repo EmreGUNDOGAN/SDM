@@ -49,7 +49,7 @@ def main():
     assert '+38%' in q.kpi['today'][1].text()
     assert q.line_pct.text() == '42%' and q.week_total.text() == '63.5 GB'
     assert q.site_rows.count() == 4 and q.type_row.count() == 3 and q.facts_rows.count() == 3
-    assert set(w.top.limit_buttons) == {0, 10, 5, 2} and w.top.go.text() == 'İndir'
+    assert set(w.top.limit.buttons) == {0, 10, 5, 2, -1} and w.top.go.text() == 'İndir'  # 2.0.6: + Özel
     assert w.rail.buttons['queue'].icon().isNull() is False
     flow = q.rows[1].bar._flow
     assert flow.state() == flow.State.Running or not theme.animations_enabled()

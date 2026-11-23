@@ -21,6 +21,11 @@ from utils import ensure_config_dir, is_valid_url
 
 MIB = 1 << 20
 MEDIA = {'.mp4', '.webm', '.mkv', '.mov', '.avi', '.mp3', '.m4a', '.opus', '.flac', '.wav', '.ogg'}
+# 2.0.6 (kullanıcı seçimi A): programs, scripts, archives, disk images and Office/PDF documents are scanned as soon as
+# they finish (setting auto_scan); video, music and pictures keep the manual "Virüs tara" button.
+RISKY = {'.exe', '.msi', '.msix', '.bat', '.cmd', '.ps1', '.scr', '.com', '.vbs', '.js', '.jar', '.zip', '.rar', '.7z',
+         '.tar', '.gz', '.iso', '.img', '.pdf', '.doc', '.docx', '.docm', '.xls', '.xlsx', '.xlsm', '.ppt', '.pptx',
+         '.pptm', '.rtf', '.apk', '.dll', '.reg', '.lnk'}
 
 
 def mbps(value):
@@ -251,7 +256,10 @@ class RowLink(QObject):
         else:
             screen = QGuiApplication.primaryScreen().availableGeometry()
             win.move(screen.center().x() - win.width() // 2, screen.center().y() - win.height() // 2)
-        win.present(countdown=False, auto_close=False)
+        auto = bool(self.settings.get('done_auto_close', True))  # 2.0.6: closes after 2 min unless turned off
+        win.present(countdown=auto, auto_close=auto)
+        if self.settings.get('auto_scan', True) and Path(name).suffix.lower() in RISKY:
+            win.start_scan()
 
     def _done_moved(self, x, y):
         from utils import save_settings

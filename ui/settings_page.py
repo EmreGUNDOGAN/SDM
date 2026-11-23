@@ -5,6 +5,7 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSlider,
                                QStackedWidget, QVBoxLayout, QWidget, QScrollArea)
 
+from sounds import play_sound
 from ui import motion, theme
 
 SECTIONS = [('general', 'Genel'), ('dl', 'İndirme'), ('queue', 'Kuyruk'), ('ext', 'Tarayıcı eklentisi'),
@@ -12,7 +13,14 @@ SECTIONS = [('general', 'Genel'), ('dl', 'İndirme'), ('queue', 'Kuyruk'), ('ext
 TOGGLES = [('clip', 'Panodaki bağlantıyı yakala', 'Kopyaladığın indirme bağlantısı için indirme penceresini açar.'),
            ('done_toast', 'Bitince bildir', 'Sağ altta kısa bir bildirim gösterir.'),
            ('donewin', 'Bitince Tamamlandı penceresini göster',
-            '“Bir daha gösterme” ile kapatırsan buradan yeniden açabilirsin.')]
+            '“Bir daha gösterme” ile kapatırsan buradan yeniden açabilirsin.'),
+           ('done_close', 'Teslim penceresi kendiliğinden kapansın',
+            '2 dakika sonra kapanır; kalan süre pencerenin altındaki çizgide görünür. Fare üstündeyken, tarama sürerken '
+            'ya da “Açık kalsın” basılıyken beklemez.'),
+           ('auto_scan', 'Bitince virüs taraması',
+            'Program, arşiv ve belgeler bitince Kaspersky, yoksa Windows Defender ile kendiliğinden taranır. Video, '
+            'müzik ve resimler için teslim penceresindeki “Virüs tara” düğmesine basarsın. Tamamlanma penceresi '
+            'kapalıysa tarama yapılmaz.')]
 GENERAL = [('minimized', 'Simge durumunda başlat', 'Windows açılınca SDM tepside bekler, pencere açılmaz.'),
            ('autostart', 'Eklenenleri hemen başlat', 'Kapalıyken yeni indirme kuyrukta bekler.'),
            ('details', 'Ayrıntıyı kendiliğinden aç', 'İndirme başlayınca sağdaki ayrıntı paneli açılır.'),
@@ -21,7 +29,7 @@ CATEGORIES = ('Video', 'Müzik', 'Belgeler', 'Resimler', 'Arşivler', 'Programla
 ENDS = [('none', 'Hiçbir şey'), ('sleep', 'Uyut'), ('shutdown', 'Kapat'), ('lock', 'Kilitle')]
 PAUSES = [('none', 'Kapalı'), ('15', '15 dk'), ('60', '1 saat'), ('restart', 'Yeniden açılana dek')]
 HUD_SIZES = [('normal', 'Normal'), ('large', 'Büyük'), ('xlarge', 'Çok büyük')]
-LIMITS = [(0, 'Sınırsız'), (10, '10'), (5, '5'), (2, '2 MB/sn')]
+from ui.limits import PRESETS as LIMITS, LimitChoice  # noqa: E402  (2.0.6: + Özel)
 LOOKS = [('dark', 'Koyu'), ('light', 'Açık'), ('system', 'Sisteme uy')]
 
 
@@ -78,6 +86,39 @@ def segmented(options, on_pick):
     return box, buttons
 
 
+class CornerPicker(QFrame):
+    """2.0.6 HUD konumu (approved draft sekme 1): a small screen with four corner targets. '' = none lit (the user
+    dragged the HUD somewhere else); clicking any corner puts it back there."""
+    CORNERS = (('tl', 'Sol üst'), ('tr', 'Sağ üst'), ('bl', 'Sol alt'), ('br', 'Sağ alt'))
+
+    def __init__(self, on_pick):
+        super().__init__()
+        self.setObjectName('hudScreen')
+        self.setFixedSize(150, 96)
+        self.setAccessibleName('HUD konumu')
+        self.buttons = {}
+        for key, name in self.CORNERS:
+            b = QPushButton(self)
+            b.setObjectName('hudCorner')
+            b.setCheckable(True)
+            b.setFixedSize(40, 22)
+            b.setAccessibleName(name)
+            b.setToolTip(name)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.move(8 if key[1] == 'l' else 150 - 8 - 40, 8 if key[0] == 't' else 96 - 16 - 22)  # 9 px taskbar strip
+            b.clicked.connect(lambda _=False, k=key: on_pick(k))
+            self.buttons[key] = b
+
+    def set(self, corner):
+        for key, b in self.buttons.items():
+            b.setChecked(key == corner)
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        p = QPainter(self)
+        p.fillRect(QRectF(1, self.height() - 10, self.width() - 2, 9), QColor(theme.C['card']))  # the taskbar
+
+
 def setting_row(title, desc, control):
     row = QFrame()
     row.setObjectName('setrow')
@@ -107,6 +148,8 @@ class SettingsPage(QWidget):
     install_extension = Signal()
     torrent_default = Signal()      # 2.0.1: register SDM for .torrent/magnet, or open Windows Default apps
     check_update = Signal()
+    key_test = Signal(str)   # 2.0.6: the pasted update key (saved, then tried); never kept in the page
+    key_remove = Signal()
     export_requested = Signal()
     import_requested = Signal()
 
@@ -245,8 +288,9 @@ class SettingsPage(QWidget):
             cl.addWidget(self.conn)
             cl.addWidget(self.conn_label)
             lay.addWidget(setting_row('Dosya başına bağlantı', 'Çok bağlantı hızlandırır; bazı siteler sınırlayabilir.', cbox))
-            seg, self.limit_buttons = segmented(LIMITS, lambda v: self.set('limit', v))
-            lay.addWidget(setting_row('Hız sınırı', 'Bütün indirmelerin toplamı.', seg))
+            self.limit_choice = LimitChoice()
+            self.limit_choice.picked.connect(lambda v: self.set('limit', v))
+            lay.addWidget(setting_row('Hız sınırı', 'Bütün indirmelerin toplamı.', self.limit_choice.seg))
             for k, title, desc in TOGGLES:
                 sw = Switch()
                 sw.setAccessibleName(title)
@@ -317,6 +361,7 @@ class SettingsPage(QWidget):
                                       self._pair(self.update_status, None, None, self.check_btn)))
             self._switch(lay, 'auto_update', 'Açılışta denetle',
                          'Program açıldıktan birkaç saniye sonra sessizce bakar; yeni sürüm yoksa bir şey göstermez.')
+            lay.addWidget(self._key_row())
         elif key == 'backup':
             out, back = QPushButton('Dışa aktar…'), QPushButton('Geri yükle…')
             out.clicked.connect(self.export_requested.emit)
@@ -331,11 +376,17 @@ class SettingsPage(QWidget):
             self.anim_switch.clicked.connect(lambda on: self.set('anim', on))
             lay.addWidget(setting_row('Animasyonlar', 'Windows\'ta animasyonlar kapalıysa bu ayardan bağımsız kapanır.',
                                       self.anim_switch))
-            self._switch(lay, 'hud', 'Masaüstü HUD', 'Hızı ve kalan süreyi ekranın köşesinde küçük bir kartta gösterir.')
+            self._switch(lay, 'hud', 'Masaüstü HUD', 'Hızı ve kalan süreyi ekranın köşesinde küçük bir kartta gösterir. '
+                         'Yalnız indirme sürerken görünür.')
+            self.corner_picker = CornerPicker(lambda k: self.set('hud_corner', k))
+            lay.addWidget(setting_row('HUD konumu', 'Köşeye tıkla. Sürükleyip bırakırsan o yer hatırlanır.',
+                                      self.corner_picker))
             self._seg(lay, 'hud_size', HUD_SIZES, 'HUD yazı boyutu', 'Uzaktan okumak için büyütülebilir.')
             self._switch(lay, 'sound', 'Bitince ses çal', 'İndirme bitince kısa bir ses.')
             self._seg(lay, 'sound_name', [('complete', 'Melodi'), ('droplet', 'Damla'), ('pop', 'Kısa')],
-                      'Tamamlanma sesi', 'Bitince ses çal açıksa seçtiğin ses kullanılır.')
+                      'Tamamlanma sesi', 'Seçince bir kez çalar. Bitince ses çal açıksa seçtiğin ses kullanılır.')
+            for name, button in self.segs['sound_name'].items():  # 2.0.6: hear it while choosing
+                button.clicked.connect(lambda _=False, n=name: play_sound(n, preview=True))
         lay.addStretch(1)
         return pane
 
@@ -453,6 +504,81 @@ class SettingsPage(QWidget):
     def set_extension_status(self, text):
         self.ext_status.setText(text)
 
+    # ---- 2.0.6 update key (approved draft sekme 3) ----
+    def _key_row(self):
+        box = QWidget()
+        v = QVBoxLayout(box)
+        v.setContentsMargins(0, 10, 0, 10)
+        v.setSpacing(6)
+        head = QHBoxLayout()
+        title = QLabel('Güncelleme anahtarı')
+        title.setStyleSheet('font-weight: 600;')
+        self.key_chip = QLabel()
+        head.addWidget(title)
+        head.addWidget(self.key_chip)
+        head.addStretch(1)
+        self.key_help = QLabel('Anahtar yoksa güncellemeler eski herkese açık depodan gelir; sonraki sürümler yalnız '
+                               'anahtarla görünür. Vault ve HUD\'da kullandığın anahtar burada da çalışır.')
+        self.key_help.setWordWrap(True)
+        self.key_help.setProperty('role', 'muted')
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.key_in = QLineEdit()
+        self.key_in.setEchoMode(QLineEdit.EchoMode.Password)
+        self.key_in.setPlaceholderText('Anahtarı yapıştır')
+        self.key_in.setAccessibleName('Güncelleme anahtarı')
+        self.key_in.returnPressed.connect(self._test_key)
+        self.key_show = QPushButton('Göster')
+        self.key_show.setObjectName('ghostBtn')
+        self.key_show.clicked.connect(self._toggle_key)
+        self.key_btn = QPushButton('Sına')
+        self.key_btn.clicked.connect(self._test_key)
+        self.key_rm = QPushButton('Kaldır')
+        self.key_rm.setObjectName('ghostBtn')
+        self.key_rm.clicked.connect(self.key_remove.emit)
+        row.addWidget(self.key_in, 1)
+        row.addWidget(self.key_show)
+        row.addWidget(self.key_btn)
+        row.addWidget(self.key_rm)
+        self.key_state = QLabel()
+        self.key_state.setWordWrap(True)
+        v.addLayout(head)
+        v.addWidget(self.key_help)
+        v.addLayout(row)
+        v.addWidget(self.key_state)
+        self.show_key('none')
+        return box
+
+    def _toggle_key(self):
+        hidden = self.key_in.echoMode() == QLineEdit.EchoMode.Password
+        self.key_in.setEchoMode(QLineEdit.EchoMode.Normal if hidden else QLineEdit.EchoMode.Password)
+        self.key_show.setText('Gizle' if hidden else 'Göster')
+
+    def _test_key(self):
+        text = self.key_in.text().strip()
+        if not text and self.key_rm.isHidden():
+            return self.show_key('bad', message='Önce anahtarı yapıştır.')
+        self.key_in.clear()  # the key never stays on screen
+        self.show_key('busy')
+        self.key_test.emit(text)  # '' = try the saved one again
+
+    def show_key(self, state, days=None, message=None):
+        """'none' (public repository) · 'saved' · 'ok' (+ days left) · 'bad' · 'busy'."""
+        tone, chip = {'none': ('tx3', 'AÇIK DEPO'), 'bad': ('coral_tx', 'ANAHTAR GEÇERSİZ')}.get(
+            state, ('mint_tx', 'GİZLİ DEPO'))
+        self.key_chip.setText(chip)
+        self.key_chip.setStyleSheet(f"color: {theme.C[tone]}; border: 1px solid {theme.faded(theme.C[tone], 0.5)};"
+                                    " border-radius: 9px; padding: 1px 8px; font-size: 10.5px; font-weight: 700;"
+                                    " letter-spacing: 1px;")
+        self.key_help.setVisible(state == 'none')
+        self.key_rm.setVisible(state != 'none')
+        self.key_btn.setEnabled(state != 'busy')
+        text = {'ok': f'Anahtar geçerli · {days} gün kaldı' if days is not None else 'Anahtar geçerli',
+                'saved': 'Kayıtlı anahtar var. Denemek için Sına\'ya bas.', 'busy': 'Anahtar deneniyor…',
+                'bad': message or 'Gizli sürüm deposu okunamadı. Anahtarı kontrol et ya da yenisini yapıştır.'}.get(state, '')
+        self.key_state.setText(text)
+        self.key_state.setStyleSheet(f"color: {theme.C['coral_tx' if state == 'bad' else 'tx2']}; font-size: 12px;")
+
     def set_update_status(self, text, busy=False):
         self.update_status.setText(text)
         self.check_btn.setEnabled(not busy)
@@ -502,7 +628,10 @@ class SettingsPage(QWidget):
             self.conn.setValue(c['conn'])
             self.conn.blockSignals(False)
         self.conn_label.setText(str(c['conn']))
-        self.limit_buttons[c['limit']].setChecked(True)
+        self.limit_choice.set(c['limit'])
+        if hasattr(self, 'corner_picker'):
+            self.corner_picker.set(c['hud_corner'])
+            self.corner_picker.setEnabled(c['hud'])
         for k, sw in self.switches.items():
             if sw.isChecked() != c[k]:
                 sw.setChecked(c[k])

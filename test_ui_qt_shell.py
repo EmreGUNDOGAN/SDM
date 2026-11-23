@@ -136,7 +136,7 @@ class ShellTests(unittest.TestCase):
             self.link.poll();self.shell._tick()
             self.assertEqual(self.window.top.pause_btn.accessibleName(),'Hepsini sürdür')
         finally:release.set();server.shutdown();server.server_close()
-        self.window.top.limit_buttons[2].click()
+        self.window.top.limit.buttons[2].click()
         from transfer_control import GLOBAL_LIMITER
         self.assertEqual(GLOBAL_LIMITER.rate,2_000_000)
 
@@ -340,10 +340,16 @@ class ShellTests(unittest.TestCase):
         self.settings['hud_position'] = [spot.x(), spot.y()]
         self.shell.show_hud()
         hud = self.shell.hud
-        self.assertTrue(hud.isVisible())
+        self.assertFalse(hud.isVisible())  # 2.0.6: nothing downloads, so no HUD
         self.assertEqual((hud.x(), hud.y()), (spot.x(), spot.y()))
+        with patch.object(self.link, 'items', [dict(state='paused', speed=0.0, size=10.0, done=2.0)]):
+            self.shell._tick()
+            self.assertTrue(hud.isVisible())  # a paused download keeps it up
+            self.assertEqual(hud.sub.text(), 'Duraklatıldı · 1 dosya')
         self.shell._tick()
-        self.assertEqual(hud.sub.text(), '0 indiriliyor · 0 sırada')
+        self.app.processEvents()
+        self.spin(lambda: not hud.isVisible())  # the last one is gone: it fades out
+        hud.set_live(True)
         with patch('ui.app_shell.save_settings') as saved:
             hud.move(spot + QPoint(25, 15))
             hud.moved.emit(hud.x(), hud.y())

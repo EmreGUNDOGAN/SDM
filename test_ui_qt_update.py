@@ -15,11 +15,15 @@ from ui import theme  # noqa: E402
 from ui.update_link import UpdateLink, note_lines  # noqa: E402
 
 DIGEST = 'sha256:' + 'ab' * 32
-UPDATE = {'version': 'v9.0.0', 'asset': {'size': 42_000_000, 'digest': DIGEST}}
+UPDATE = {'version': 'v9.0.0', 'asset': {'size': 42_000_000, 'digest': DIGEST},
+          'notes': '## Yenilikler\n- Kargo Terminali\n\n* Hızlı motor'}  # 2.0.6: check() carries the notes
 
 
 class FakeUpdater:
     result, fail = UPDATE, None
+
+    def __init__(self, token=''):
+        self.token = token
 
     def check(self):
         return self.result
