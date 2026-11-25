@@ -303,6 +303,7 @@ class RealStreamTests(unittest.TestCase):
         cls.folder=tempfile.TemporaryDirectory();cls.seen=[]
         cls.fragment=b'Captured stream fixture\x00'*4096
         cls.file=b'Range stream fixture\x00'*100000
+        cls.subtitle='WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nMerhaba dünya\n'.encode()
         cls.page='https://site.example/watch/1'
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*args):pass
@@ -316,6 +317,12 @@ class RealStreamTests(unittest.TestCase):
                     self.send_response(302);self.send_header('Location','http://127.0.0.2/private');self.send_header('Content-Length','0');self.end_headers();return
                 if self.path=='/master.m3u8':
                     content=b'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720,CODECS="avc1.64001f,mp4a.40.2"\n/list.m3u8\n';mime='application/vnd.apple.mpegurl'
+                elif self.path=='/subs.m3u8':  # 2.0.7: a switchable subtitle track beside the video
+                    content=('#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",LANGUAGE="tr",NAME="Türkçe",URI="/tr.m3u8"\n'
+                             '#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1280x720,CODECS="avc1.64001f,mp4a.40.2",SUBTITLES="s"\n/list.m3u8\n').encode();mime='application/vnd.apple.mpegurl'
+                elif self.path=='/tr.m3u8':
+                    content=b'#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n/tr.vtt\n#EXT-X-ENDLIST\n';mime='application/vnd.apple.mpegurl'
+                elif self.path=='/tr.vtt':content=cls.subtitle;mime='text/vtt'
                 elif self.path in ('/video.mpd','/drm.mpd'):
                     protection='<ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"/>' if self.path=='/drm.mpd' else ''
                     content=('<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT4S" minBufferTime="PT1S">'
@@ -415,6 +422,35 @@ class RealStreamTests(unittest.TestCase):
             self.assertEqual(headers.get('origin'),'https://site.example')
             self.assertNotIn('cookie',headers);self.assertNotIn('authorization',headers)
             self.assertTrue(set(headers)<= {'host','referer','origin','accept-encoding','connection','range'})
+
+    def test_real_hls_subtitle_track_is_offered_validated_and_fetched_for_embedding(self):
+        """2.0.7: the site's track is listed, the menu's pick reaches SDM, and the real VTT is handed to the embedder."""
+        from video_downloader import VideoDownloadTask
+        reply=self.request('/stream-formats','/subs.m3u8')
+        self.assertEqual(reply.status_code,200,reply.text)
+        self.assertEqual(reply.json()['subtitles'],[{'lang':'tr','name':'Türkçe'}])
+        for bad in (5,'../tr','a'*25):
+            self.assertEqual(self.request('/stream-download','/subs.m3u8',subtitle=bad).status_code,400,bad)
+        reply=self.request('/stream-download','/subs.m3u8',subtitle='tr')
+        self.assertEqual(reply.status_code,202,reply.text)
+        request=self.bridge.pending.get_nowait()
+        self.assertEqual((request['subtitle'],request['filename']),('tr','Safe fixture'))
+        embedded=[]
+        def embed(processor,info):
+            embedded.extend(Path(track['filepath']).read_bytes() for track in info['requested_subtitles'].values())
+            return [],info
+        self.seen.clear()
+        with patch('yt_dlp.postprocessor.FFmpegEmbedSubtitlePP.run',embed):
+            task=VideoDownloadTask(45,request['url'],self.folder.name,selected_height=720,output_name='altyazi.mp4',
+                stream=request['stream'],http_headers=request['headers'],connections=3,subtitles=('tr',))
+            task._run()
+        self.assertEqual(task.status,'Tamamlandı',task.error_message)
+        self.assertEqual(Path(task.target_filepath).stem,'altyazi')
+        self.assertEqual(len(embedded),1)
+        self.assertIn('Merhaba dünya'.encode(),embedded[0])
+        vtt=[headers for path,headers in self.seen if path=='/tr.vtt']
+        self.assertTrue(vtt)
+        self.assertTrue(all(h.get('Referer')==self.page and 'Cookie' not in h for h in vtt))
 
     def test_real_file_original_quality_and_range_download(self):
         reply=self.request('/stream-formats','/video.mp4','file',height=0)

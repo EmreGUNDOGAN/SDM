@@ -211,6 +211,8 @@ class AddDialog(QWidget):
         self.extra = {}  # request fields the choice carries on (headers_ref of a browser capture)
         self.cut = False
         self.sub = True
+        self.sub_tracks = []   # 2.0.7: the site's subtitle languages (set_formats)
+        self.sub_pick = None   # 2.0.7: the language picked in the browser menu
         root = QVBoxLayout(self)
         root.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.modal = QFrame()
@@ -341,7 +343,8 @@ class AddDialog(QWidget):
         self.sub_switch.setChecked(True)
         self.sub_switch.setAccessibleName('Altyazı')
         self.sub_switch.clicked.connect(lambda on: setattr(self, 'sub', on))
-        self.sub_row = option_row('Altyazı', 'Türkçe ve İngilizce SRT olarak yanına kaydedilir.', self.sub_switch)
+        self.sub_row = option_row('Altyazı', 'Türkçe ve İngilizce varsa videonun içine eklenir. İzlerken açıp kapatabilirsin.',
+                                  self.sub_switch)
         opts.addWidget(self.sub_row)
         self.cut_switch = Switch()
         self.cut_switch.setAccessibleName('Yalnız bir bölüm')
@@ -613,6 +616,7 @@ class AddDialog(QWidget):
             self.pick['video'] = min(range(len(qualities)),
                                      key=lambda i: abs((qualities[i].get('height') or 0) - self.preferred_height))
         self.vtitle.setText(found.get('title') or 'Video')
+        self.sub_tracks = [track['lang'] for track in found.get('subtitles') or []]
         from PySide6.QtGui import QImage
         self.cover.set_image(QImage.fromData(found['cover']) if found.get('cover') else None)
         minutes, secs = divmod(int(self.duration), 60)
@@ -628,6 +632,7 @@ class AddDialog(QWidget):
         self.lists = {'video': video_list([]), 'audio': audio_list(0)}
         self.pick = {'video': 0, 'audio': 0}
         self.vtitle.setText('Biçimler alınamadı')
+        self.sub_tracks = []
         self.cover.set_image(None)
         self.vmeta.setText(text)
         self.vsrc.setText('En iyi kalite yine de denenebilir.')
@@ -695,18 +700,27 @@ class AddDialog(QWidget):
 
     def choice(self):
         if self.mode == 'file':
-            return dict(url=self.url.text(), mode='file', name=self.name_edit.text().strip(), folder=self.folder,
-                        blackbox=self.blackbox, **self.extra)
+            return dict(self.extra, url=self.url.text(), mode='file', name=self.name_edit.text().strip(),
+                        folder=self.folder, blackbox=self.blackbox)
         label, _, mb = self._list()[self.pick[self.mode]]
-        return dict(url=self.url.text(), mode=self.mode, folder=self.folder, quality=label, subtitles=self.sub,
+        return dict(url=self.url.text(), mode=self.mode, folder=self.folder, quality=label, subtitles=self._subtitles(),
                     cut=self.cut, **self.extra, start=self.start_edit.text() if self.cut else None, end=self.end_edit.text() if self.cut else None,
                     size_mb=mb * self._fraction())
+
+    def _subtitles(self):
+        """2.0.7: languages to embed: the browser's pick, else the site's Turkish and English tracks."""
+        if not self.sub or self.mode != 'video' or self.cut:
+            return ()
+        if self.sub_pick in self.sub_tracks:
+            return (self.sub_pick,)
+        return tuple(lang for lang in self.sub_tracks if lang.split('-')[0].split('_')[0].lower() in ('tr', 'en'))
 
     # ---- show / hide ----
     def open_with(self, host: QWidget, url='', from_browser=False, extra=None, probe=True):
         """Open on a real link (clipboard, tray, browser); its formats are looked up at once."""
         self.chip.setVisible(from_browser)
         self.preferred_height = None
+        self.sub_pick = None
         self.extra = dict(extra or {})
         self.url.setText(url)
         self.open_over(host)
@@ -718,6 +732,12 @@ class AddDialog(QWidget):
         """2.0.5: the browser's Video / Yalnız ses choice (and the clicked height) carries into this dialog."""
         self.preferred_height = None if audio else height
         self.mode_buttons['audio' if audio else 'video'].click()
+
+    def prefer_subtitle(self, lang):
+        """2.0.7: the browser menu's Altyazı choice: a language, or '' for Altyazısız."""
+        self.sub = bool(lang)
+        self.sub_switch.setChecked(self.sub)
+        self.sub_pick = lang or None
 
     def open_over(self, host: QWidget):
         self.setGeometry(host.rect())

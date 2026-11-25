@@ -124,6 +124,7 @@ class AddMedia:
     numbered: bool = False             # album: "NN - Title" files in one folder
     title: Optional[str] = None        # the list's name for its folder and row
     file_name: Optional[str] = None    # optional output leaf name; never an absolute path
+    subtitles: tuple = ()              # video: subtitle languages ('tr', 'en'…) embedded as switchable tracks (2.0.7)
 
 
 @dataclass(frozen=True)

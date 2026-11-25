@@ -43,6 +43,17 @@
     #qf{display:flex;gap:6px;padding:8px 6px 2px;margin-top:6px;border-top:1px solid #ffffff14}#qf button{flex:1;min-height:30px;padding:0 10px;border-radius:99px;border:1px solid #ffffff1f;background:transparent;color:#EEF2EF;font-size:11.5px;font-weight:600;transition:background .14s}#qf button:hover{background:#ffffff14}
     #sent{display:flex;gap:8px;align-items:center;width:max-content;max-width:320px;margin:8px 0 0 auto;padding:8px 12px;border-radius:12px;background:#0b0e0deb;color:#EEF2EF;font-size:12.5px;box-shadow:0 10px 30px #00000066;animation:menu .24s cubic-bezier(.22,1,.36,1)}
     #sent::before{content:'✓';flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:#5fc39533;color:#7DD9AE;font-weight:700;font-size:12px}
+    /* 2.0.7 approved draft taslak-2.0.7: the Altyazı row above the qualities */
+    #subs{margin:2px 0 6px;padding:8px 8px 4px;border-top:1px solid #ffffff14}#subs .slab{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;color:#C2CBC6;margin-bottom:6px}
+    #subs .cc{font:700 9.5px 'JetBrains Mono',Consolas,monospace;border:1.5px solid currentColor;border-radius:3px;padding:0 3px}
+    #seg{display:flex;flex-wrap:wrap;gap:4px}#seg button{min-height:26px;padding:0 11px;border-radius:99px;border:1px solid transparent;background:#ffffff0f;color:#C2CBC6;font-size:11.5px;transition:background .16s,color .16s,border-color .16s,transform .12s}
+    #seg button:hover{background:#ffffff1f;color:#EEF2EF}#seg button:active{transform:scale(.96)}
+    #seg button[aria-pressed=true]{background:#6aa8ff26;border-color:#6aa8ff8c;color:#EEF2EF}#seg button[aria-pressed=true]::before{content:'✓ ';color:#7DD9AE}
+    #shint{font-size:10.5px;color:#8C9892;margin-top:6px}#subs.none #shint{margin-top:0}
+    :host([data-design=pano]) #subs .slab,:host([data-design=pano]) #seg button{color:#475569}:host([data-design=pano]) #seg button{background:#f1f5f9}
+    :host([data-design=pano]) #seg button[aria-pressed=true]{background:#ccfbf1;border-color:#0f766e;color:#0f172a}:host([data-design=pano]) #shint{color:#475569}
+    :host([data-design=yorunge]) #seg button{border-radius:0;border-color:#1f4456;background:transparent;color:#b9cad8}
+    :host([data-design=yorunge]) #seg button[aria-pressed=true]{border-color:#38e1ff;background:#38e1ff1a;color:#38e1ff}
     button:disabled{opacity:.55;cursor:wait}[hidden]{display:none!important}
     @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
     /* P07 Pano and F07 Yörünge; Atlas and Odak keep the base look above. */
@@ -91,7 +102,7 @@
     :host([data-music]) .ico{width:22px;height:22px;color:#fff}:host([data-music]) .ico i,:host([data-music]) .ico .chev{display:none}:host([data-music]) .ico .arrow{display:block}
     :host([data-music]) #qf{display:none}
     :host([data-music]) #tabs{display:flex;margin:0}:host([data-music]) #choices{border:0;padding:0}:host([data-music]) #choices button{display:flex}
-  </style><button id="toggle" aria-label="SDM ile indir"><span class="ico" aria-hidden="true"><i class="c1"></i><i class="c2"></i><i class="c3"></i><i class="c4"></i><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5l6 5 6-5"/><path d="M6 13l6 5 6-5"/></svg><svg class="arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/></svg></span><span class="lab">SDM ile indir</span></button><div id="panel" hidden><p id="title">Video kalitesi</p><div id="tabs" role="tablist"><button id="video-tab" role="tab" aria-selected="true">Video</button><button id="audio-tab" role="tab" aria-selected="false">Yalnız ses (MP3)</button></div><div id="status" aria-live="polite"></div><div id="choices"></div><div id="foot">Boyutlar tahminidir. Ses ve görüntü MKV olarak birleştirilir.</div><div id="qf"><button id="more">Diğer seçenekler…</button><button id="scan-page">Sayfayı tara</button></div></div><div id="sent" role="status" hidden></div>`;
+  </style><button id="toggle" aria-label="SDM ile indir"><span class="ico" aria-hidden="true"><i class="c1"></i><i class="c2"></i><i class="c3"></i><i class="c4"></i><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5l6 5 6-5"/><path d="M6 13l6 5 6-5"/></svg><svg class="arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/></svg></span><span class="lab">SDM ile indir</span></button><div id="panel" hidden><p id="title">Video kalitesi</p><div id="tabs" role="tablist"><button id="video-tab" role="tab" aria-selected="true">Video</button><button id="audio-tab" role="tab" aria-selected="false">Yalnız ses (MP3)</button></div><div id="status" aria-live="polite"></div><div id="subs" hidden><div class="slab"><span class="cc" aria-hidden="true">CC</span>Altyazı</div><div id="seg" role="group" aria-label="Altyazı seçimi"></div><div id="shint"></div></div><div id="choices"></div><div id="foot">Boyutlar tahminidir. Ses ve görüntü MKV olarak birleştirilir.</div><div id="qf"><button id="more">Diğer seçenekler…</button><button id="scan-page">Sayfayı tara</button></div></div><div id="sent" role="status" hidden></div>`;
   document.documentElement.append(host);
   // SDM's design as last stored by the extension; nothing here contacts SDM.
   function applyDesign(design) {
@@ -107,7 +118,34 @@
   let previousUrl = '', busy = false, mediaMode = 'video', preferredHeight = null;
   const CORNER_KEY = 'sdmCorner:' + location.hostname, corner = {dx: 0, dy: 0};
   let anchorBox = {width: 0, height: 0}, drag = null, suppressClick = false;
-  function setMode(mode){mediaMode=mode;for(const button of choices.children)button.hidden=button.dataset.media!==mode;root.getElementById('video-tab').setAttribute('aria-selected',String(mode==='video'));root.getElementById('audio-tab').setAttribute('aria-selected',String(mode==='audio'));root.getElementById('foot').textContent=mode==='audio'?'Boyutlar tahminidir. Ses MP3 olarak kaydedilir.':'Boyutlar tahminidir. Ses ve görüntü MKV olarak birleştirilir.';}
+  function setMode(mode){mediaMode=mode;for(const button of choices.children)button.hidden=button.dataset.media!==mode;root.getElementById('video-tab').setAttribute('aria-selected',String(mode==='video'));root.getElementById('audio-tab').setAttribute('aria-selected',String(mode==='audio'));root.getElementById('foot').textContent=mode==='audio'?'Boyutlar tahminidir. Ses MP3 olarak kaydedilir.':'Boyutlar tahminidir. Ses ve görüntü MKV olarak birleştirilir.';subs.hidden=!subsShown||mode==='audio';}
+  // 2.0.7 Altyazı row: '' = Altyazısız, a language = embedded in the video; null = SDM sent no list (row hidden).
+  const subs = root.getElementById('subs'), seg = root.getElementById('seg'), shint = root.getElementById('shint');
+  let subtitle = null, subsShown = false;
+  function subtitleHint() {
+    shint.textContent = subtitle === '' ? 'Video altyazısız iner.' : 'Videonun içine eklenir. İzlerken açıp kapatabilirsin.';
+  }
+  function showSubtitles(list) {
+    seg.replaceChildren(); subtitle = null; subsShown = Array.isArray(list);
+    subs.classList.toggle('none', subsShown && !list.length);
+    if (subsShown && !list.length) shint.textContent = 'Bu videoda ayrı bir altyazı bulunamadı. Görüntünün üstüne yazılmış altyazı varsa video ile birlikte iner.';
+    if (subsShown && list.length) {
+      subtitle = (list.find(track => /^tr(?:[-_]|$)/i.test(track.lang)) || {lang: ''}).lang;  // Türkçe first, else none
+      for (const track of [{lang: '', name: 'Altyazısız'}, ...list]) {
+        const button = document.createElement('button');
+        button.textContent = track.name; button.setAttribute('aria-pressed', String(track.lang === subtitle));
+        button.onclick = event => {
+          if (!event.isTrusted) return;
+          subtitle = track.lang;
+          for (const other of seg.children) other.setAttribute('aria-pressed', String(other === button));
+          subtitleHint();
+        };
+        seg.append(button);
+      }
+      subtitleHint();
+    }
+    subs.hidden = !subsShown || mediaMode === 'audio';
+  }
   root.getElementById('video-tab').onclick=()=>setMode('video');root.getElementById('audio-tab').onclick=()=>setMode('audio');
   document.addEventListener('pointerdown', event => {
     if (!panel.hidden && !event.composedPath().includes(host)) panel.hidden = true;
@@ -175,8 +213,9 @@
       if (busy) return;
       busy = true; button.disabled = true; status.textContent = 'SDM’ye gönderiliyor…';
       try {
-        await send(STREAM ? {type: 'stream-download', height: height || 0, audio, filesize}
-          : {type: 'download', url: downloadPageUrl(), height, audio,filesize,title:root.getElementById('title').textContent});
+        const picked = audio || subtitle === null ? {} : {subtitle};
+        await send(STREAM ? {type: 'stream-download', height: height || 0, audio, filesize, ...picked}
+          : {type: 'download', url: downloadPageUrl(), height, audio,filesize,title:root.getElementById('title').textContent, ...picked});
         status.textContent = 'SDM’de indirme seçim penceresi açıldı.';
         panel.hidden = true;
         sent('SDM’ye gönderildi · ' + head);
@@ -229,7 +268,7 @@
   async function openPicker() {
     if (!panel.hidden) { panel.hidden = true; return; }
     if (MUSIC) { panel.hidden = false; choices.replaceChildren(); musicChoices(); return; }
-    panel.hidden = false; choices.replaceChildren();setMode('video');
+    panel.hidden = false; choices.replaceChildren();showSubtitles(undefined);setMode('video');
     status.textContent = 'Videodaki kullanılabilir kaliteler alınıyor…'; toggle.disabled = true;
     try {
       pickerUrl = pageUrl();
@@ -246,6 +285,7 @@
         choice(quality.label + ' · Video + ses'+(quality===preferred?' · önerilen':'')+size, quality.height, false,quality.filesize,quality===preferred);
       }
       if (info.audio) choice('Yalnızca ses · MP3'+(info.audio_filesize?' · ~'+(info.audio_filesize/1024/1024).toFixed(0)+' MB':''), null, true,info.audio_filesize||0);
+      if (info.qualities.length) showSubtitles(info.subtitles);
       if(!info.qualities.length&&info.audio)setMode('audio');
       status.textContent = choices.childElementCount ? 'İndirmek istediğin kaliteyi seç.' : 'İndirilebilir format bulunamadı.';
     } catch(error) { status.textContent = error.message; }
