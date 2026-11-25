@@ -452,6 +452,33 @@ class RealStreamTests(unittest.TestCase):
         self.assertTrue(vtt)
         self.assertTrue(all(h.get('Referer')==self.page and 'Cookie' not in h for h in vtt))
 
+    def test_player_loaded_subtitle_file_is_offered_and_embedded(self):
+        """2.0.8: a film site's player loads its .vtt beside the stream (not in the manifest); SDM embeds that file."""
+        from video_downloader import VideoDownloadTask
+        tracks=[{'url':self.base+'/tr.vtt','label':''}]
+        reply=self.request('/stream-formats','/master.m3u8',subtitle_tracks=tracks)
+        self.assertEqual(reply.status_code,200,reply.text)
+        self.assertEqual(reply.json()['subtitles'],[{'lang':'tr','name':'Türkçe'}])
+        for bad in ([{'url':'file:///C:/x.vtt','label':''}],[{'url':self.base+'/tr.vtt','label':''}]*11,'x'):
+            self.assertEqual(self.request('/stream-formats','/master.m3u8',subtitle_tracks=bad).status_code,400)
+        reply=self.request('/stream-download','/master.m3u8',subtitle='tr',subtitle_tracks=tracks)
+        self.assertEqual(reply.status_code,202,reply.text)
+        request=self.bridge.pending.get_nowait()
+        self.assertEqual(request['subtitle_tracks'],tracks)
+        embedded=[]
+        def embed(processor,info):
+            embedded.extend(Path(track['filepath']).read_bytes() for track in info['requested_subtitles'].values())
+            return [],info
+        self.seen.clear()
+        with patch('yt_dlp.postprocessor.FFmpegEmbedSubtitlePP.run',embed):
+            task=VideoDownloadTask(46,request['url'],self.folder.name,selected_height=720,output_name='oynatici.mp4',
+                stream=request['stream'],http_headers=request['headers'],connections=3,subtitles=('tr',),
+                subtitle_tracks=request['subtitle_tracks'])
+            task._run()
+        self.assertEqual(task.status,'Tamamlandı',task.error_message)
+        self.assertEqual(embedded,[self.subtitle])
+        self.assertTrue(all(h.get('Referer')==self.page for path,h in self.seen if path=='/tr.vtt'))
+
     def test_real_file_original_quality_and_range_download(self):
         reply=self.request('/stream-formats','/video.mp4','file',height=0)
         self.assertEqual(reply.status_code,200,reply.text)

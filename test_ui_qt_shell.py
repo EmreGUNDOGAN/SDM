@@ -271,7 +271,8 @@ class ShellTests(unittest.TestCase):
             ticket = self.bridge.put(kind='video', url='https://cdn.example.org/v/master.m3u8',
                                      stream={'kind': 'hls', 'page_url': 'https://site.example.org/watch'},
                                      headers={'Referer': 'https://site.example.org/watch'},
-                                     filename='The Walking Dead 3. Sezon 8. Bölüm izle', subtitle='en')
+                                     filename='The Walking Dead 3. Sezon 8. Bölüm izle', subtitle='en',
+                                     subtitle_tracks=[{'url': 'https://cdn.example.org/tr.vtt', 'label': ''}])
             self.spin(lambda: dialog.isVisible() and not dialog.loading)
         self.assertEqual(fetch.call_args.args[1:3], ('https://site.example.org/watch', 'hls'))
         self.assertEqual([card.title.text() for card in dialog.cards], ['720p'])
@@ -281,6 +282,9 @@ class ShellTests(unittest.TestCase):
         self.assertEqual((add.stream_kind, add.page_url, add.height), ('hls', 'https://site.example.org/watch', 720))
         # 2.0.7: named after the page (not "master"), the browser's subtitle pick embedded
         self.assertEqual((add.file_name, add.subtitles), ('The Walking Dead 3. Sezon 8. Bölüm izle.mp4', ('en',)))
+        # 2.0.8: the player's own subtitle files reach the lookup and the download
+        self.assertEqual(fetch.call_args.args[4], [{'url': 'https://cdn.example.org/tr.vtt', 'label': ''}])
+        self.assertEqual(add.subtitle_tracks, (('https://cdn.example.org/tr.vtt', ''),))
         self.assertEqual(self.bridge.decisions, [(ticket, 'start')])
         dialog.prefer_subtitle('')   # Altyazısız in the browser: the switch goes off, nothing is embedded
         self.assertFalse(dialog.sub_switch.isChecked())

@@ -24,6 +24,18 @@ class SubtitleTests(unittest.TestCase):
         many = {'subtitles': {f'x{i}': [{'ext': 'vtt'}] for i in range(12)}}
         self.assertEqual(len(subtitle_options(many)), 8)
 
+    def test_player_files_get_stable_languages(self):
+        """2.0.8: label or address names the language; unknown or repeated ones get sub<n>; bad addresses refused."""
+        from stream_media import StreamValidationError, subtitle_tracks
+        tracks = [{'url': 'https://cdn.example/s/tr.vtt', 'label': ''}, {'url': 'https://cdn.example/a.vtt', 'label': 'İngilizce'},
+                  {'url': 'https://cdn.example/b.srt', 'label': 'Türkçe (SDH)'}, {'url': 'https://cdn.example/x.vtt', 'label': ''}]
+        self.assertEqual([lang for lang, _, _ in subtitle_tracks(tracks)], ['tr', 'en', 'sub3', 'sub4'])
+        self.assertEqual(subtitle_tracks(tracks), subtitle_tracks(tracks))
+        self.assertEqual(subtitle_tracks(None), [])
+        for bad in ([{'url': 'ftp://cdn.example/a.vtt'}], [{'url': 'https://cdn.example/a.vtt', 'label': 5}], {}):
+            with self.assertRaises(StreamValidationError):
+                subtitle_tracks(bad)
+
     def test_engine_keeps_valid_languages_and_refuses_the_rest(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(DownloadDatabase, '_instance', None):
             db = DownloadDatabase(Path(folder) / 'fixture.db')

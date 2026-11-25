@@ -125,6 +125,7 @@ class AddMedia:
     title: Optional[str] = None        # the list's name for its folder and row
     file_name: Optional[str] = None    # optional output leaf name; never an absolute path
     subtitles: tuple = ()              # video: subtitle languages ('tr', 'en'…) embedded as switchable tracks (2.0.7)
+    subtitle_tracks: tuple = ()        # stream: the player's own subtitle files as (url, label) pairs (2.0.8)
 
 
 @dataclass(frozen=True)

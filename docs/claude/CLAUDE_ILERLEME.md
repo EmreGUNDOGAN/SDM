@@ -1,5 +1,10 @@
 # Claude ilerleme — SDM
 
+## ▶ 2.0.8 (26 Kas; dal `claude/2.0.8`, klasör `SDM-2.0.6`, taban main 9727430) — kapsam: altyazı (oynatıcı dosyaları) + iki düğme
+Ayrıntı: [2.0.8_IS_TANIMLARI.md](2.0.8_IS_TANIMLARI.md). Kullanıcı site adresini verdi; dublaj seçimi kapsam dışı.
+- [x] Kod + testler: test_subtitles 4, test_browser_bridge (yeni gerçek test dahil) OK, media_adapter/transfer (yalnız ffmpeg yok 1), qt_shell (yalnız libtorrent 2), rows OK, eklenti stream/refresh/extension OK. Sürüm 2.0.8, RELEASE-NOTES-2.0.8.md.
+- [ ] Manifest → commit → push/PR (kullanıcı komutu) → Verify → birleştirme + release.yml → gizli `sdm-v2.0.8` (Latest değil).
+
 ## ▶ 2.0.7 (26 Kas; dal `claude/2.0.7`, klasör `SDM-2.0.6`, taban main e3f04f1) — kullanıcı: madde 2+3, "test et ve yayınla, hızlı"
 Sürüm numarası 2.0.7 önerildi, kullanıcı itiraz etmedi. Madde 1 (indirme sırasında boyut oynaması) bu sürümde YOK.
 Ayrıntı: [2.0.7_IS_TANIMLARI.md](2.0.7_IS_TANIMLARI.md).
@@ -8,7 +13,9 @@ Ayrıntı: [2.0.7_IS_TANIMLARI.md](2.0.7_IS_TANIMLARI.md).
   Yerel: test_subtitles 3 OK, RealStreamTests 9 OK, motor/köprü 114 (yalnız ffmpeg yok hataları 4, önceden de), test_ui_qt_shell (yalnız libtorrent 2), add/detail/rows/engine OK, eklenti testleri 6/6 OK. Gerçek ffmpeg (kurulu SDM'in tools'u, salt okunur) ile HLS+tr VTT → `subtitle mov_text tur`, ad doğru.
   Sekme 1: tarayıcı menüsünde kalitelerin üstünde Altyazı satırı (Altyazısız / diller; Türkçe varsa varsayılan), gömülü (MKV soft sub).
   Sekme 2: altyazı yoksa tek satır not. Sekme 3: `ui/add_dialog.py` `sub_switch` bugün işlevsiz (`subtitles` hiçbir yerde okunmuyor; `video_downloader` `writesubtitles: False`) → çalışır + metin. Sekme 4: eklenti yeni sürümü yalnız `onStartup`'ta fark ediyor (`background.js` ~185) → periyodik/bağlanınca kontrol.
-- [ ] Onaydan sonra: iş tanımı `docs/claude/2.0.7_IS_TANIMLARI.md`, kod, testler, sürüm 2.0.7, manifest, PR, Verify, yayın.
+- [x] Commit afa49a5, PR #76. Verify 45707817089 (runner'ı ben başlattım): windows-ui + engine-and-browser bütün test adımları başarılı (26 adım), yalnız upload-artifact "Artifact storage quota has been hit"; dialog-and-browser-previews windows-ui'ye bağlı olduğu için atlandı. Hiçbir repoda canlı artifact yok (API 0) → kota sayacı bayat (24 Kas'taki gibi). Kullanıcıya soruldu: 2.0.6'daki gibi bu farkla devam mı. 26 Kas kullanıcı: "kurulum dosyası ve yayına geçelim" → fark kabul. PR birleştirme izni sistemce reddedildi → komut kullanıcıya verildi (merge + release.yml publish=true). Kullanıcı çalıştırdı: release run 45709458905. Sırada: gizli `stenwick-surumler` `sdm-v2.0.7` (Latest DEĞİL, vault-v1.4.0 Latest kalır) setup + .sha256 + not; SDM-Updates'e YOK (2.0.6 son geçişti).
+- [x] 26 Kas SDM 2.0.7 YAYINLANDI: PR #76 birleşti (9727430), release run 45709458905 yeşil (checks + windows). Setup 141219968 bayt, SHA-256 d4b2fdb4…8cef. Gizli stenwick-surumler `sdm-v2.0.7` (Latest değil, vault-v1.4.0 Latest kaldı); yeniden indirilip SHA eşleşti. SDM-Updates'e konmadı. VS Code klasörü origin/main'e ff. Kurulumu kullanıcı dener.
+- [ ] GEÇİCİ (26 Kas kullanıcı isteği, kız arkadaşı ilk kurulum): açık SDM-Updates `v2.0.7` (Latest DEĞİL; latest v2.0.6 kaldı), setup + .sha256; hesapsız indirildi, SHA eşleşti. Kullanıcı "sil" deyince: `gh release delete v2.0.7 -R EmreGUNDOGAN/SDM-Updates --cleanup-tag --yes`.
 
 ## ▶ 2.0.6 (22 Kas; dal `claude/2.0.6`, klasör `SDM-2.0.6`, taban main 229dda7) — kullanıcı: sürüm 2.0.6, iş ağırlığı orta, 10 iş onaylı
 Ayrıntı: [2.0.6_IS_TANIMLARI.md](2.0.6_IS_TANIMLARI.md). Sıradaki adım: tam UI kontrolü sonucu → manifest → commit/PR → Verify (kullanıcıya link, dur) → birleşme → `release.yml` publish=true → gizli `stenwick-surumler` `sdm-v2.0.6` (Latest değil) + açık `SDM-Updates` v2.0.6 (son kez) — yerel `gh` ile, setup + .sha256 + not.

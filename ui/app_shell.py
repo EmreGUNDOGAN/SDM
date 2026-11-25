@@ -232,6 +232,8 @@ class Shell(QObject):
             stream = request['stream']
             self.show_window()
             extra = {'stream_kind': stream['kind'], 'page_url': stream['page_url']}
+            if request.get('subtitle_tracks'):  # 2.0.8: the player's own subtitle files
+                extra['subtitle_tracks'] = request['subtitle_tracks']
             # 2.0.7: the page's title, not the playlist's own name ("master"); the real extension replaces .mp4
             from utils import clean_filename
             name = request.get('filename', '') + '.mp4'
@@ -240,7 +242,8 @@ class Shell(QObject):
             self.window.add_dialog.open_with(self.window, request['url'], True, extra, probe=False)
             if request.get('subtitle') is not None:
                 self.window.add_dialog.prefer_subtitle(request['subtitle'])
-            self.link.probe_stream(request['url'], stream['kind'], stream['page_url'], request.get('filename', ''))
+            self.link.probe_stream(request['url'], stream['kind'], stream['page_url'], request.get('filename', ''),
+                                   request.get('subtitle_tracks'))
             return True
         if kind == 'batch':
             self.show_window()

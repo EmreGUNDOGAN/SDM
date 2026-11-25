@@ -58,6 +58,14 @@ function mediaKind(url, type) {
   if (type.startsWith('video/') || /\.(mp4|webm|mkv|mov|m4v)$/.test(path)) return 'file';
   return null;  // segments (.ts/.m4s), audio and everything else
 }
+// 2.0.8: subtitle files a player loads beside its stream (film sites switch them on and off).
+const SUBTITLE_LIMIT = 12;
+function subtitleFile(url, type) {
+  let path;
+  try { path = new URL(url).pathname.toLowerCase(); } catch { return false; }
+  type = (type || '').split(';')[0].trim().toLowerCase();
+  return /\.(vtt|srt)$/.test(path) || ['text/vtt', 'application/x-subrip', 'text/srt'].includes(type);
+}
 function header(details, name) {
   return details.responseHeaders?.find(item => item.name.toLowerCase() === name)?.value || '';
 }
@@ -82,6 +90,15 @@ function forgetTab(tabId) {
 }
 if (chrome.webRequest?.onHeadersReceived) chrome.webRequest.onHeadersReceived.addListener(details => {
   if (details.tabId < 0 || details.statusCode >= 400 || details.url.startsWith('http://127.0.0.1:49282/')) return;
+  if (subtitleFile(details.url, header(details, 'content-type'))) {
+    updateTab(details.tabId, stored => {
+      stored.subs = stored.subs || [];
+      if (stored.subs.length >= SUBTITLE_LIMIT || stored.subs.some(item => item.url === details.url)) return null;
+      stored.subs.push({url: details.url, frameId: details.frameId});
+      return stored;
+    });
+    return;
+  }
   const kind = mediaKind(details.url, header(details, 'content-type'));
   if (!kind) return;
   // Range replies carry the full size after '/'; small files are previews or ads.
@@ -104,6 +121,18 @@ function subtitleChoice(message) {
   return typeof message.subtitle === 'string' ? {subtitle: message.subtitle.slice(0, 24)} : {};
 }
 
+// 2.0.8: the player's <track> files (from the page menu) and the subtitle files the tab loaded, the stream's frame first.
+function subtitleTracks(stored, item, message) {
+  const web = url => typeof url === 'string' && /^https?:\/\//i.test(url) && url.length <= 2048;
+  const loaded = [...(stored.subs || [])].sort((a, b) => (b.frameId === item.frameId) - (a.frameId === item.frameId))
+    .map(sub => ({url: sub.url, label: ''}));
+  const page = Array.isArray(message.tracks) ? message.tracks.filter(track => web(track?.url))
+    .map(track => ({url: track.url, label: String(track.label || '').slice(0, 60)})) : [];
+  const tracks = [];
+  for (const track of [...page, ...loaded]) if (!tracks.some(other => other.url === track.url)) tracks.push(track);
+  return tracks.slice(0, 10);
+}
+
 // The first stream is the master playlist; the frame that asks is preferred.
 async function streamRequest(message, sender) {
   const stored = await tabMedia(sender.tab.id);
@@ -115,7 +144,8 @@ async function streamRequest(message, sender) {
   const web = url => /^https?:\/\//i.test(url || '') ? url : '';
   const page = web(item.frameId === sender.frameId ? sender.url : stored.frames[item.frameId]) || web(sender.tab.url);
   if (!page) throw new Error('Geçersiz sayfa');
-  const body = {media_url: item.url, page_url: page, kind: item.kind, title: (sender.tab.title || 'Video').slice(0, 240)};
+  const body = {media_url: item.url, page_url: page, kind: item.kind, title: (sender.tab.title || 'Video').slice(0, 240),
+    subtitle_tracks: subtitleTracks(stored, item, message)};
   if (message.type === 'stream-download') Object.assign(body, {height: Number.isInteger(message.height) ? message.height : 0,
     audio: message.audio === true, filesize: message.filesize || 0, ...subtitleChoice(message)});
   return request('/' + message.type, body);
@@ -129,8 +159,14 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.tab && sender.id === chrome.runtime.id && message.type === 'stream-state') {
     const tabId = sender.tab.id;
     updateTab(tabId, stored => { stored.frames[sender.frameId] = sender.url; return stored; })
-      .then(() => tabMedia(tabId)).then(stored => respond({result: {media: stored.media.length}}));
+      .then(() => tabMedia(tabId)).then(stored => respond({result: {media: stored.media.length, framed: !!stored.framed}}));
     return true;
+  }
+  if (sender.tab && sender.id === chrome.runtime.id && message.type === 'overlay-frame' && sender.frameId > 0) {
+    // 2.0.8: an embedded player shows its own button, so the top page must not add a second one over it.
+    updateTab(sender.tab.id, stored => { if (stored.framed) return null; stored.framed = true; return stored; });
+    chrome.tabs.sendMessage(sender.tab.id, {type: 'sdm-framed'}, {frameId: 0}).catch(() => {});
+    return;
   }
   if (sender.tab && sender.id === chrome.runtime.id && message.type === 'scan-page') {
     // Corner menu "Sayfayı tara": the popup's scan, every type but images, opened in SDM's batch window.

@@ -30,7 +30,8 @@ function serve(handler) {
     const url = new URL(req.url, 'http://x');
     const html = body => { res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'}); res.end(`<html><head><title>Film sayfası</title></head><body style="margin:40px">${body}</body></html>`); };
     if (url.pathname === '/watch') return html(`<iframe src="http://localhost:${site.address().port}/embed" style="width:820px;height:470px;border:0"></iframe>`);
-    if (url.pathname === '/embed') return html(VIDEO + load('master.m3u8'));
+    if (url.pathname === '/embed') return html(VIDEO + load('master.m3u8') + `<script>fetch('tr.vtt')</script>`);
+    if (url.pathname === '/tr.vtt') { res.writeHead(200, {'Content-Type': 'text/vtt'}); return res.end('WEBVTT\n'); }
     if (url.pathname === '/bare') return html(load('master.m3u8'));            // no <video>: canvas-style player
     if (url.pathname === '/small') return html(VIDEO + `<script>fetch('small.mp4')</script>`);
     if (url.pathname === '/plain') return html(VIDEO);
@@ -78,6 +79,9 @@ function serve(handler) {
     await page.goto(`http://127.0.0.1:${port}/watch`);
     const button = page.frameLocator('iframe').locator('#sdm-video-overlay').getByRole('button', {name: 'SDM ile indir'});
     await button.click();
+    await page.waitForTimeout(1500);
+    // 2.0.8: the player shows its own button, so the top page adds no second one over the iframe.
+    assert.equal(await page.locator('#sdm-video-overlay').isVisible(), false);
     // 2.0.7 Altyazı row: Türkçe preselected; the user picks English, then the quality.
     const frame = page.frameLocator('iframe');
     await frame.getByRole('button', {name: /^1080p · Video \+ ses · önerilen/}).waitFor();
@@ -95,12 +99,14 @@ function serve(handler) {
     assert.equal(formats.page_url, `http://localhost:${port}/embed`);
     assert.equal(formats.kind, 'hls');
     assert.equal(formats.title, 'Film sayfası');
+    // 2.0.8: the subtitle file the player loaded goes along (address only), for SDM to embed
+    assert.deepEqual(formats.subtitle_tracks, [{url: `http://localhost:${port}/tr.vtt`, label: ''}]);
     const download = received.find(item => item.path === '/stream-download').body;
     assert.equal(download.height, 1080);
     assert.equal(download.subtitle, 'en');
     assert.equal(download.media_url, formats.media_url);
     const media = (await stored())[0].media;
-    assert.deepEqual(media.map(item => item.url.split('/').pop()), ['master.m3u8', 'v720.m3u8']);  // no .ts segments
+    assert.deepEqual(media.map(item => item.url.split('/').pop()), ['master.m3u8', 'v720.m3u8']);  // no .ts segments, no .vtt
     const badge = () => worker.evaluate(async () => {
       const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
       return chrome.action.getBadgeText({tabId: tab.id});

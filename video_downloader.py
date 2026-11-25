@@ -175,9 +175,11 @@ class VideoDownloadTask:
         queue_consumer=None,
         settings=None,
         subtitles=(),
+        subtitle_tracks=(),
     ):
         self.download_id = download_id
         self.subtitles = list(subtitles)
+        self.subtitle_tracks = list(subtitle_tracks)  # 2.0.8: the player's own files, [{url, label}]
         self.queue_consumer = queue_consumer
         self.settings = dict(settings or {})
         self.url = url
@@ -426,8 +428,9 @@ class VideoDownloadTask:
                     from budget_http import budget_yt_dlp
                     budget_yt_dlp(ydl, self)
                 if self.stream is not None:
-                    from stream_media import extract_stream
-                    info = extract_stream(ydl, self.url, self.stream['kind'])
+                    from stream_media import extract_stream, add_subtitle_tracks, subtitle_tracks
+                    info = add_subtitle_tracks(extract_stream(ydl, self.url, self.stream['kind']),
+                                               subtitle_tracks(self.subtitle_tracks))
                 else:info = ydl.extract_info(self.url, download=False)
                 formats = info.get('requested_formats') or info.get('requested_downloads') or [info]
                 self._expected_total = sum(f.get('filesize') or f.get('filesize_approx') or 0 for f in formats)
