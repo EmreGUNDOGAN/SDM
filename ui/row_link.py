@@ -148,7 +148,8 @@ class RowLink(QObject):
                                  audio_codec=audio.get('codec'), audio_bitrate=audio.get('bitrate') if audio else None,
                                  entries=tuple(audio.get('entries') or ()), numbered=bool(audio.get('numbered')),
                                  title=audio.get('title'), stream_kind=stream.get('kind'), page_url=stream.get('page_url'),
-                                 subtitles=tuple(options.get('subtitles') or ()))
+                                 subtitles=tuple(options.get('subtitles') or ()),
+                                 subtitle_tracks=tuple((t['url'], t['label']) for t in options.get('subtitle_tracks') or ()))
         else:
             from utils import get_unique_filepath  # the old file stays; the new run gets "name (1).ext"
             command = c.Add(url=row['url'], folder=folder, file_name=get_unique_filepath(folder, row['filename']).name)

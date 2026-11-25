@@ -245,14 +245,46 @@ def extract_stream(ydl, url, kind):
         raise
 
 
-def fetch_stream_formats(media_url, page_url, kind, title=''):
+def subtitle_tracks(tracks):
+    """2.0.8: subtitle files the player loaded beside the stream (from the extension) -> [(lang, url, name)].
+    The language comes from the track's label or address; the same input always gives the same codes."""
+    if tracks is None:
+        return []
+    if not isinstance(tracks, list) or len(tracks) > 10:
+        raise StreamValidationError('Geçersiz altyazı listesi')
+    result, used = [], set()
+    for track in tracks:
+        if not isinstance(track, dict) or not isinstance(track.get('label', ''), str) or len(track.get('label', '')) > 60:
+            raise StreamValidationError('Geçersiz altyazı listesi')
+        url = track.get('url')
+        label = track.get('label', '').strip()
+        text = f'{label} {http_url(url).path}'.lower()
+        lang = ('tr' if re.search(r't(ü|u)rk|(^|[^a-z])tr([^a-z]|$)', text) else
+                'en' if re.search(r'engl|ngiliz|(^|[^a-z])en([^a-z]|$)', text) else '')  # 'İ'.lower() is 'i̇'
+        if not lang or lang in used:
+            lang = f'sub{len(result) + 1}'
+        used.add(lang)
+        result.append((lang, url, label or {'tr': 'Türkçe', 'en': 'English'}.get(lang, f'Altyazı {len(result) + 1}')))
+    return result
+
+
+def add_subtitle_tracks(info, tracks):
+    """Offer the player's files as yt-dlp subtitles when the manifest itself lists none."""
+    if tracks and not info.get('subtitles'):
+        info['subtitles'] = {lang: [{'url': url, 'ext': 'srt' if url.lower().split('?')[0].endswith('.srt') else 'vtt',
+                                     'name': name}] for lang, url, name in tracks}
+    return info
+
+
+def fetch_stream_formats(media_url, page_url, kind, title='', tracks=None):
     from video_downloader import format_options, tool_options
     from utils import clean_filename
     _, headers = stream_spec(media_url, page_url, kind)
+    tracks = subtitle_tracks(tracks)
     options = dict(quiet=True, no_warnings=True, noplaylist=True, skip_download=True,
                    socket_timeout=20, allow_unplayable_formats=True, **tool_options())
     with StreamYoutubeDL(options, headers) as ydl:
-        info = extract_stream(ydl, media_url, kind)
+        info = add_subtitle_tracks(extract_stream(ydl, media_url, kind), tracks)
     if title:info['title'] = clean_filename(title)
     result = format_options(info)
     if kind == 'file' and ('formats' not in info or info['formats']):

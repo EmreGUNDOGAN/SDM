@@ -53,6 +53,8 @@ def media_command(choice, folder):
         quality.update(start_s=seconds(choice['start']), end_s=seconds(choice['end']))
     if choice.get('stream_kind'):
         quality.update(stream_kind=choice['stream_kind'], page_url=choice['page_url'])
+        if choice.get('subtitle_tracks'):
+            quality.update(subtitle_tracks=tuple((t.get('url'), t.get('label', '')) for t in choice['subtitle_tracks']))
     if choice['mode'] != 'audio' and choice.get('subtitles'):
         quality.update(subtitles=tuple(choice['subtitles']))
     return c.AddMedia(url=choice['url'].strip(), folder=folder, queue=choice.get('queue') or 'Ana kuyruk', file_name=choice.get('name') or None, **quality)
@@ -205,14 +207,14 @@ class EngineLink(QObject):
             self.found.emit(url, with_cover(result))
         threading.Thread(target=run, name='SDM-FormatProbe', daemon=True).start()
 
-    def probe_stream(self, url, kind, page_url, title=''):
+    def probe_stream(self, url, kind, page_url, title='', tracks=None):
         """A stream the extension found on a page: formats through its page's Referer/Origin only."""
         self.window.add_dialog.set_loading()
 
         def run():
             from stream_media import fetch_stream_formats
             try:
-                result = dict(fetch_stream_formats(url, page_url, kind, title), kind='video')
+                result = dict(fetch_stream_formats(url, page_url, kind, title, tracks), kind='video')
             except Exception:
                 result = None
             self.found.emit(url, result)

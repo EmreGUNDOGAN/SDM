@@ -202,14 +202,15 @@ class BrowserBridge:
                                 raise ValueError('Geçersiz kalite seçimi')
                         # Re-inspect on download too: the browser cannot assert
                         # that a source is clear, public or still accessible.
-                        formats = fetch_stream_formats(media_url, page_url, stream['kind'], title)
+                        tracks = data.get('subtitle_tracks')
+                        formats = fetch_stream_formats(media_url, page_url, stream['kind'], title, tracks)
                         if self.path == '/stream-formats':
                             return self.send_json(200, formats)
                         from utils import clean_filename
                         ticket = bridge.enqueue({'kind':'video', 'url':media_url, 'stream':stream,
                             'headers':headers, 'height':height, 'audio':audio,
                             'filename':clean_filename(title or formats['title']), 'filesize':filesize,
-                            'subtitle':subtitle})
+                            'subtitle':subtitle, 'subtitle_tracks':tracks or []})
                         return self.send_json(202, {'ok':True, 'ticket':ticket})
                     url = validate_url(data.get('url'))
                     if self.path == '/formats':

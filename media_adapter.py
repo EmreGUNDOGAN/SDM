@@ -158,6 +158,13 @@ class MediaAdapter:
             options['output_name'] = command.file_name
         if command.subtitles:
             options['subtitles'] = list(command.subtitles)
+        if command.subtitle_tracks:
+            from stream_media import subtitle_tracks
+            tracks = [{'url': url, 'label': label} for url, label in command.subtitle_tracks]
+            if not command.stream_kind:
+                raise ValueError('subtitle_tracks')
+            subtitle_tracks(tracks)  # 2.0.8: public http(s) addresses only, at most 10
+            options['subtitle_tracks'] = tracks
         from video_section import validate_section
         validate_section(options['section'])
         if command.entries:
@@ -204,7 +211,8 @@ class MediaAdapter:
         task = video_task(record.did, record.url, record.path.parent, quality=o.get('quality', 'En İyi'),
                           selected_height=o.get('height'), section=o.get('section'), audio=o.get('audio'),
                           connections=record.connections, output_name=o.get('output_name'),
-                          subtitles=tuple(o.get('subtitles') or ()), **stream,
+                          subtitles=tuple(o.get('subtitles') or ()), subtitle_tracks=o.get('subtitle_tracks') or [],
+                          **stream,
                           queue_consumer=consume_queue, settings=self.engine.settings if self.engine is not None else None,
                           progress_callback=lambda *a: self._progress(run, *a),
                           status_callback=lambda *a: self._status(run, *a),

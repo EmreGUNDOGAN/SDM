@@ -184,10 +184,17 @@
   }
   // Known sites send their page address; any other site downloads the stream its tab loaded (background.js).
   const STREAM = !/(^|\.)(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|tiktok\.com|instagram\.com|x\.com|twitter\.com|reddit\.com|linkedin\.com|facebook\.com|twitch\.tv|soundcloud\.com)$/i.test(location.hostname);
-  let tabMedia = false;
+  let tabMedia = false, framed = false, reportedFrame = false;
   // Also registers this frame's address, the Referer for streams it loads.
   function refreshMedia() {
-    chrome.runtime.sendMessage({type: 'stream-state'}).then(reply => { tabMedia = reply?.result?.media > 0; position(); }).catch(() => {});
+    chrome.runtime.sendMessage({type: 'stream-state'}).then(reply => {
+      tabMedia = reply?.result?.media > 0; framed = !!reply?.result?.framed; position();
+    }).catch(() => {});
+  }
+  // 2.0.8: the player's own subtitle tracks (<track>), sent with the stream so SDM can embed them.
+  function pageTracks() {
+    return [...document.querySelectorAll('video track')].filter(track => ['subtitles', 'captions'].includes(track.kind)
+      && /^https?:\/\//i.test(track.src)).map(track => ({url: track.src, label: track.label || track.srclang || ''})).slice(0, 10);
   }
   const NOTE = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
   const BITRATE_NOTES = {320: 'en yüksek', 192: 'önerilen', 128: 'küçük dosya'};
@@ -214,7 +221,7 @@
       busy = true; button.disabled = true; status.textContent = 'SDM’ye gönderiliyor…';
       try {
         const picked = audio || subtitle === null ? {} : {subtitle};
-        await send(STREAM ? {type: 'stream-download', height: height || 0, audio, filesize, ...picked}
+        await send(STREAM ? {type: 'stream-download', height: height || 0, audio, filesize, tracks: pageTracks(), ...picked}
           : {type: 'download', url: downloadPageUrl(), height, audio,filesize,title:root.getElementById('title').textContent, ...picked});
         status.textContent = 'SDM’de indirme seçim penceresi açıldı.';
         panel.hidden = true;
@@ -274,7 +281,7 @@
       pickerUrl = pageUrl();
       if (!STREAM && !pickerUrl) throw new Error('Bu videonun gönderi bağlantısı bulunamadı; gönderiyi açıp tekrar dene.');
       const requestedUrl = pickerUrl;
-      const info = await send(STREAM ? {type: 'stream-formats'} : {type: 'formats', url: pickerUrl});
+      const info = await send(STREAM ? {type: 'stream-formats', tracks: pageTracks()} : {type: 'formats', url: pickerUrl});
       if (!STREAM && (pageUrl() !== requestedUrl || pickerUrl !== requestedUrl)) throw new Error('Gönderi değişti; indirme menüsünü yeniden aç.');
       if (info.design) applyDesign(info.design);
       root.getElementById('title').textContent = info.title;
@@ -328,6 +335,7 @@
     if(message.type==='sdm-open-picker') {panel.hidden=true;openPicker();}
     if(message.type==='sdm-error') {panel.hidden=false;status.textContent=message.message;}
     if(message.type==='sdm-media' && !tabMedia) {tabMedia=true;position();}
+    if(message.type==='sdm-framed' && !framed) {framed=true;position();}
   });
   function checkPage() {
     const current = pageUrl();
@@ -364,7 +372,12 @@
     let anchor = videos.includes(preferredVideo) ? preferredVideo : videos.find(video => !video.paused && !video.ended) || videos[0];
     activeVideo = anchor || null;
     checkPage();  // compare after selecting the video; an old anchor must not close the new picker.
-    if (!anchor && STREAM && tabMedia && window.top === window) {
+    // 2.0.8: an embedded player showing its own button tells the top page; one button per video.
+    if (anchor && window.top !== window && !reportedFrame) {
+      reportedFrame = true;
+      chrome.runtime.sendMessage({type: 'overlay-frame'}).catch(() => {});
+    }
+    if (!anchor && STREAM && tabMedia && !framed && window.top === window) {
       const frames = [...document.querySelectorAll('iframe')].filter(frame => {
         const r = frame.getBoundingClientRect();
         return r.width > 180 && r.height > 100 && r.bottom > 0 && r.top < innerHeight;
