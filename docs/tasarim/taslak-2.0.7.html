@@ -1,0 +1,212 @@
+<title>SDM 2.0.7 Taslağı</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: one stage per tab; each stage shows the real SDM surface (dark player + menu, Ekle window, notice) with notes beside it. */
+:root{
+  --bg:#0c0f0e;--fg:#e9eeeb;--muted:#8c9892;--line:#ffffff1a;--panel:#0f1312f5;--chip:#ffffff0f;
+  --accent:#6aa8ff;--mint:#5fc395;--new:#f2b84b;--player:#1d2321;
+  --ui:'Segoe UI Variable Text','Segoe UI',Inter,system-ui,sans-serif;--mono:'JetBrains Mono',Consolas,monospace;
+  color-scheme:dark}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--bg:#eef1ef;--fg:#16201c;--muted:#5d6b64;--line:#16201c1f;color-scheme:light}}
+:root[data-theme="light"]{--bg:#eef1ef;--fg:#16201c;--muted:#5d6b64;--line:#16201c1f;color-scheme:light}
+body{background:var(--bg);color:var(--fg);font:14px/1.5 var(--ui);padding-block:24px 48px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+main{max-width:1060px;margin:0 auto;display:grid;gap:20px}
+h1{font-size:22px;margin:0;text-wrap:balance}
+.lead{color:var(--muted);margin:0;max-width:70ch}
+nav{display:flex;gap:6px;flex-wrap:wrap}
+nav button{font:600 13px var(--ui);color:var(--muted);background:transparent;border:1px solid var(--line);border-radius:99px;padding:8px 14px;cursor:pointer;transition:background .16s,color .16s,border-color .16s}
+nav button:hover{color:var(--fg);border-color:var(--muted)}
+nav button[aria-selected=true]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.stage{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:24px;align-items:start;animation:in .28s cubic-bezier(.22,1,.36,1)}
+@keyframes in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (max-width:760px){.stage{grid-template-columns:1fr}}
+.notes{display:grid;gap:10px;min-width:0}
+.notes h2{font-size:16px;margin:0}
+.notes ol,.notes ul{margin:0;padding-left:20px;display:grid;gap:6px}
+.tag{display:inline-block;font:700 10.5px var(--mono);letter-spacing:.6px;color:#1b1406;background:var(--new);border-radius:4px;padding:1px 6px;vertical-align:1px}
+.muted{color:var(--muted)}
+
+/* Player + overlay: copied from extension/content.js (Atlas base look) */
+.player{position:relative;min-width:0;border-radius:12px;overflow:hidden;background:radial-gradient(120% 90% at 20% 30%,#2c3632,#0d100f 70%);min-height:520px;padding:14px;display:flex;justify-content:flex-end;align-items:flex-start;color:#eef2ef}
+.player::after{content:'';position:absolute;left:14px;right:14px;bottom:14px;height:4px;border-radius:2px;background:linear-gradient(90deg,#ff3b3b 38%,#ffffff33 38%)}
+.ov{display:grid;justify-items:end;gap:8px;width:min(330px,100%)}
+.pill{display:flex;align-items:center;gap:8px;height:40px;padding:0 14px 0 10px;border-radius:999px;border:1px solid #ffffff24;background:#0b0e0df0;color:#eef2ef;font:700 13px var(--ui);box-shadow:0 8px 24px #00000059}
+.ico{width:22px;height:22px;border:2px solid #5fc395;border-radius:4px;display:grid;place-items:center;color:#6aa8ff;font-size:11px;line-height:1}
+.panel{width:100%;padding:8px;border-radius:14px;background:#0f1312f5;border:1px solid #ffffff1a;box-shadow:0 24px 60px #00000080;font-size:13px}
+.ptitle{font-size:12px;font-weight:600;color:#c2cbc6;padding:6px 8px 8px}
+.ptabs{display:inline-flex;margin:0 8px 6px;padding:3px;border-radius:99px;background:#ffffff0f;gap:2px}
+.ptabs span{border-radius:99px;padding:3px 10px;font-size:11.5px;font-weight:700;color:#8c9892}
+.ptabs span.on{background:#ffffff1f;color:#eef2ef}
+.status{font-size:11.5px;color:#8c9892;margin:6px 8px}
+.choices{border-top:1px solid #ffffff14;padding-top:6px;display:grid}
+.q{display:grid;grid-template-columns:minmax(62px,auto) minmax(0,1fr) auto;gap:8px;align-items:center;min-height:36px;padding:0 10px;border-radius:8px;color:#eef2ef;font-size:12.5px;transition:background .12s;cursor:pointer}
+.q:hover{background:#ffffff14}.q.rec{background:#6aa8ff1f}
+.q b{font:700 13px var(--mono)}.q small{color:#8c9892;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.q .sz{font:12px var(--mono);color:#c2cbc6}
+.foot{margin-top:6px;padding:8px 8px 2px;border-top:1px solid #ffffff14;color:#8c9892;font-size:11px;line-height:1.5}
+.qf{display:flex;gap:6px;padding:8px 6px 2px;margin-top:6px;border-top:1px solid #ffffff14}
+.qf span{flex:1;text-align:center;padding:6px 10px;border-radius:99px;border:1px solid #ffffff1f;font-size:11.5px;font-weight:600}
+
+/* NEW: subtitle row */
+.subs{margin:6px 0 2px;padding:8px 8px 4px;border-top:1px solid #ffffff14;outline:1.5px dashed var(--new);outline-offset:3px;border-radius:6px}
+.subs .lab{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;color:#c2cbc6;margin-bottom:6px}
+.cc{font:700 9.5px var(--mono);border:1.5px solid currentColor;border-radius:3px;padding:0 3px;color:#c2cbc6}
+.seg{position:relative;display:flex;flex-wrap:wrap;gap:4px}
+.seg button{position:relative;font:600 11.5px var(--ui);color:#c2cbc6;background:#ffffff0f;border:1px solid transparent;border-radius:99px;padding:5px 11px;cursor:pointer;transition:background .16s,color .16s,border-color .16s,transform .12s}
+.seg button:hover{background:#ffffff1f;color:#eef2ef}
+.seg button:active{transform:scale(.96)}
+.seg button[aria-pressed=true]{background:#6aa8ff26;border-color:#6aa8ff8c;color:#eef2ef}
+.seg button[aria-pressed=true]::before{content:'✓ ';color:#7dd9ae}
+.subs .hint{font-size:10.5px;color:#8c9892;margin-top:6px}
+.subs.none{outline-color:#ffffff33}
+.sent{display:flex;gap:8px;align-items:center;max-width:330px;padding:8px 12px;border-radius:12px;background:#0b0e0deb;color:#eef2ef;font-size:12.5px;box-shadow:0 10px 30px #00000066;animation:in .24s cubic-bezier(.22,1,.36,1)}
+.sent::before{content:'✓';flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:#5fc39533;color:#7dd9ae;font-weight:700;font-size:12px}
+
+/* Ekle window (Atlas dark) */
+.win{min-width:0;border-radius:14px;background:#131816;border:1px solid #ffffff14;box-shadow:0 24px 60px #00000066;padding:18px;color:#eef2ef;display:grid;gap:12px}
+.win h3{margin:0;font-size:15px}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.card{border:1px solid #ffffff1a;border-radius:10px;padding:10px;font:700 13px var(--mono);display:grid;gap:2px}
+.card small{font:400 11px var(--ui);color:#8c9892}.card.on{border-color:#6aa8ff;background:#6aa8ff14}
+.opt{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;background:#ffffff08}
+.opt div{flex:1;min-width:0}.opt b{display:block;font-size:13px}.opt small{color:#8c9892;font-size:12px}
+.opt.changed{outline:1.5px dashed var(--new);outline-offset:3px}
+.sw{width:38px;height:22px;border-radius:99px;background:#5fc395;position:relative;flex:none}.sw::after{content:'';position:absolute;right:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff}
+.sw.off{background:#ffffff26}.sw.off::after{right:auto;left:3px}
+.old{text-decoration:line-through;color:#8c9892}
+.cmp{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media (max-width:520px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.cmp{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+
+<main>
+  <header style="display:grid;gap:6px">
+    <h1>SDM 2.0.7 taslağı: altyazı ve eklentinin kendiliğinden güncellenmesi</h1>
+    <p class="lead">Sarı kesik çizgiyle işaretli yerler yeni. Geri kalan her şey bugünkü SDM ile aynı.</p>
+  </header>
+  <nav role="tablist" aria-label="Taslak sekmeleri">
+    <button role="tab" id="t1" aria-selected="true" data-p="p1">1 · Tarayıcıda altyazı</button>
+    <button role="tab" id="t2" aria-selected="false" data-p="p2">2 · Altyazı bulunamazsa</button>
+    <button role="tab" id="t3" aria-selected="false" data-p="p3">3 · Program içinde ekleme</button>
+    <button role="tab" id="t4" aria-selected="false" data-p="p4">4 · Eklentinin güncellenmesi</button>
+  </nav>
+
+  <section class="stage" id="p1">
+    <div class="player" aria-label="Video sitesi örneği">
+      <div class="ov">
+        <div class="pill"><span class="ico">⇣</span>SDM ile indir</div>
+        <div class="panel">
+          <div class="ptitle">The Walking Dead 3. Sezon 8. Bölüm izle</div>
+          <div class="ptabs"><span class="on">Video</span><span>Yalnız ses</span></div>
+          <div class="status">İndirmek istediğin kaliteyi seç.</div>
+          <div class="subs" aria-label="Yeni altyazı satırı">
+            <div class="lab"><span class="cc">CC</span>Altyazı <span class="tag">YENİ</span></div>
+            <div class="seg" role="group" aria-label="Altyazı seçimi" id="seg1">
+              <button aria-pressed="false">Altyazısız</button>
+              <button aria-pressed="true">Türkçe</button>
+              <button aria-pressed="false">English</button>
+            </div>
+            <div class="hint" id="hint1">Videonun içine eklenir. İzlerken açıp kapatabilirsin.</div>
+          </div>
+          <div class="choices">
+            <div class="q rec"><b>1080p</b><small>Video + ses · önerilen</small><span class="sz">≈ 814 MB</span></div>
+            <div class="q"><b>720p</b><small>Video + ses</small><span class="sz">≈ 452 MB</span></div>
+            <div class="q"><b>480p</b><small>Video + ses</small><span class="sz">≈ 238 MB</span></div>
+          </div>
+          <div class="foot">Boyutlar tahminidir. Ses ve görüntü MKV olarak birleştirilir.</div>
+          <div class="qf"><span>Sayfayı tara</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <h2>Menüye yeni bir altyazı satırı eklenir</h2>
+      <ol>
+        <li>Menü açılınca SDM, videonun ayrı altyazılarını da arar.</li>
+        <li>Altyazı varsa kalitelerin üstünde <b>Altyazı</b> satırı çıkar. Satırda bulunan diller ve <b>Altyazısız</b> seçeneği yer alır.</li>
+        <li>Türkçe varsa önce o seçili gelir, yoksa <b>Altyazısız</b> seçili gelir.</li>
+        <li>Dili seçtikten sonra kaliteye tıklarsın, indirme bugünkü gibi başlar.</li>
+        <li>Altyazı videonun içine eklenir, ayrı dosya oluşmaz. VLC veya Filmler uygulamasında altyazı düğmesinden açıp kapatırsın.</li>
+      </ol>
+      <p class="muted">“Yalnız ses” sekmesinde bu satır gizlenir. Dil düğmeleri tıklanabilir, deneyebilirsin.</p>
+    </div>
+  </section>
+
+  <section class="stage" id="p2" hidden>
+    <div class="player">
+      <div class="ov">
+        <div class="pill"><span class="ico">⇣</span>SDM ile indir</div>
+        <div class="panel">
+          <div class="ptitle">Örnek video</div>
+          <div class="ptabs"><span class="on">Video</span><span>Yalnız ses</span></div>
+          <div class="status">İndirmek istediğin kaliteyi seç.</div>
+          <div class="subs none">
+            <div class="lab"><span class="cc">CC</span>Altyazı</div>
+            <div class="hint" style="margin-top:0">Bu videoda ayrı bir altyazı bulunamadı. Görüntünün üstüne yazılmış altyazı varsa video ile birlikte iner.</div>
+          </div>
+          <div class="choices">
+            <div class="q rec"><b>1080p</b><small>Video + ses · önerilen</small><span class="sz">≈ 610 MB</span></div>
+            <div class="q"><b>720p</b><small>Video + ses</small><span class="sz">≈ 340 MB</span></div>
+          </div>
+          <div class="foot">Boyutlar tahminidir. Ses ve görüntü MKV olarak birleştirilir.</div>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <h2>Altyazı bulunamazsa ne olur?</h2>
+      <ul>
+        <li>Dil düğmeleri görünmez. Yerine neden altyazı olmadığını anlatan tek satırlık bir not çıkar.</li>
+        <li>Bazı siteler altyazıyı ayrı bir parça olarak vermez ya da görüntünün üstüne yazar. Bu durumda altyazıyı ayıramayız.</li>
+        <li>Video yine indirilebilir, akış değişmez.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="stage" id="p3" hidden>
+    <div class="win">
+      <h3>Ekle · kalite seçimi</h3>
+      <div class="cards">
+        <div class="card on">1080p<small>≈ 814 MB</small></div>
+        <div class="card">720p<small>≈ 452 MB</small></div>
+        <div class="card">480p<small>≈ 238 MB</small></div>
+        <div class="card">360p<small>≈ 140 MB</small></div>
+      </div>
+      <div class="opt changed"><div><b>Altyazı <span class="tag">ÇALIŞIR HALE GELİR</span></b><small>Türkçe ve İngilizce varsa videonun içine eklenir. İzlerken açıp kapatabilirsin.</small></div><span class="sw" aria-hidden="true"></span></div>
+      <div class="opt"><div><b>Yalnız bir bölüm</b><small>Başlangıç ve bitiş zamanını yaz.</small></div><span class="sw off" aria-hidden="true"></span></div>
+    </div>
+    <div class="notes">
+      <h2>Programdaki Ekle penceresi</h2>
+      <p>Bu pencerede <b>Altyazı</b> anahtarı zaten var. Ancak bugün bir işe yaramıyor, açık olsa bile altyazı inmiyor. Görünüm aynı kalır, anahtar çalışır hale gelir. Yalnız açıklama yazısı değişir:</p>
+      <div class="cmp">
+        <div><small class="muted">Bugün</small><p class="old" style="margin:4px 0 0">Türkçe ve İngilizce SRT olarak yanına kaydedilir.</p></div>
+        <div><small class="muted">2.0.7</small><p style="margin:4px 0 0">Türkçe ve İngilizce varsa videonun içine eklenir. İzlerken açıp kapatabilirsin.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="stage" id="p4" hidden>
+    <div class="player" style="min-height:260px">
+      <div class="ov">
+        <div class="pill"><span class="ico">⇣</span>SDM ile indir</div>
+        <div class="sent">SDM eklentisi 2.0.7 dosyaları doğrulanarak yenilendi.</div>
+      </div>
+    </div>
+    <div class="notes">
+      <h2>Eklenti kendiliğinden güncellenir</h2>
+      <ol>
+        <li>SDM güncellenince eklenti dosyaları da otomatik olarak yenilenir. Bunun için eklentinin SDM'in kendi klasöründen yüklenmiş olması yeterli.</li>
+        <li>Bugün eklenti yeni sürümü yalnız tarayıcı yeniden açılınca fark ediyor. 2.0.7'de tarayıcı açıkken de birkaç dakika içinde fark edecek. Ayrıca SDM'e ilk bağlandığında da kontrol edecek.</li>
+        <li>Eklenti kendini yeniden yükler ve bugün de kullanılan kısa bildirimi gösterir. Bunun için senin bir şey yapman gerekmez.</li>
+        <li>Açık sekmelerde eski düğme kalmasın diye o sayfaları yenilemek yeterli. Ekran görüntüsünde gördüğün iki simge sorunu da bundandı.</li>
+      </ol>
+      <p class="muted">Yeni bir ekran yok. Bildirim bugünkü bildirimin aynısı.</p>
+    </div>
+  </section>
+</main>
+
+<script>
+const tabs=[...document.querySelectorAll('nav button')];
+tabs.forEach(t=>t.addEventListener('click',()=>{tabs.forEach(o=>{o.setAttribute('aria-selected',String(o===t));document.getElementById(o.dataset.p).hidden=o!==t;});}));
+const seg=document.getElementById('seg1'),hint=document.getElementById('hint1');
+seg.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;for(const o of seg.children)o.setAttribute('aria-pressed',String(o===b));
+hint.textContent=b.textContent==='Altyazısız'?'Video altyazısız iner.':'Videonun içine eklenir. İzlerken açıp kapatabilirsin.';});
+</script>

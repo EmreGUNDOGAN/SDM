@@ -34,6 +34,15 @@ def get_token():
     return path.read_text(encoding='ascii').strip()
 
 
+def checked_subtitle(data):
+    """2.0.7: the page menu's subtitle choice: a language code, '' for Altyazısız, None when not sent."""
+    subtitle = data.get('subtitle')
+    from video_downloader import SUBTITLE_LANG
+    if subtitle is not None and (not isinstance(subtitle, str) or subtitle and not SUBTITLE_LANG.fullmatch(subtitle)):
+        raise ValueError('Geçersiz altyazı seçimi')
+    return subtitle
+
+
 def validate_batch(urls):
     """Scanned page links: http(s) only, no credentials, no loopback/private literal hosts.
 
@@ -181,6 +190,7 @@ class BrowserBridge:
                         title = data.get('title', '')
                         if not isinstance(title, str) or len(title) > 240 or any(ord(c) < 32 or ord(c) == 127 for c in title):
                             raise ValueError('Geçersiz video başlığı')
+                        subtitle = checked_subtitle(data)
                         if not should_capture(media_url, page_url, load_settings(),
                                 'video.mp3' if data.get('audio') else 'video.mp4'):
                             return self.send_json(409, {'error':'Bu sitede SDM yakalaması kapalı'})
@@ -198,7 +208,8 @@ class BrowserBridge:
                         from utils import clean_filename
                         ticket = bridge.enqueue({'kind':'video', 'url':media_url, 'stream':stream,
                             'headers':headers, 'height':height, 'audio':audio,
-                            'filename':clean_filename(title or formats['title']), 'filesize':filesize})
+                            'filename':clean_filename(title or formats['title']), 'filesize':filesize,
+                            'subtitle':subtitle})
                         return self.send_json(202, {'ok':True, 'ticket':ticket})
                     url = validate_url(data.get('url'))
                     if self.path == '/formats':
@@ -226,7 +237,8 @@ class BrowserBridge:
                                 (type(height) is not int or not 1 <= height <= 16384)):
                             raise ValueError('Geçersiz kalite seçimi')
                         ticket = bridge.enqueue({'kind':'video','url':url,'height':height,'audio':audio,
-                            'filename':str(data.get('title','Video'))[:240],'filesize':data.get('filesize',0)})
+                            'filename':str(data.get('title','Video'))[:240],'filesize':data.get('filesize',0),
+                            'subtitle':checked_subtitle(data)})
                         return self.send_json(202, {'ok': True,'ticket':ticket})
                     self.send_json(404, {'error': 'Bilinmeyen işlem'})
                 except StreamDRMError:

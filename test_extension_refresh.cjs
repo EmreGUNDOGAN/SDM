@@ -21,6 +21,13 @@ const fs=require('fs'),path=require('path'),crypto=require('crypto'),assert=requ
     await popup.getByRole('button',{name:'Eklentiyi yenile',exact:true}).click();
     await new Promise(resolve=>setTimeout(resolve,1000));
     assert.equal(await worker.evaluate(()=>globalThis.testReloadCalled),true);
-    console.log('Real Chromium file hash validation, mismatched-copy rejection, popup and reload invocation: OK (runtime.reload mocked; command-line/CDP installs are disabled by Chrome on real reload)');
+    // 2.0.7: while the browser stays open a 5 minute alarm checks SDM's version; a newer one reloads after verification.
+    assert.equal((await worker.evaluate(()=>chrome.alarms.get('sdm-update'))).periodInMinutes,5);
+    await worker.evaluate(()=>{globalThis.testReloadCalled=false;});
+    assert.equal(await worker.evaluate(async()=>{await updateFromSdm();return globalThis.testReloadCalled;}),true);
+    await worker.evaluate(status=>{globalThis.testReloadCalled=false;chrome.runtime.sendNativeMessage=async()=>status;},
+      {version:JSON.parse(fs.readFileSync(path.join(folder,'manifest.json'),'utf8')).version,files});
+    assert.equal(await worker.evaluate(async()=>{await updateFromSdm();return globalThis.testReloadCalled;}),false);  // same version: no reload
+    console.log('Real Chromium file hash validation, mismatched-copy rejection, popup and reload invocation, update alarm: OK (runtime.reload mocked; command-line/CDP installs are disabled by Chrome on real reload)');
   }finally{await context.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

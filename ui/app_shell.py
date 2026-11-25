@@ -231,8 +231,15 @@ class Shell(QObject):
             self.ticket = request['ticket']
             stream = request['stream']
             self.show_window()
-            self.window.add_dialog.open_with(self.window, request['url'], True,
-                                             {'stream_kind': stream['kind'], 'page_url': stream['page_url']}, probe=False)
+            extra = {'stream_kind': stream['kind'], 'page_url': stream['page_url']}
+            # 2.0.7: the page's title, not the playlist's own name ("master"); the real extension replaces .mp4
+            from utils import clean_filename
+            name = request.get('filename', '') + '.mp4'
+            if len(name) > 4 and clean_filename(name) == name:
+                extra['name'] = name
+            self.window.add_dialog.open_with(self.window, request['url'], True, extra, probe=False)
+            if request.get('subtitle') is not None:
+                self.window.add_dialog.prefer_subtitle(request['subtitle'])
             self.link.probe_stream(request['url'], stream['kind'], stream['page_url'], request.get('filename', ''))
             return True
         if kind == 'batch':
@@ -244,6 +251,8 @@ class Shell(QObject):
             self.ticket = request['ticket']
             self.open_link(request['url'], from_browser=True)
             self.window.add_dialog.prefer(bool(request.get('audio')), request.get('height'))
+            if request.get('subtitle') is not None:
+                self.window.add_dialog.prefer_subtitle(request['subtitle'])
             return True
         if kind == 'file':  # N5; already inspected by the bridge (with the page's cookie), no second lookup
             self.ticket = request['ticket']

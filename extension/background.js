@@ -10,6 +10,7 @@ async function connect() {
     .then(value => {
       if (!value.token || value.port !== 49282) throw new Error('SDM bağlantısı kurulamadı. Setup paketini yeniden çalıştırın.');
       connection = value;
+      chrome.alarms.create(UPDATE_ALARM + '-soon', {delayInMinutes: 1});  // not now: a reload would drop this request
       return value;
     }).finally(() => { connecting = null; });
   return connecting;
@@ -98,6 +99,11 @@ if (chrome.webRequest?.onHeadersReceived) chrome.webRequest.onHeadersReceived.ad
 chrome.tabs.onRemoved.addListener(forgetTab);
 chrome.tabs.onUpdated.addListener((tabId, change) => { if (change.url) forgetTab(tabId); });
 
+// 2.0.7: the page menu's Altyazı choice (a language or '' for none); SDM validates it again.
+function subtitleChoice(message) {
+  return typeof message.subtitle === 'string' ? {subtitle: message.subtitle.slice(0, 24)} : {};
+}
+
 // The first stream is the master playlist; the frame that asks is preferred.
 async function streamRequest(message, sender) {
   const stored = await tabMedia(sender.tab.id);
@@ -111,7 +117,7 @@ async function streamRequest(message, sender) {
   if (!page) throw new Error('Geçersiz sayfa');
   const body = {media_url: item.url, page_url: page, kind: item.kind, title: (sender.tab.title || 'Video').slice(0, 240)};
   if (message.type === 'stream-download') Object.assign(body, {height: Number.isInteger(message.height) ? message.height : 0,
-    audio: message.audio === true, filesize: message.filesize || 0});
+    audio: message.audio === true, filesize: message.filesize || 0, ...subtitleChoice(message)});
   return request('/' + message.type, body);
 }
 
@@ -161,7 +167,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   } catch { respond({error: 'Geçersiz sayfa'}); return; }
   const body = message.type === 'formats' ? {url: message.url}
     : message.type === 'music' ? {url: message.url, bitrate: message.bitrate, list: message.list === true}
-    : {url: message.url, height: message.height, audio: message.audio === true, title:message.title, filesize:message.filesize};
+    : {url: message.url, height: message.height, audio: message.audio === true, title:message.title, filesize:message.filesize,
+       ...subtitleChoice(message)};
   request('/' + message.type, body).then(result => respond({result})).catch(error => respond({error: error.message}));
   return true;
 });
@@ -182,7 +189,8 @@ async function verifyExtensionFiles() {
   return {reload:true,version:status.version};
 }
 
-chrome.runtime.onStartup.addListener(async()=> {
+// SDM's update rewrites the files in its extension folder; a newer SDM version reloads the extension.
+async function updateFromSdm() {
   try {
     const status=await chrome.runtime.sendNativeMessage(HOST,{action:'extension-status'});
     if(status.version && status.version!==chrome.runtime.getManifest().version) {
@@ -190,7 +198,13 @@ chrome.runtime.onStartup.addListener(async()=> {
       if(verified.reload)chrome.runtime.reload();
     }
   } catch { /* The popup provides actionable feedback when SDM is unavailable. */ }
-});
+}
+chrome.runtime.onStartup.addListener(updateFromSdm);
+// 2.0.7: also while the browser stays open (every 5 minutes, and a minute after SDM first answers),
+// so an update needs no browser restart. Created only once: re-creating would restart its countdown.
+const UPDATE_ALARM = 'sdm-update';
+chrome.alarms.get(UPDATE_ALARM).then(alarm => { if (!alarm) chrome.alarms.create(UPDATE_ALARM, {periodInMinutes: 5}); });
+chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name.startsWith(UPDATE_ALARM)) updateFromSdm(); });
 
 // Pause first, transfer only after the app preflights and accepts the URL.
 // If transfer fails, resume the original browser download. The cookie store is never read.

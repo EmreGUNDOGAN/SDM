@@ -53,6 +53,8 @@ def media_command(choice, folder):
         quality.update(start_s=seconds(choice['start']), end_s=seconds(choice['end']))
     if choice.get('stream_kind'):
         quality.update(stream_kind=choice['stream_kind'], page_url=choice['page_url'])
+    if choice['mode'] != 'audio' and choice.get('subtitles'):
+        quality.update(subtitles=tuple(choice['subtitles']))
     return c.AddMedia(url=choice['url'].strip(), folder=folder, queue=choice.get('queue') or 'Ana kuyruk', file_name=choice.get('name') or None, **quality)
 
 

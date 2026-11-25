@@ -42,6 +42,23 @@ def tool_options():
     return options
 
 
+SUBTITLE_LANG = re.compile(r'[A-Za-z0-9_-]{1,24}')
+SUBTITLE_NAMES = {'tr': 'Türkçe', 'en': 'English'}
+
+
+def subtitle_options(info):
+    """The site's own subtitle tracks (not automatic captions): Turkish first, then English, at most 8."""
+    found = [lang for lang, tracks in (info.get('subtitles') or {}).items()
+             if tracks and lang != 'live_chat' and SUBTITLE_LANG.fullmatch(lang)]
+    base = lambda lang: lang.split('-')[0].split('_')[0].lower()
+    found.sort(key=lambda lang: ({'tr': 0, 'en': 1}.get(base(lang), 2), lang))
+    names = {}
+    for lang in found[:8]:
+        name = SUBTITLE_NAMES.get(base(lang)) or (info['subtitles'][lang][0].get('name') or lang)[:40]
+        names[lang] = name if name not in names.values() else f'{name} ({lang})'
+    return [{'lang': lang, 'name': name} for lang, name in names.items()]
+
+
 def format_options(info):
     def size_of(fmt):
         size=fmt.get('filesize') or fmt.get('filesize_approx') or 0
@@ -66,6 +83,7 @@ def format_options(info):
     return {'title': info.get('title', 'Video'),
             'audio_filesize':int((info.get('duration') or 0)*192000/8),
             'qualities': qualities,
+            'subtitles': subtitle_options(info),
             'audio': any(f.get('acodec') not in (None, 'none') and not f.get('has_drm')
                          for f in info.get('formats', []))}
 
@@ -156,8 +174,10 @@ class VideoDownloadTask:
         stream=None,
         queue_consumer=None,
         settings=None,
+        subtitles=(),
     ):
         self.download_id = download_id
+        self.subtitles = list(subtitles)
         self.queue_consumer = queue_consumer
         self.settings = dict(settings or {})
         self.url = url
@@ -384,6 +404,11 @@ class VideoDownloadTask:
                         **({"preferredquality": str(self.audio["bitrate"])} if codec == "mp3" else {}),
                     }
                 ]
+
+            if self.subtitles and not self.is_audio_only and not self.section:
+                # 2.0.7: the chosen tracks go inside the video file; players switch them on and off.
+                ydl_opts.update(writesubtitles=True, subtitleslangs=self.subtitles)
+                ydl_opts['postprocessors'].append({'key': 'FFmpegEmbedSubtitle'})
 
             if not self.section:
                 from media_postprocess import postprocessors

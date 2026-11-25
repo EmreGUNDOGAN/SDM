@@ -1,5 +1,15 @@
 # Claude ilerleme — SDM
 
+## ▶ 2.0.7 (26 Kas; dal `claude/2.0.7`, klasör `SDM-2.0.6`, taban main e3f04f1) — kullanıcı: madde 2+3, "test et ve yayınla, hızlı"
+Sürüm numarası 2.0.7 önerildi, kullanıcı itiraz etmedi. Madde 1 (indirme sırasında boyut oynaması) bu sürümde YOK.
+Ayrıntı: [2.0.7_IS_TANIMLARI.md](2.0.7_IS_TANIMLARI.md).
+- [x] Taslak `docs/tasarim/taslak-2.0.7.html` (https://claude.ai/artifact/5KbY5Vx2eRDtSi7QysBmXK) — 26 Kas kullanıcı "çok sevdim" + ek iş: akış videosu "master [master]" adı → sayfa başlığı.
+- [x] Kod + testler (26 Kas): altyazı, ad, eklenti alarmı; sürüm 2.0.7; RELEASE-NOTES-2.0.7.md; test_subtitles verify/release listelerinde.
+  Yerel: test_subtitles 3 OK, RealStreamTests 9 OK, motor/köprü 114 (yalnız ffmpeg yok hataları 4, önceden de), test_ui_qt_shell (yalnız libtorrent 2), add/detail/rows/engine OK, eklenti testleri 6/6 OK. Gerçek ffmpeg (kurulu SDM'in tools'u, salt okunur) ile HLS+tr VTT → `subtitle mov_text tur`, ad doğru.
+  Sekme 1: tarayıcı menüsünde kalitelerin üstünde Altyazı satırı (Altyazısız / diller; Türkçe varsa varsayılan), gömülü (MKV soft sub).
+  Sekme 2: altyazı yoksa tek satır not. Sekme 3: `ui/add_dialog.py` `sub_switch` bugün işlevsiz (`subtitles` hiçbir yerde okunmuyor; `video_downloader` `writesubtitles: False`) → çalışır + metin. Sekme 4: eklenti yeni sürümü yalnız `onStartup`'ta fark ediyor (`background.js` ~185) → periyodik/bağlanınca kontrol.
+- [ ] Onaydan sonra: iş tanımı `docs/claude/2.0.7_IS_TANIMLARI.md`, kod, testler, sürüm 2.0.7, manifest, PR, Verify, yayın.
+
 ## ▶ 2.0.6 (22 Kas; dal `claude/2.0.6`, klasör `SDM-2.0.6`, taban main 229dda7) — kullanıcı: sürüm 2.0.6, iş ağırlığı orta, 10 iş onaylı
 Ayrıntı: [2.0.6_IS_TANIMLARI.md](2.0.6_IS_TANIMLARI.md). Sıradaki adım: tam UI kontrolü sonucu → manifest → commit/PR → Verify (kullanıcıya link, dur) → birleşme → `release.yml` publish=true → gizli `stenwick-surumler` `sdm-v2.0.6` (Latest değil) + açık `SDM-Updates` v2.0.6 (son kez) — yerel `gh` ile, setup + .sha256 + not.
 - [x] Taslak `docs/tasarim/taslak-2.0.6.html` (https://claude.ai/artifact/SMHwgw1SUNgfVQvNoXgxDY) — 22 Kas kullanıcı onayladı (v4). Sekme 4 = programın gerçek `grab()` görüntüleri (`docs/tasarim/2.0.6/`).
@@ -19,7 +29,8 @@ Ayrıntı: [2.0.6_IS_TANIMLARI.md](2.0.6_IS_TANIMLARI.md). Sıradaki adım: tam 
   - 23 Kas: runner açıldı; windows-ui testleri de geçti, yine yalnız upload-artifact kota hatası. Kullanıcı onayıyla Scout'un 179 canlı artifact'ı (~413 MB) silindi. Sıradaki: kota yeniden hesaplanınca (6-12 sa) `gh run rerun 45051097196 --failed` (runner açık olmalı).
   - 23 Kas 14:47 rerun: windows-ui testleri geçti, upload yine kota (silme henüz hesaba yansımadı). engine-and-browser'da `test_media_removal.test_real_writer_shutdown_precedes_permanent_removal` düştü: yarış — `media_adapter._remove` kaydı `records`'tan çıkarıp dosyaları temizledikten sonra `Removed` olayını kuyruğa koyuyor; test kayıt gidince hemen `drain` ediyordu. Kod 2.0.6'da değişmedi (önceki koşumda 357 OK). Test `Removed`'ı aynı 5 sn sınırında bekleyecek şekilde düzeltildi; yerelde 10/10 OK. Sıradaki: kota yansıyınca commit push → yeni Verify.
   - 23 Kas 15:3x: kullanıcı kararı — artifact 2 gün saklanır (global CLAUDE.md kural 16 + AGENTS.md). Yerel commit 828fa50 `verify.yml` retention 3→2. Push 18:53 alarmında (1cf8fa9 + 828fa50). Scout ve diğer repolar: o reponun sonraki işinde retention 2.
-  - 23 Kas 18:53 alarm: runner açık, push (1cf8fa9 + 828fa50 + bu not) → yeni Verify.
+  - 23 Kas 18:53 alarm: runner açık, push (1cf8fa9 + 828fa50 + bu not) → yeni Verify. Verify 45210331174 (eecda9f): engine-and-browser ve windows-ui testleri geçti, yalnız upload-artifact kota; dialog-and-browser-previews atlandı. Sıradaki alarm 21:57: `gh run rerun 45210331174 --failed`.
+  - 23 Kas 21:57 rerun: windows-ui testleri geçti, upload yine kota. engine-and-browser: `test_download_safety.test_storage_failure_stops_without_completion_or_network_retry` 6 != 5 (istek sayısı; kod 2.0.6'da değişmedi, aynı commit'te önceki koşum 357 OK → oynaklık şüphesi). Sıradaki alarm 24 Kas 01:23: yeniden rerun; tekrar düşerse araştır.
 - [x] HUD kapatma hatası (kullanıcı 22 Kas): `page_link.apply` dal sırası yüzünden kapatınca kart kalıyordu (yeni koddaki hatam) → düzeltildi, test `test_ui_qt_pages.test_hud_switch_off_closes_the_card`.
 - [x] 11 Stenwick ailesi simge (22 Kas kullanıcı B'yi onayladı, 2.0.6'ya): `ui/brand.py` B (aile zemini r56/256 #1A201D, nane çift ok 28, mercan nokta 204/52/20; 24 px ve altı kalın), `HeroMark` (zemin oturur, ok çizilir, nokta konar), kenar çubuğu `widgets.Logo` = `paint_mark` (açık temada light), tepsi simgesi aile zemininde (boşta nane). `tools/make_brand.py` → assets/brand/*, `assets/sdm.ico` (uygulama + kurulum; eski 0.3.0 simgesi), `extension/icon16/48/128.png`. Logo dizilimi seçilmedi: sihirbaz görseli alt alta (STENWICK / Download Manager) — kurulum bu görseli kullanmıyor (installer.iss WizardImageFile yok).
 
@@ -379,3 +390,7 @@ Android. (MCP sunucusu ve gallery-dl seçilmedi; kullanıcı isterse.)
   limit4 8,1 · drop **1/3 başarısız** (41,7) · bellek ~40 MiB. Sıradaki: Prism çalıştırıcısı (kullanıcı onayı), commit, PR.
 - [x] GPT ikinci soru notu cevaplandı: `docs/gpt/2.0.0-claude-cevaplari-2.md` — B1 ayrı exe yerine süreç içi
   zipimport güncelleme (vekil tasarımı geri çekildi), A5 bütçe köken başına ortak. main'de (`97d8887`, `fb44117`).
+- 24 Kas 01:30 rerun: iki işte de testler geçti (oynak motor testi bu sefer geçti → oynaklık doğrulandı; 2.0.6 kodu değişmedi). Tek hata yine upload-artifact kota ("usage recalculated every 6-12 hours"). Hiçbir repoda artifact kalmadı (API: 0) → kota sayacı bayat, kendiliğinden düşmesi bekleniyor. dialog-and-browser-previews işi windows-ui başarısını beklediği için atlandı. Sıradaki alarm 24 Kas ~04:40: yeniden rerun.
+- 24 Kas: kullanıcı "bu şekilde uygunsa setup oluşturup yayınlayalım" dedi → testler geçti, yalnız upload kota + önizleme raporu işi atlandı; bu fark kayıtlı. PR #75 birleşti (`e3f04f1`, ağaç `eecda9f` ile aynı). release.yml main publish=true başladı: run 45284255994. Sırada: gizli stenwick-surumler sdm-v2.0.6 (Latest değil) + açık SDM-Updates v2.0.6, SHA kontrolü, VS Code klasörü ff-only.
+- [x] 24 Kas 02:20 SDM 2.0.6 YAYINLANDI: release run 45284255994 yeşil (checks + windows paket doğrulaması). Setup SHA-256 f6f48d0e…25c2. Gizli stenwick-surumler `sdm-v2.0.6` (Latest değil, Vault Latest kaldı) + açık SDM-Updates `v2.0.6` (setup + .sha256 + not). Açık setup hesapsız indirildi, SHA eşleşti; SDM-Updates latest = v2.0.6. VS Code klasörü (bu worktree, claude/2.0.6) origin/main'e ff. Kurulumu kullanıcı dener.
+- 24 Kas: kullanıcı 2.0.6'ya güncelledi (sorun bildirmedi).

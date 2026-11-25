@@ -132,6 +132,11 @@ class MediaAdapter:
             raise ValueError('audio')
         if (command.start_s is None) != (command.end_s is None):
             raise ValueError('section')
+        from video_downloader import SUBTITLE_LANG
+        if not isinstance(command.subtitles, tuple) or command.subtitles and (
+                command.audio_codec is not None or len(command.subtitles) > 8
+                or not all(isinstance(lang, str) and SUBTITLE_LANG.fullmatch(lang) for lang in command.subtitles)):
+            raise ValueError('subtitles')
         if command.entries:
             from music_album import validate_entries
             validate_entries(list(command.entries))
@@ -151,6 +156,8 @@ class MediaAdapter:
                    {'start': float(command.start_s), 'end': float(command.end_s), 'exact': False}}
         if command.file_name:
             options['output_name'] = command.file_name
+        if command.subtitles:
+            options['subtitles'] = list(command.subtitles)
         from video_section import validate_section
         validate_section(options['section'])
         if command.entries:
@@ -196,7 +203,8 @@ class MediaAdapter:
         # Callbacks carry their run: a stopped run's late reports never land on the next one.
         task = video_task(record.did, record.url, record.path.parent, quality=o.get('quality', 'En İyi'),
                           selected_height=o.get('height'), section=o.get('section'), audio=o.get('audio'),
-                          connections=record.connections, output_name=o.get('output_name'), **stream,
+                          connections=record.connections, output_name=o.get('output_name'),
+                          subtitles=tuple(o.get('subtitles') or ()), **stream,
                           queue_consumer=consume_queue, settings=self.engine.settings if self.engine is not None else None,
                           progress_callback=lambda *a: self._progress(run, *a),
                           status_callback=lambda *a: self._status(run, *a),

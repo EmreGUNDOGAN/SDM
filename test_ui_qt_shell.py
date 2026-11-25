@@ -264,11 +264,14 @@ class ShellTests(unittest.TestCase):
 
     def test_page_stream_uses_its_page_and_goes_to_yt_dlp(self):
         dialog = self.window.add_dialog
-        formats = dict(title='Akış', qualities=[dict(height=720, label='720p', filesize=50e6, extension='mp4')])
+        formats = dict(title='Akış', qualities=[dict(height=720, label='720p', filesize=50e6, extension='mp4')],
+                       subtitles=[dict(lang='tr', name='Türkçe'), dict(lang='en', name='English'),
+                                  dict(lang='de', name='Deutsch')])
         with patch('stream_media.fetch_stream_formats', return_value=formats) as fetch:
             ticket = self.bridge.put(kind='video', url='https://cdn.example.org/v/master.m3u8',
                                      stream={'kind': 'hls', 'page_url': 'https://site.example.org/watch'},
-                                     headers={'Referer': 'https://site.example.org/watch'}, filename='Akış')
+                                     headers={'Referer': 'https://site.example.org/watch'},
+                                     filename='The Walking Dead 3. Sezon 8. Bölüm izle', subtitle='en')
             self.spin(lambda: dialog.isVisible() and not dialog.loading)
         self.assertEqual(fetch.call_args.args[1:3], ('https://site.example.org/watch', 'hls'))
         self.assertEqual([card.title.text() for card in dialog.cards], ['720p'])
@@ -276,7 +279,14 @@ class ShellTests(unittest.TestCase):
             dialog.now.click()
         add = submit.call_args_list[0].args[0]
         self.assertEqual((add.stream_kind, add.page_url, add.height), ('hls', 'https://site.example.org/watch', 720))
+        # 2.0.7: named after the page (not "master"), the browser's subtitle pick embedded
+        self.assertEqual((add.file_name, add.subtitles), ('The Walking Dead 3. Sezon 8. Bölüm izle.mp4', ('en',)))
         self.assertEqual(self.bridge.decisions, [(ticket, 'start')])
+        dialog.prefer_subtitle('')   # Altyazısız in the browser: the switch goes off, nothing is embedded
+        self.assertFalse(dialog.sub_switch.isChecked())
+        self.assertEqual(dialog.choice()['subtitles'], ())
+        dialog.sub_switch.click()    # the switch on its own: the site's Turkish and English tracks
+        self.assertEqual(dialog.choice()['subtitles'], ('tr', 'en'))
 
     def test_music_list_becomes_one_numbered_row_for_an_album(self):
         playlist = dict(kind='playlist', title='Albüm', entries=[('https://music.youtube.com/watch?v=1', 'a'),

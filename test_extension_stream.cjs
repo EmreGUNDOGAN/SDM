@@ -46,6 +46,7 @@ function serve(handler) {
   const port = site.address().port;
 
   const received = [];
+  let subtitles = [{lang: 'tr', name: 'Türkçe'}, {lang: 'en', name: 'English'}];
   const bridge = http.createServer((req, res) => {
     let body = '';
     req.on('data', chunk => { body += chunk; });
@@ -55,7 +56,8 @@ function serve(handler) {
       res.end(JSON.stringify(req.url === '/stream-formats'
         ? {title: 'Film', audio: true, audio_filesize: 0, qualities: [
             {height: 1080, label: '1080p', filesize: 0, extension: 'mp4', estimated: true},
-            {height: 720, label: '720p', filesize: 0, extension: 'mp4', estimated: true}]}
+            {height: 720, label: '720p', filesize: 0, extension: 'mp4', estimated: true}],
+           subtitles: subtitles}
         : req.url === '/settings' ? {capture: false} : {ok: true, ticket: 't1'}));
     });
   }).listen(49382, '127.0.0.1');
@@ -76,7 +78,17 @@ function serve(handler) {
     await page.goto(`http://127.0.0.1:${port}/watch`);
     const button = page.frameLocator('iframe').locator('#sdm-video-overlay').getByRole('button', {name: 'SDM ile indir'});
     await button.click();
-    await page.frameLocator('iframe').getByRole('button', {name: /^1080p · Video \+ ses · önerilen/}).click();
+    // 2.0.7 Altyazı row: Türkçe preselected; the user picks English, then the quality.
+    const frame = page.frameLocator('iframe');
+    await frame.getByRole('button', {name: /^1080p · Video \+ ses · önerilen/}).waitFor();
+    assert.deepEqual(await frame.locator('#seg button').allTextContents(), ['Altyazısız', 'Türkçe', 'English']);
+    assert.equal(await frame.getByRole('button', {name: 'Türkçe'}).getAttribute('aria-pressed'), 'true');
+    await frame.getByRole('button', {name: 'English'}).click();
+    assert.equal(await frame.getByRole('button', {name: 'English'}).getAttribute('aria-pressed'), 'true');
+    await frame.getByRole('tab', {name: 'Yalnız ses (MP3)'}).click();
+    assert.equal(await frame.locator('#subs').isVisible(), false);  // audio has no subtitles
+    await frame.getByRole('tab', {name: 'Video'}).click();
+    await frame.getByRole('button', {name: /^1080p · Video \+ ses · önerilen/}).click();
     await page.waitForTimeout(300);
     const formats = received.find(item => item.path === '/stream-formats').body;
     assert.equal(formats.media_url, `http://localhost:${port}/master.m3u8`);   // master, not the variant
@@ -85,6 +97,7 @@ function serve(handler) {
     assert.equal(formats.title, 'Film sayfası');
     const download = received.find(item => item.path === '/stream-download').body;
     assert.equal(download.height, 1080);
+    assert.equal(download.subtitle, 'en');
     assert.equal(download.media_url, formats.media_url);
     const media = (await stored())[0].media;
     assert.deepEqual(media.map(item => item.url.split('/').pop()), ['master.m3u8', 'v720.m3u8']);  // no .ts segments
@@ -99,9 +112,12 @@ function serve(handler) {
     const corner = page.locator('#sdm-video-overlay').getByRole('button', {name: 'SDM ile indir'});
     await corner.waitFor();
     received.length = 0;
+    subtitles = [];  // no separate track: the row says so instead of offering languages
     await corner.click();
     await page.getByRole('button', {name: /^720p · Video \+ ses/}).waitFor();
     assert.equal(received.find(item => item.path === '/stream-formats').body.page_url, `http://127.0.0.1:${port}/bare`);
+    assert.equal(await page.locator('#sdm-video-overlay #seg button').count(), 0);
+    await page.locator('#sdm-video-overlay #shint').filter({hasText: 'ayrı bir altyazı bulunamadı'}).waitFor();
 
     // 3. Navigation forgets the previous page's media; small files are not offered.
     await page.goto(`http://127.0.0.1:${port}/small`);
