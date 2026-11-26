@@ -199,6 +199,20 @@ class RowTests(unittest.TestCase):
         self.assertEqual((self.adapter.database.get_download(second)['priority'],
                           self.adapter.database.get_download(first)['priority']), (2, 1))
 
+    def test_restart_of_a_stream_download_keeps_its_page_title_name(self):
+        """2.0.9: "Sıfırdan indir" must not fall back to yt-dlp's "master [master]"."""
+        import json
+        from types import SimpleNamespace
+        row = dict(url='https://cdn.example.org/master.m3u8', filepath=str(self.root / 'Dizi 8. Bölüm.mp4'),
+                   options_json=json.dumps({'output_name': 'Dizi 8. Bölüm.mp4',
+                                            'stream': {'kind': 'hls', 'page_url': 'https://site.example.org/watch'}}))
+        media = SimpleNamespace(submit=lambda command: None)
+        link = SimpleNamespace(media=media, owner=lambda did: media, add_command=lambda command, start: sent.append(command))
+        sent = []
+        stub = SimpleNamespace(db=SimpleNamespace(get_download=lambda did: row), link=link)
+        row_link.RowLink.restart(stub, 5)
+        self.assertEqual(sent[0].file_name, 'Dizi 8. Bölüm.mp4')
+
     def test_drops_and_shortcuts(self):
         dialog = self.window.add_dialog
         mime = QMimeData()

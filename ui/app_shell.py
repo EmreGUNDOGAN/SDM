@@ -236,9 +236,8 @@ class Shell(QObject):
                 extra['subtitle_tracks'] = request['subtitle_tracks']
             # 2.0.7: the page's title, not the playlist's own name ("master"); the real extension replaces .mp4
             from utils import clean_filename
-            name = request.get('filename', '') + '.mp4'
-            if len(name) > 4 and clean_filename(name) == name:
-                extra['name'] = name
+            if request.get('filename', '').strip(' .'):
+                extra['name'] = clean_filename(request['filename'] + '.mp4')
             self.window.add_dialog.open_with(self.window, request['url'], True, extra, probe=False)
             if request.get('subtitle') is not None:
                 self.window.add_dialog.prefer_subtitle(request['subtitle'])

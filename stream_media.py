@@ -100,6 +100,9 @@ class StreamSession(requests.Session):
         self.media_headers = page_headers(headers.get('Referer'))
         if headers != self.media_headers:
             raise StreamValidationError('Geçersiz medya başlıkları')
+        # 2.0.9: CDNs behind Cloudflare answer 403 to a request with no browser User-Agent
+        from download_engine import DEFAULT_USER_AGENT
+        self.media_headers['User-Agent'] = DEFAULT_USER_AGENT
         self.initial, self.stopped = initial, stopped
         self.reservation, self.capacity = reservation, capacity
         self.consumer = consumer
@@ -116,7 +119,9 @@ class StreamSession(requests.Session):
             from budget_http import attach_response
             lease = origin_budget.GLOBAL_BUDGET.connection(url, self.initial, self.stopped,
                                                            self.reservation())
-            connection = http.client.HTTPConnection(parsed.hostname,
+            # 2.0.9: the class must match the scheme, or Host reads "name:443" and Cloudflare CDNs answer 403
+            connection_class = http.client.HTTPSConnection if parsed.scheme == 'https' else http.client.HTTPConnection
+            connection = connection_class(parsed.hostname,
                 parsed.port or (443 if parsed.scheme == 'https' else 80), timeout=timeout)
             sock = None
             try:
@@ -133,6 +138,9 @@ class StreamSession(requests.Session):
                 if sock is None:raise OSError('Medya sunucusuna bağlanılamadı')
                 if parsed.scheme == 'https':
                     context = ssl.create_default_context(cafile=requests.certs.where())
+                    # 2.0.9: same TLS hello as http.client's HTTPSConnection; Cloudflare CDNs answer 403 to the bare one
+                    context.set_alpn_protocols(['http/1.1'])
+                    if context.post_handshake_auth is not None:context.post_handshake_auth = True
                     sock = context.wrap_socket(sock, server_hostname=parsed.hostname.encode('idna').decode())
                 connection.sock = sock
                 headers = dict(self.media_headers, **{'Accept-Encoding': 'identity', 'Connection': 'close'})
@@ -171,6 +179,10 @@ class StreamSession(requests.Session):
         raise StreamValidationError('Çok fazla medya yönlendirmesi')
 
 
+def backoff(n):  # yt-dlp calls sleep functions as f(n=attempt), attempt from 0
+    return min(2 ** n, 30)
+
+
 class StreamYoutubeDL(YoutubeDL):
     """All extractor and native downloader requests use the guarded transport."""
     def __init__(self, options, headers):
@@ -184,7 +196,11 @@ class StreamYoutubeDL(YoutubeDL):
         self.blocked_error = None
         super().__init__(dict(options, http_headers=headers, proxy='', cachedir=False,
             hls_prefer_native=None, external_downloader={}, enable_file_urls=False,
-            fixup='never', skip_unavailable_fragments=False))
+            fixup='never', skip_unavailable_fragments=False,
+            # 2.0.9: rate-limited CDNs (429). Through the API yt-dlp retries a fragment 0 times unless told;
+            # retry each one up to 10 times, waiting 1, 2, 4 … 30 s, instead of failing in seconds
+            fragment_retries=options.get('fragment_retries', 10),
+            retry_sleep_functions=dict({'http': backoff, 'fragment': backoff}, **options.get('retry_sleep_functions', {}))))
 
     def close(self):
         self.stream_session.close()
@@ -233,6 +249,11 @@ def checked_info(info, kind):
                  'dash': ('http_dash_segments', 'http_dash_segments_generator')}
     if any(f.get('protocol') not in protocols[kind] for f in formats):
         raise StreamValidationError('Medya türü akışla uyuşmuyor')
+    # 2.0.9: a playlist with separate audio tracks and no CODECS leaves the picture's audio unknown, so
+    # "bestvideo+bestaudio" fell back to the silent picture alone; such a picture carries no sound
+    if any(f.get('vcodec') == 'none' for f in formats):
+        for f in formats:
+            if f.get('vcodec') != 'none' and f.get('acodec') is None:f['acodec'] = 'none'
     if info.get('formats'):info['formats'] = formats
     return info
 

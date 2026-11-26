@@ -148,6 +148,7 @@ class RowLink(QObject):
                                  audio_codec=audio.get('codec'), audio_bitrate=audio.get('bitrate') if audio else None,
                                  entries=tuple(audio.get('entries') or ()), numbered=bool(audio.get('numbered')),
                                  title=audio.get('title'), stream_kind=stream.get('kind'), page_url=stream.get('page_url'),
+                                 file_name=options.get('output_name'),
                                  subtitles=tuple(options.get('subtitles') or ()),
                                  subtitle_tracks=tuple((t['url'], t['label']) for t in options.get('subtitle_tracks') or ()))
         else:
