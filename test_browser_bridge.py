@@ -239,6 +239,35 @@ class StreamTransportTests(unittest.TestCase):
             with self.subTest(kind=kind),patch('stream_media.StreamYoutubeDL.extract_info',return_value={'title':'Empty','formats':[]}):
                 self.assertEqual(fetch_stream_formats('https://cdn.example/empty','https://site.example/watch',kind)['qualities'],[])
 
+    def test_separate_audio_track_is_merged_not_dropped(self):
+        """2.0.9: a master playlist with EXT-X-MEDIA audio and no CODECS: the picture alone was silent."""
+        from stream_media import checked_info
+        from yt_dlp import YoutubeDL
+        info=checked_info({'id':'nm','title':'nm','formats':[
+            {'format_id':'audio0-tr','url':'https://cdn.example/a','protocol':'m3u8_native','vcodec':'none','language':'tr','ext':'mp4'},
+            {'format_id':'1080p','url':'https://cdn.example/v','protocol':'m3u8_native','height':1080,'ext':'mp4'}]},'hls')
+        with YoutubeDL({'quiet':True,'format':'bestvideo[height=1080]+bestaudio/best[height=1080]'}) as ydl:
+            picked=ydl.process_ie_result(info,download=False)
+        self.assertEqual(picked['format_id'],'1080p+audio0-tr')
+        muxed=checked_info({'id':'x','title':'x','formats':[  # no separate audio: unknown stays unknown
+            {'format_id':'720p','url':'https://cdn.example/v','protocol':'m3u8_native','height':720,'ext':'mp4'}]},'hls')
+        self.assertIsNone(muxed['formats'][0].get('acodec'))
+
+    def test_tls_hello_matches_the_standard_https_client(self):
+        """2.0.9: Cloudflare CDNs refuse the bare TLS hello; ALPN and post-handshake auth as http.client sends."""
+        import ssl
+        contexts=[]
+        real=ssl.create_default_context
+        def record(*a,**k):
+            contexts.append(real(*a,**k));return contexts[-1]
+        answers=[(socket.AF_INET,socket.SOCK_STREAM,6,'',('93.184.215.14',443))]
+        with patch('stream_media.socket.getaddrinfo',return_value=answers),patch('stream_media._socket') as sock,\
+                patch('stream_media.ssl.create_default_context',record),patch.object(ssl.SSLContext,'wrap_socket',side_effect=OSError('stop')):
+            with self.assertRaises(requests.ConnectionError):
+                StreamSession(page_headers('https://site.example/watch')).get('https://cdn.example/video')
+        self.assertEqual(len(contexts),1)
+        if contexts[0].post_handshake_auth is not None:self.assertTrue(contexts[0].post_handshake_auth)
+
     def test_stream_queue_dialog_forwards_headers_and_keeps_chosen_filename(self):
         from ui.engine_link import media_command
         spec,headers=stream_spec('https://cdn.example/a.mp4','https://site.example/watch','file')
@@ -421,7 +450,11 @@ class RealStreamTests(unittest.TestCase):
             self.assertEqual(headers.get('referer'),self.page)
             self.assertEqual(headers.get('origin'),'https://site.example')
             self.assertNotIn('cookie',headers);self.assertNotIn('authorization',headers)
-            self.assertTrue(set(headers)<= {'host','referer','origin','accept-encoding','connection','range'})
+            self.assertTrue(set(headers)<= {'host','referer','origin','user-agent','accept-encoding','connection','range'})
+            # 2.0.9: a browser User-Agent and the plain host name (no ":port"), or Cloudflare CDNs answer 403
+            from download_engine import DEFAULT_USER_AGENT
+            self.assertEqual(headers.get('user-agent'),DEFAULT_USER_AGENT)
+            self.assertEqual(headers.get('host'),self.base.split('//')[1])
 
     def test_real_hls_subtitle_track_is_offered_validated_and_fetched_for_embedding(self):
         """2.0.7: the site's track is listed, the menu's pick reaches SDM, and the real VTT is handed to the embedder."""
@@ -478,6 +511,29 @@ class RealStreamTests(unittest.TestCase):
         self.assertEqual(task.status,'Tamamlandı',task.error_message)
         self.assertEqual(embedded,[self.subtitle])
         self.assertTrue(all(h.get('Referer')==self.page for path,h in self.seen if path=='/tr.vtt'))
+
+    def test_queued_hls_download_keeps_the_page_title_through_subtitles(self):
+        """2.0.9: the finished file carries the page title, not yt-dlp's "master [master]"."""
+        from database import DownloadDatabase
+        from media_adapter import MediaAdapter
+        import engine_contract as c
+        def embed(processor,info):
+            return [],info
+        with tempfile.TemporaryDirectory() as folder,patch.object(DownloadDatabase,'_instance',None):
+            db=DownloadDatabase(Path(folder)/'fixture.db')
+            media=MediaAdapter(db)
+            try:
+                reply=media.submit(c.AddMedia(url=self.base+'/master.m3u8',folder=folder,stream_kind='hls',page_url=self.page,
+                    height=720,file_name='Dizi 3. Sezon 8. Bölüm izle - Site.mp4',subtitles=('tr',),
+                    subtitle_tracks=((self.base+'/tr.vtt',''),)))
+                self.assertTrue(reply.ok,reply)
+                with patch('yt_dlp.postprocessor.FFmpegEmbedSubtitlePP.run',embed):
+                    task=media._task(media.records[reply.download_id])
+                    task._run()
+                self.assertEqual(task.status,'Tamamlandı',task.error_message)
+                self.assertEqual(Path(task.target_filepath).stem,'Dizi 3. Sezon 8. Bölüm izle - Site')
+                self.assertEqual(db.get_download(reply.download_id)['filename'],Path(task.target_filepath).name)
+            finally:media.close()
 
     def test_real_file_original_quality_and_range_download(self):
         reply=self.request('/stream-formats','/video.mp4','file',height=0)

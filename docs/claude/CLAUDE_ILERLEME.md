@@ -1,9 +1,15 @@
 # Claude ilerleme — SDM
 
+## ▶ 2.0.9 (26 Kas; dal `claude/2.0.9`, klasör `SDM-2.0.6`, taban main a10f3e1) — kullanıcı: "düzelt ve yayınla"
+Ayrıntı: [2.0.9_IS_TANIMLARI.md](2.0.9_IS_TANIMLARI.md). Cloudflare 403 (UA + TLS selamı), ayrı ses kanalı, yeniden indirme adı.
+- [x] Kod + testler: gerçek dizipal listesi SDM oturumundan 200, seçim 1080p+Türkçe ses, ilk parçalar 200. test_browser_bridge/download_tools/subtitles/video_access 63 OK; qt_rows OK; qt_shell yalnız libtorrent 2.
+- [ ] Manifest → commit → push/PR (kullanıcı komutu) → Verify → birleştirme + release.yml → gizli `sdm-v2.0.9` (Latest değil).
+
 ## ▶ 2.0.8 (26 Kas; dal `claude/2.0.8`, klasör `SDM-2.0.6`, taban main 9727430) — kapsam: altyazı (oynatıcı dosyaları) + iki düğme
 Ayrıntı: [2.0.8_IS_TANIMLARI.md](2.0.8_IS_TANIMLARI.md). Kullanıcı site adresini verdi; dublaj seçimi kapsam dışı.
 - [x] Kod + testler: test_subtitles 4, test_browser_bridge (yeni gerçek test dahil) OK, media_adapter/transfer (yalnız ffmpeg yok 1), qt_shell (yalnız libtorrent 2), rows OK, eklenti stream/refresh/extension OK. Sürüm 2.0.8, RELEASE-NOTES-2.0.8.md.
-- [ ] Manifest → commit → push/PR (kullanıcı komutu) → Verify → birleştirme + release.yml → gizli `sdm-v2.0.8` (Latest değil).
+- [x] 26 Kas SDM 2.0.8 YAYINLANDI: PR #77 birleşti, release run 45719621821 yeşil. Setup 141228443 bayt, SHA-256 eb501507…bbbe. Gizli stenwick-surumler `sdm-v2.0.8` (Latest değil, vault-v1.4.0 kaldı), yeniden indirilip SHA eşleşti. VS Code klasörü ff. Gerçek sitede deneme kullanıcıda.
+  - Commit 5d45a6d, PR #77. Verify 45717154315 deneme 1: windows-ui testleri geçti (yalnız upload kota); engine-and-browser 361 testte 6 FAIL, hepsi test_torrent_adapter setUp "Native torrent fixture did not reach expected state" (seed hazır olmadı; torrent koduna dokunulmadı, bilinen oynaklık). `gh run rerun --failed` → deneme 2: bütün test adımları geçti (torrent dahil → oynaklık doğrulandı), yalnız iki işte upload-artifact kota. 2.0.7'deki gibi bu farkla devam; birleştirme + release komutu kullanıcıya verildi.
 
 ## ▶ 2.0.7 (26 Kas; dal `claude/2.0.7`, klasör `SDM-2.0.6`, taban main e3f04f1) — kullanıcı: madde 2+3, "test et ve yayınla, hızlı"
 Sürüm numarası 2.0.7 önerildi, kullanıcı itiraz etmedi. Madde 1 (indirme sırasında boyut oynaması) bu sürümde YOK.
