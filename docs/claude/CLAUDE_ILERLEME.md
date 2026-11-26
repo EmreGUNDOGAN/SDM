@@ -3,7 +3,9 @@
 ## ▶ 2.0.9 (26 Kas; dal `claude/2.0.9`, klasör `SDM-2.0.6`, taban main a10f3e1) — kullanıcı: "düzelt ve yayınla"
 Ayrıntı: [2.0.9_IS_TANIMLARI.md](2.0.9_IS_TANIMLARI.md). Cloudflare 403 (UA + TLS selamı), ayrı ses kanalı, yeniden indirme adı.
 - [x] Kod + testler: gerçek dizipal listesi SDM oturumundan 200, seçim 1080p+Türkçe ses, ilk parçalar 200. test_browser_bridge/download_tools/subtitles/video_access 63 OK; qt_rows OK; qt_shell yalnız libtorrent 2.
-- [ ] Manifest → commit → push/PR (kullanıcı komutu) → Verify → birleştirme + release.yml → gizli `sdm-v2.0.9` (Latest değil).
+- [x] Yerel tam indirme (kullanıcı isteği, GitHub'dan önce): 429 bulundu → yeniden deneme + bekleme, köken sınırı yarıya iner, tek bağlantı kilitlenmesi (iş 4-5). Gerçek bölüm 2 bağlantıda tam indi: h264 + aac 41:20 (scratchpad `test-ok/`). 138 motor testi OK, qt_rows OK.
+- [x] 8 bağlantılı gerçek indirme: 1. deneme köken sınırını 8→1 öğrenip kaydetti ama site uzun süre 429 verdi, bir parça 10 denemede düştü (%17). 2. deneme (öğrenilmiş sınırla, "Yeniden dene" gibi) 38 adet 429'u bekleyip aşarak tam indi: h264 + aac 41:20 → tek bağlantı kilitlenmesi de gerçekte çözüldü. Bilinen fark: böyle bir sitede ilk indirme yarıda kalabilir.
+- [ ] Manifest → commit → push/PR (kullanıcı komutu) → Verify → birleştirme + release.yml → gizli `sdm-v2.0.9` (Latest değil). dizipal altyazısını kullanıcı sonra deneyecek.
 
 ## ▶ 2.0.8 (26 Kas; dal `claude/2.0.8`, klasör `SDM-2.0.6`, taban main 9727430) — kapsam: altyazı (oynatıcı dosyaları) + iki düğme
 Ayrıntı: [2.0.8_IS_TANIMLARI.md](2.0.8_IS_TANIMLARI.md). Kullanıcı site adresini verdi; dublaj seçimi kapsam dışı.

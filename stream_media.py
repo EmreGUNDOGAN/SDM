@@ -179,6 +179,10 @@ class StreamSession(requests.Session):
         raise StreamValidationError('Çok fazla medya yönlendirmesi')
 
 
+def backoff(n):  # yt-dlp calls sleep functions as f(n=attempt), attempt from 0
+    return min(2 ** n, 30)
+
+
 class StreamYoutubeDL(YoutubeDL):
     """All extractor and native downloader requests use the guarded transport."""
     def __init__(self, options, headers):
@@ -192,7 +196,11 @@ class StreamYoutubeDL(YoutubeDL):
         self.blocked_error = None
         super().__init__(dict(options, http_headers=headers, proxy='', cachedir=False,
             hls_prefer_native=None, external_downloader={}, enable_file_urls=False,
-            fixup='never', skip_unavailable_fragments=False))
+            fixup='never', skip_unavailable_fragments=False,
+            # 2.0.9: rate-limited CDNs (429). Through the API yt-dlp retries a fragment 0 times unless told;
+            # retry each one up to 10 times, waiting 1, 2, 4 … 30 s, instead of failing in seconds
+            fragment_retries=options.get('fragment_retries', 10),
+            retry_sleep_functions=dict({'http': backoff, 'fragment': backoff}, **options.get('retry_sleep_functions', {}))))
 
     def close(self):
         self.stream_session.close()

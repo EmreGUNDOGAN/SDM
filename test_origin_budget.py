@@ -1,5 +1,6 @@
 """A8/A5 proofs: real HTTP, persisted limits, aggregate admission and bounded retries."""
 from contextlib import ExitStack
+from types import SimpleNamespace
 import hashlib
 import json
 from pathlib import Path
@@ -32,6 +33,30 @@ class BudgetTests(unittest.TestCase):
                 self.assertEqual(granted.count, 1)
             self.assertNotIn(b'token', path.read_bytes())
             self.assertNotIn(b'secret', path.read_bytes())
+
+    def test_refusal_with_nothing_mid_body_halves_the_limit(self):
+        """2.0.9: HLS fragments end before the next 429; the origin still learns 8, 4, 2."""
+        with tempfile.TemporaryDirectory() as folder:
+            budget = OriginBudget(Path(folder) / 'limits.db')
+            with budget.connection('https://cdn.example/a', initial=8) as first:
+                budget.response(first, 200);budget.progress(first)
+            for limit in (4, 2):
+                with budget.connection('https://cdn.example/b', initial=8) as denied:
+                    self.assertTrue(budget.reject(denied))
+                self.assertEqual(budget.states[origin_key('https://cdn.example/')]['limit'], limit)
+
+    def test_body_read_to_the_end_frees_its_slot(self):
+        """2.0.9: a chunked playlist read with read() held the only slot; the next request waited forever."""
+        from budget_http import BudgetRaw
+        with tempfile.TemporaryDirectory() as folder:
+            budget = OriginBudget(Path(folder) / 'limits.db')
+            lease = budget.connection('https://cdn.example/a', initial=1)
+            raw = BudgetRaw(SimpleNamespace(read=lambda amt=None: b'#EXTM3U', close=lambda: None,
+                                            length_remaining=None), lease, True)
+            self.assertEqual(raw.read(None), b'#EXTM3U')
+            self.assertTrue(lease.closed)
+            with budget.reserve('https://cdn.example/b', 1, 1, stopped=lambda: False) as again:
+                self.assertEqual(again.count, 1)
 
     def test_exhausted_budget_waits_and_cancellation_does_not_acquire(self):
         with tempfile.TemporaryDirectory() as folder:
