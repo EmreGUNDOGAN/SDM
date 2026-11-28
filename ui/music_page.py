@@ -10,7 +10,7 @@ from ui.detail_drawer import Placeholder
 from ui.settings_page import Switch, segmented
 from ui.widgets import ChevronBar, ElideLabel, Eq, icon_pixmap, tile
 
-RATES = [(320, 'MP3 320'), (256, '256'), (192, '192'), ('m4a', 'M4A'), ('opus', 'OPUS')]
+RATES = [(320, 'MP3 320'), (256, '256'), (192, '192'), (128, '128'), ('m4a', 'M4A'), ('opus', 'OPUS')]
 PATTERNS = [('artist_album', 'Sanatçı\\Albüm\\01 - Parça'), ('album', 'Albüm\\01 - Parça')]
 NAMES = ['Morning Coffee', 'Rainy Window', 'Late Bus', 'Paper Planes', 'Soft Static', 'Library Hours', 'Warm Tape',
          'Night Market', 'Slow Steps', 'City Lights', 'Old Radio', 'Blue Hour', 'Quiet Street', 'Window Seat',
