@@ -131,6 +131,12 @@ class BrowserBridge:
             def do_POST(self):
                 if not self.permitted() or not hmac.compare_digest(
                         self.headers.get('Authorization', ''), 'Bearer ' + bridge.token):
+                    try:
+                        unread = int(self.headers.get('Content-Length', '0'))
+                        if 0 < unread <= 65536:
+                            self.rfile.read(unread)
+                    except (ValueError, OSError):
+                        pass
                     return self.send_json(403, {'error': 'Erişim reddedildi'})
                 try:
                     size = int(self.headers.get('Content-Length', '0'))
