@@ -74,10 +74,12 @@ def faded(hex_color, alpha=0.45):
 def qss() -> str:
     c = C
     dark = c['bg'] == DARK['bg']
-    sheen = (f"qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 rgba(255,255,255,0.048), stop:0.28 {c['card']}, stop:1 {c['card']})"
+    # 2.0.11: QSS qlineargradient stops MUST be 100% opaque — rgba(255,255,255,0.05) makes the top 25% of
+    # modals, drawers and cards 95% transparent so underlying widgets bleed through! Pre-blend over card/pop instead.
+    sheen = (f"qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #1E2321, stop:0.28 {c['card']}, stop:1 {c['card']})"
              if dark else
              f"qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #FFFFFF, stop:1 {c['card']})")
-    pop_bg = (f"qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 rgba(255,255,255,0.06), stop:0.22 {c['pop']}, stop:1 {c['pop']})"
+    pop_bg = (f"qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #282F2D, stop:0.22 {c['pop']}, stop:1 {c['pop']})"
               if dark else c['pop'])
     return f"""
     QWidget#root {{ background: {c['bg']}; }}
@@ -133,6 +135,10 @@ def qss() -> str:
     QToolButton#railItem:checked {{ background: {faded(c['mint'], 0.15)}; color: {c['mint_tx']}; border-color: {faded(c['mint'], 0.34)}; }}
     QScrollArea {{ background: transparent; border: 0; }}
     QScrollArea > QWidget > QWidget {{ background: transparent; }}
+    QScrollBar:vertical {{ background: transparent; width: 7px; margin: 4px 2px 4px 0; }}
+    QScrollBar::handle:vertical {{ background: {faded(c['tx3'], 0.35)}; border-radius: 3px; min-height: 28px; }}
+    QScrollBar::handle:vertical:hover {{ background: {faded(c['tx2'], 0.55)}; }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; height: 0; border: 0; }}
     QFrame#qrow {{ border-top: 1px solid {c['line']}; border-left: 3px solid transparent; background: transparent; }}
     QFrame#qrow:hover {{ background: {c['card2']}; border-left-color: {c['acc']}; }}
     QFrame#qrow[err="true"] {{ border-left-color: {c['coral']}; }}

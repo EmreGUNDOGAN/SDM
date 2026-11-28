@@ -11,8 +11,8 @@ from urllib.parse import urlsplit
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath
-from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy,
-                               QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
+                               QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from ui import motion, theme
 from ui.detail_drawer import Placeholder
@@ -256,6 +256,16 @@ class AddDialog(QWidget):
         head.addStretch(1)
         head.addWidget(close)
         m.addLayout(head)
+        # 2.0.11: scrollable body so header & footer buttons never clip on 768p/900p windows
+        self.body_scroll = QScrollArea()
+        self.body_scroll.setWidgetResizable(True)
+        self.body_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.body_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.body_host = QWidget()
+        body_lay = QVBoxLayout(self.body_host)
+        body_lay.setContentsMargins(0, 0, 0, 0)
+        body_lay.setSpacing(0)
+        self.body_scroll.setWidget(self.body_host)
         # link + preview
         box = QVBoxLayout()
         box.setContentsMargins(20, 14, 20, 0)
@@ -314,7 +324,7 @@ class AddDialog(QWidget):
         self.preview.addWidget(skel)
         self.preview.addWidget(self._file_card())
         box.addWidget(self.preview)
-        m.addLayout(box)
+        body_lay.addLayout(box)
         # mode + quality grid
         self.media_box = QWidget()
         q = QVBoxLayout(self.media_box)
@@ -349,8 +359,8 @@ class AddDialog(QWidget):
         for c in range(4):
             self.grid.setColumnStretch(c, 1)
         q.addLayout(self.grid)
-        m.addWidget(self.media_box)
-        m.addWidget(self._file_box())
+        body_lay.addWidget(self.media_box)
+        body_lay.addWidget(self._file_box())
         self.cards = []
         # options
         opts = QVBoxLayout()
@@ -416,7 +426,8 @@ class AddDialog(QWidget):
                                   'Taranana kadar açılamaz; taranmazsa 6 saatte kalıcı silinir.', self.box_switch)
         self.box_row.hide()
         opts.addWidget(self.box_row)
-        m.addLayout(opts)
+        body_lay.addLayout(opts)
+        m.addWidget(self.body_scroll, 1)
         # footer
         foot = QFrame()
         foot.setObjectName('modalFoot')
@@ -604,6 +615,8 @@ class AddDialog(QWidget):
         for button in (self.queue, self.now):
             button.setEnabled(True)
         self.now.setToolTip('Hemen indir (Enter)')
+        if self.isVisible():
+            self._fit_modal()
         motion.rise_in([self.preview, self.file_box])
 
     def _media_mode(self):
@@ -705,6 +718,8 @@ class AddDialog(QWidget):
             self.cards.append(card)
         self.cards[self.pick[self.mode]].setChecked(True)
         self._update_total()
+        if self.isVisible():
+            self._fit_modal()
 
     def _pick(self, idx):
         self.pick[self.mode] = idx
@@ -727,6 +742,8 @@ class AddDialog(QWidget):
         for card, (_, _, mb) in zip(self.cards, self._list()):
             card.set_size(fmt_size(mb * k))
         self._update_total()
+        if self.isVisible():
+            self._fit_modal()
 
     def _update_cut_dur(self):
         from ui.engine_link import seconds
@@ -826,8 +843,24 @@ class AddDialog(QWidget):
         self.sub_switch.setChecked(self.sub)
         self.sub_pick = lang or None
 
+    def _fit_modal(self):
+        """Keep the modal snug to its content without ever clipping header/footer on short windows."""
+        self.body_host.adjustSize()
+        body_h = self.body_host.sizeHint().height()
+        max_h = max(360, self.height() - 32)
+        chrome_h = 132  # header + footer + margins
+        avail_body = max(200, max_h - chrome_h)
+        self.body_scroll.setFixedHeight(min(body_h + 6, avail_body))
+        self.modal.setMaximumHeight(max_h)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.isVisible():
+            self._fit_modal()
+
     def open_over(self, host: QWidget):
         self.setGeometry(host.rect())
+        self._fit_modal()
         self.show()
         self.raise_()
         self.setFocus()

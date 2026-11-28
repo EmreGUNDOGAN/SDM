@@ -1,5 +1,11 @@
 # Claude ilerleme — SDM
 
+## ▶ 2.0.11 — Koyu tema şeffaflık sızıntısı ve İndirme Ekle taşma düzeltmesi (28 Kas; dal `claude/2.0.11`, klasör `SDM-2.0.6`, taban main 13696b0)
+- [x] Kök neden düzeltildi (`ui/theme.py`): `sheen` ve `pop_bg` içindeki `rgba(255,255,255,0.048/0.06)` durakları QSS `qlineargradient`'te %94–95 şeffaflık üretip tüm 9 koyu yüzeyde (`#modal`, `#drawer`, `#doneWin`, `#toast`, `#bulkBar`, `#savebar`, `tile`, `#table`, `#scanCard`) arka planı sızdırıyordu → %100 opak önceden harmanlanmış `#1E2321` / `#282F2D` ile değiştirildi.
+- [x] `İndirme ekle` taşma düzeltmesi (`ui/add_dialog.py`): orta alan ince modern kaydırma çubuklu `QScrollArea` içine alındı, başlık + alt düğmeler kısa pencerelerde bile asla kesilmiyor.
+- [x] Regresyon testi (`test_ui_qt_shell.py`), `widget.grab()` görsel doğrulama, `SOURCE-MANIFEST.sha256` güncelleme.
+- [ ] Kullanıcı commit / push / PR → GitHub Verify → birleştirme + yayın (`v2.0.11` + `sdm-v2.0.11`).
+
 ## ▶ 2.0.10 — Birleştirilmiş tam sürüm (28 Kas; dal `claude/2.0.10`, klasör `SDM-2.0.6`, taban main d5e9aec)
 Kullanıcı kararı ("direkt tasarımlar da bu versionda olsun"): Tüm onaylı **Seçenek A (Modernize Kargo Terminali)** tasarımları + tüm onaylı yeni özellikler (`1–3, A–R`, Gerçek Müzik Stüdyosu dahil; Kara kutu genişletmesi hariç) doğrudan `2.0.10` sürümüne kodlandı. Ayrıntı: [2.1.0_IS_TANIMLARI.md](2.1.0_IS_TANIMLARI.md) ve [2.0.10_IS_TANIMLARI.md](2.0.10_IS_TANIMLARI.md).
 - [x] Tasarım yenileme (Seçenek A — Modernize Kargo Terminali; HUD + 7 ana sayfa + 17 açılır pencere + eklenti popup'ı onaylandı ve kodlandı):

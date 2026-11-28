@@ -390,6 +390,21 @@ class ShellTests(unittest.TestCase):
             self.shell.quit()
         self.assertFalse(hud.isVisible())
 
+    def test_dark_surfaces_are_opaque_and_add_dialog_never_clips(self):
+        import re
+        from ui import theme
+
+        theme.use('dark')
+        sheet = theme.qss()
+        # Every qlineargradient in QSS must use opaque hex stops (never rgba alpha < 1 that bleeds behind!)
+        for grad in re.findall(r'qlineargradient\([^)]+\)', sheet):
+            self.assertNotIn('rgba(', grad, f'Translucent gradient leaks background: {grad}')
+        self.window.resize(1280, 740)
+        self.window.add_dialog.open_with(self.window, url='https://www.youtube.com/watch?v=test', from_browser=True, probe=False)
+        self.app.processEvents()
+        self.assertLessEqual(self.window.add_dialog.modal.height(), self.window.height() - 20)
+        self.window.add_dialog.close_dialog()
+
 
 if __name__ == '__main__':
     unittest.main()
