@@ -20,7 +20,7 @@ from media_adapter import MediaAdapter, shared_ids  # noqa: E402
 from origin_budget import OriginBudget  # noqa: E402
 from ui import theme  # noqa: E402
 from ui.app_shell import Shell  # noqa: E402
-from ui.hud import hud_state  # noqa: E402
+from ui.hud import NARROW, hud_state  # noqa: E402
 from ui.engine_link import EngineLink  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
 
@@ -353,7 +353,7 @@ class ShellTests(unittest.TestCase):
         self.assertTrue(self.window.rail.buttons['queue'].isChecked())
         self.settings['hud_text_size'] = 'large'
         self.shell.show_hud()
-        self.assertEqual((self.shell.hud.k, self.shell.hud.width()), (1.2, 300))
+        self.assertEqual((self.shell.hud.k, self.shell.hud.width()), (1.2, round(NARROW * 1.2)))
         self.shell.hud.close()
 
     def test_hud_follows_the_queue_and_remembers_where_it_was_dragged(self):
