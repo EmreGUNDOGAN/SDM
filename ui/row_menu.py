@@ -55,6 +55,8 @@ def row_menu(parent, on_pick, item=None, limits=None) -> QMenu:
             return act
         if state in ('paused', 'err'):
             plain('play', 'Başlat' if item.get('stopped') else 'Devam et')
+        if state == 'err' and not item.get('torrent'):
+            plain('refresh_url', 'Bağlantıyı yenile…')
         if state in ('down', 'wait'):
             plain('pause', 'Duraklat')
         if state in ('down', 'wait', 'paused'):

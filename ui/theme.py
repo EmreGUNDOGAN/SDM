@@ -73,13 +73,20 @@ def faded(hex_color, alpha=0.45):
 
 def qss() -> str:
     c = C
+    dark = c['bg'] == DARK['bg']
+    sheen = (f"qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 rgba(255,255,255,0.048), stop:0.28 {c['card']}, stop:1 {c['card']})"
+             if dark else
+             f"qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #FFFFFF, stop:1 {c['card']})")
+    pop_bg = (f"qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 rgba(255,255,255,0.06), stop:0.22 {c['pop']}, stop:1 {c['pop']})"
+              if dark else c['pop'])
     return f"""
     QWidget#root {{ background: {c['bg']}; }}
     QLabel {{ color: {c['tx']}; background: transparent; }}
     QLabel[role="lbl"] {{ color: {c['tx3']}; font-size: 9.5px; font-weight: 800; letter-spacing: 1.5px; }}
     QLabel[role="muted"] {{ color: {c['tx3']}; }}
     QFrame#rail {{ background: {c['rail']}; border-right: 1px solid {c['line']}; }}
-    QFrame[role="tile"] {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 12px; }}
+    QFrame[role="tile"] {{ background: {sheen}; border: 1px solid {c['line']}; border-radius: 14px; }}
+    QFrame[role="tile"]:hover {{ border-color: {faded(c['tx'], 0.14 if dark else 0.18)}; }}
     QFrame#top {{ border-bottom: 1px solid {c['line']}; }}
     QFrame#pasteWrap {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 21px; }}
     QFrame#pasteWrap:focus-within {{ border-color: {c['acc']}; }}
@@ -87,77 +94,90 @@ def qss() -> str:
         selection-background-color: {c['acc']}; }}
     QToolButton#ib {{ background: transparent; border: 1px solid transparent; border-radius: 9px; }}
     QToolButton#ib:hover {{ background: {c['card2']}; border-color: {c['line']}; }}
-    QFrame#table {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 12px; }}
+    QFrame#table {{ background: {sheen}; border: 1px solid {c['line']}; border-radius: 14px; }}
     QFrame#hrow {{ background: transparent; }}
-    QLabel#kind {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 8px; }}
+    QLabel#kind {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 9px; }}
     QLabel#nm {{ font-size: 13px; font-weight: 600; }}
     QLabel#site {{ font-size: 11px; color: {c['tx3']}; }}
     QLabel#countCap {{ font-size: 10.5px; color: {c['tx3']}; font-weight: 600; }}
     QLabel#ks {{ font-size: 11px; color: {c['tx3']}; }}
     QLabel#foot {{ font-size: 11.5px; color: {c['tx3']}; }}
-    QFrame#legendRow {{ border-radius: 6px; background: transparent; }}
+    QLabel#sleepPill {{ background: {faded(c['acc'], 0.14)}; color: {c['acc_tx']}; border: 1px solid {faded(c['acc'], 0.34)};
+        border-radius: 10px; padding: 2px 9px; font-size: 10.5px; font-weight: 700; }}
+    QPushButton#retryAllBtn {{ background: {faded(c['coral'], 0.14)}; color: {c['coral_tx']};
+        border: 1px solid {faded(c['coral'], 0.38)}; border-radius: 15px; min-height: 30px; padding: 0 12px; font-size: 12px; font-weight: 700; }}
+    QPushButton#retryAllBtn:hover {{ background: {c['coral']}; color: #FFFFFF; border-color: {c['coral']}; }}
+    QLabel#newBadge {{ background: {faded(c['mint'], 0.15)}; color: {c['mint_tx']}; border: 1px solid {faded(c['mint'], 0.35)};
+        border-radius: 8px; padding: 1px 6px; font-size: 9.5px; font-weight: 800; }}
+    QFrame#bulkBar {{ background: {pop_bg}; border: 1.5px solid {faded(c['acc'], 0.45)}; border-radius: 14px; }}
+    QFrame#legendRow {{ border-radius: 7px; background: transparent; }}
     QFrame#legendRow:hover {{ background: {c['card2']}; }}
     QLabel#legendName {{ font-size: 12px; color: {c['tx2']}; }}
-    QFrame#typeBox {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 10px; }}
+    QFrame#typeBox {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 11px; }}
     QFrame#typeBox:hover {{ border-color: {c['tx3']}; }}
     QFrame#okRow {{ border-top: 1px solid {c['line']}; }}
     QLabel#pillOk {{ background: rgba(95,195,149,0.14); border-radius: 9px; padding: 2px 8px; font-size: 10.5px; }}
-    QPushButton {{ background: {c['card']}; color: {c['tx']}; border: 1px solid {c['line']}; border-radius: 17px;
+    QPushButton {{ background: {c['card2']}; color: {c['tx']}; border: 1px solid {c['line']}; border-radius: 17px;
         padding: 0 14px; min-height: 34px; font-weight: 600; }}
-    QPushButton:hover {{ border-color: {c['tx3']}; }}
+    QPushButton:hover {{ border-color: {faded(c['acc'], 0.55)}; background: {c['card']}; }}
     QPushButton[primary="true"] {{ background: {c['acc']}; color: {c['on_acc']}; border-color: {c['acc']}; }}
+    QPushButton[primary="true"]:hover {{ background: {c['acc_tx']}; border-color: {c['acc_tx']}; }}
     QPushButton:disabled {{ color: {c['tx3']}; border-color: {c['line']}; }}
     QPushButton[primary="true"]:disabled {{ background: {faded(c['acc'])}; color: {faded(c['on_acc'])}; border-color: transparent; }}
-    QPushButton[tab="true"] {{ min-height: 30px; border-radius: 15px; color: {c['tx2']}; }}
+    QPushButton[tab="true"] {{ min-height: 30px; border-radius: 15px; color: {c['tx2']}; background: transparent; }}
+    QPushButton[tab="true"]:hover {{ background: {c['card2']}; color: {c['tx']}; }}
     QPushButton[tab="true"]:checked {{ background: {c['tx']}; color: {c['bg']}; border-color: {c['tx']}; }}
-    QToolButton#railItem {{ color: {c['tx3']}; background: transparent; border: 0; border-radius: 12px;
+    QToolButton#railItem {{ color: {c['tx3']}; background: transparent; border: 1px solid transparent; border-radius: 12px;
         font-size: 10px; font-weight: 600; padding: 6px 0; }}
-    QToolButton#railItem:hover {{ background: {c['card']}; color: {c['tx']}; }}
-    QToolButton#railItem:checked {{ background: rgba(95,195,149,0.16); color: {c['mint_tx']}; }}
+    QToolButton#railItem:hover {{ background: {c['card']}; color: {c['tx']}; border-color: {c['line']}; }}
+    QToolButton#railItem:checked {{ background: {faded(c['mint'], 0.15)}; color: {c['mint_tx']}; border-color: {faded(c['mint'], 0.34)}; }}
     QScrollArea {{ background: transparent; border: 0; }}
     QScrollArea > QWidget > QWidget {{ background: transparent; }}
     QFrame#qrow {{ border-top: 1px solid {c['line']}; border-left: 3px solid transparent; background: transparent; }}
     QFrame#qrow:hover {{ background: {c['card2']}; border-left-color: {c['acc']}; }}
     QFrame#qrow[err="true"] {{ border-left-color: {c['coral']}; }}
-    QPushButton#secBtn {{ text-align: left; border: 0; border-radius: 10px; min-height: 38px; padding: 0 12px;
+    QPushButton#secBtn {{ text-align: left; border: 1px solid transparent; border-radius: 11px; min-height: 38px; padding: 0 12px;
         color: {c['tx2']}; background: transparent; }}
     QPushButton#secBtn:hover {{ background: {c['card']}; color: {c['tx']}; }}
-    QPushButton#secBtn:checked {{ background: {c['card']}; color: {c['tx']}; border-left: 3px solid {c['acc']}; }}
+    QPushButton#secBtn:checked {{ background: {c['card']}; color: {c['tx']}; border-color: {faded(c['acc'], 0.35)}; border-left: 3px solid {c['acc']}; }}
     QFrame#seg {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 17px; }}
-    QFrame#hudScreen {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 9px; }}
+    QFrame#hudScreen {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 10px; }}
     QPushButton#hudCorner {{ min-height: 0; padding: 0; background: transparent; border: 1px dashed {c['tx3']};
         border-radius: 6px; }}
     QPushButton#hudCorner:hover {{ border: 1px solid {c['mint']}; }}
-    QPushButton#hudCorner:checked {{ border: 2px solid {c['mint']}; background: {faded(c['mint'], 0.22)}; }}
+    QPushButton#hudCorner:checked {{ border: 2px solid {c['mint']}; background: {faded(c['mint'], 0.24)}; }}
     QPushButton#hudCorner:disabled {{ border-color: {c['line']}; background: transparent; }}
     QPushButton#segBtn {{ border: 0; min-height: 28px; border-radius: 14px; padding: 0 11px; color: {c['tx3']};
         background: transparent; font-size: 11.5px; font-weight: 700; }}
-    QPushButton#segBtn:checked {{ background: {c['card2']}; color: {c['tx']}; }}
+    QPushButton#segBtn:hover {{ color: {c['tx']}; }}
+    QPushButton#segBtn:checked {{ background: {faded(c['mint'], 0.16)}; color: {c['mint_tx']}; }}
     QFrame#setrow {{ border-top: 1px solid {c['line']}; }}
-    QFrame#savebar {{ background: {c['tx']}; border-radius: 14px; }}
-    QLabel#saveText {{ color: {c['bg']}; font-weight: 600; }}
-    QPushButton#saveGhost {{ background: transparent; color: {c['bg']}; border-color: transparent; }}
+    QFrame#savebar {{ background: {pop_bg}; border: 1.5px solid {faded(c['mint'], 0.45)}; border-radius: 14px; }}
+    QLabel#saveText {{ color: {c['tx']}; font-weight: 700; }}
+    QPushButton#saveGhost {{ background: transparent; color: {c['tx2']}; border: 1px solid {c['line']}; }}
+    QPushButton#saveGhost:hover {{ color: {c['tx']}; background: {c['card2']}; }}
     QFrame#trk {{ border-top: 1px solid {c['line']}; background: transparent; }}
     QFrame#trk:hover {{ background: {c['card2']}; }}
     QLabel#tn {{ font-size: 13px; font-weight: 600; }}
     QLabel#ta {{ font-size: 11px; color: {c['tx3']}; }}
-    QLabel#album {{ font-size: 28px; font-weight: 800; }}
+    QLabel#album {{ font-size: 26px; font-weight: 800; }}
     QLabel#patVar {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 6px; padding: 3px 7px; }}
-    QFrame#scanCard {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 12px; }}
-    QFrame#scanCard:hover {{ border-color: {c['tx3']}; }}
-    QFrame#scanCard[on="true"] {{ border: 1px solid {c['acc']}; }}
-    QLabel#scanThumb {{ background: {c['card2']}; border: 0; border-top-left-radius: 11px;
-        border-top-right-radius: 11px; border-bottom: 1px solid {c['line']}; color: {c['tx3']}; font-size: 11px;
+    QFrame#scanCard {{ background: {sheen}; border: 1.5px solid {c['line']}; border-radius: 13px; }}
+    QFrame#scanCard:hover {{ border-color: {faded(c['acc'], 0.50)}; }}
+    QFrame#scanCard[on="true"] {{ border: 1.5px solid {c['acc']}; background: {faded(c['acc'], 0.08)}; }}
+    QLabel#scanThumb {{ background: {c['card2']}; border: 0; border-top-left-radius: 12px;
+        border-top-right-radius: 12px; border-bottom: 1px solid {c['line']}; color: {c['tx3']}; font-size: 11px;
         font-weight: 600; }}
     QLabel#scanName {{ font-size: 12.5px; font-weight: 600; }}
     QLabel#scanMeta {{ font-size: 11px; color: {c['tx3']}; }}
-    QLabel#scanTag {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 5px; color: {c['tx2']};
+    QLabel#scanTag {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 6px; color: {c['tx2']};
         padding: 2px 6px; }}
-    QFrame#doneWin {{ background: {c['pop']}; border: 2px solid {c['mint']}; border-radius: 16px; }}
+    QFrame#doneWin {{ background: {pop_bg}; border: 1.5px solid {c['mint']}; border-radius: 17px; }}
     QFrame#doneWin QLabel {{ background: transparent; }}
     QFrame#warnBox {{ border: 1px solid rgba(242,184,75,0.5); border-radius: 10px; background: transparent; }}
     QPushButton#ghostBtn {{ background: transparent; border-color: transparent; color: {c['tx2']}; }}
-    QMenu#trayMenu {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 14px; padding: 6px;
+    QPushButton#ghostBtn:hover {{ background: {c['card2']}; color: {c['tx']}; }}
+    QMenu#trayMenu {{ background: {c['pop']}; border: 1px solid {c['line']}; border-radius: 14px; padding: 6px;
         color: {c['tx']}; font-size: 13px; }}
     QMenu#trayMenu::item {{ min-height: 36px; padding: 0 12px 0 12px; border-radius: 8px; }}
     QMenu#trayMenu::item:selected {{ background: {c['card2']}; }}
@@ -165,8 +185,8 @@ def qss() -> str:
     QMenu#trayMenu::indicator {{ width: 7px; height: 7px; border-radius: 3px; margin-left: 4px; }}
     QMenu#trayMenu::indicator:checked {{ background: {c['acc']}; }}
     QWidget#trayHead {{ border-bottom: 1px solid {c['line']}; background: transparent; }}
-    QWidget#scrim {{ background: rgba(0,0,0,0.72); }}
-    QFrame#modal {{ background: {c['pop']}; border: 2px solid {c['mint']}; border-radius: 16px; }}
+    QWidget#scrim {{ background: rgba(4,7,6,0.74); }}
+    QFrame#modal {{ background: {pop_bg}; border: 1.5px solid {c['mint']}; border-radius: 17px; }}
     QFrame#modal QLabel {{ background: transparent; }}
     QFrame#modalFoot {{ border-top: 1px solid {c['line']}; background: transparent; }}
     QFrame#previewCard {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 12px; }}
@@ -179,9 +199,9 @@ def qss() -> str:
     QPushButton#linkBtn {{ background: transparent; border: none; color: {c['tx2']}; text-decoration: underline;
         padding: 0 4px; min-height: 30px; }}
     QPushButton#linkBtn:hover {{ color: {c['tx']}; }}
-    QFrame#qcard {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 12px; }}
+    QFrame#qcard {{ background: {c['card2']}; border: 1.5px solid {c['line']}; border-radius: 12px; }}
     QFrame#qcard:hover {{ border-color: {c['tx3']}; }}
-    QFrame#qcard[on="true"] {{ border: 1px solid {c['acc']}; background: rgba(106,168,255,0.10); }}
+    QFrame#qcard[on="true"] {{ border: 1.5px solid {c['acc']}; background: rgba(106,168,255,0.12); }}
     QLabel#qsub {{ font-size: 11px; color: {c['tx3']}; }}
     QLabel#bestTag {{ font-size: 9px; font-weight: 800; letter-spacing: 1px; color: {c['mint_tx']}; }}
     QPushButton#startBtn {{ min-height: 42px; padding: 0 20px; font-size: 13.5px; }}
@@ -195,7 +215,7 @@ def qss() -> str:
     QFrame#searchWrap {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 19px; }}
     QFrame#searchWrap:focus-within {{ border-color: {c['acc']}; }}
     QLineEdit#search {{ background: transparent; border: 0; color: {c['tx']}; min-height: 34px; }}
-    QFrame#drawer {{ background: {c['card']}; border-left: 1px solid {c['line']}; }}
+    QFrame#drawer {{ background: {sheen}; border-left: 1px solid {faded(c['acc'], 0.36)}; }}
     QFrame#dsec {{ border-top: 1px solid {c['line']}; background: transparent; }}
     QFrame#drawerFoot {{ border-top: 1px solid {c['line']}; background: {c['card']}; }}
     QPushButton#ibPush {{ background: transparent; border: 1px solid transparent; border-radius: 9px; min-height: 0;
@@ -212,8 +232,8 @@ def qss() -> str:
     QFrame#bbTimer {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 10px; }}
     QFrame#choice {{ background: {c['card2']}; border: 1.5px solid {c['line']}; border-radius: 11px; }}
     QFrame#choice:hover {{ border-color: {c['tx3']}; }}
-    QFrame#choice[on="true"] {{ border-color: {c['acc']}; background: {faded(c['acc'], 0.07)}; }}
-    QFrame#choice[on="true"][danger="true"] {{ border-color: {c['coral']}; background: {faded(c['coral'], 0.08)}; }}
+    QFrame#choice[on="true"] {{ border-color: {c['acc']}; background: {faded(c['acc'], 0.08)}; }}
+    QFrame#choice[on="true"][danger="true"] {{ border-color: {c['coral']}; background: {faded(c['coral'], 0.09)}; }}
     QRadioButton#choiceRadio {{ color: {c['tx']}; font-size: 13.5px; font-weight: 600; spacing: 10px; background: transparent; }}
     QRadioButton#choiceRadio:disabled {{ color: {c['tx3']}; }}
     QRadioButton#choiceRadio::indicator {{ width: 14px; height: 14px; border-radius: 9px; border: 2px solid {c['tx3']}; }}
@@ -257,7 +277,7 @@ def qss() -> str:
     QToolButton#ib[danger="true"]:hover {{ border-color: {c['coral']}; }}
     QLabel#noneTile {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 12px;
         color: {c['tx3']}; }}
-    QFrame#toast {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 12px; }}
+    QFrame#toast {{ background: {pop_bg}; border: 1px solid {faded(c['mint'], 0.45)}; border-radius: 12px; }}
     QLabel#okc {{ background: rgba(95,195,149,0.20); border-radius: 12px; }}
     QFrame#welcomeWin {{ background: {c['card']}; }}
     QFrame#welcomeWin QLabel {{ background: transparent; }}

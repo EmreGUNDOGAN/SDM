@@ -1,5 +1,35 @@
 const status=document.getElementById('status');
+const liveText=document.getElementById('live-text'),liveSpd=document.getElementById('live-spd'),dot=document.getElementById('dot'),ver=document.getElementById('ver');
 chrome.storage.local.get('sdmReloadNotice').then(value=>{if(value.sdmReloadNotice)status.textContent=value.sdmReloadNotice;});
+
+async function refreshLiveStatus(){
+  try {
+    const reply=await chrome.runtime.sendMessage({type:'status'});
+    if(reply?.error || !reply?.result)throw Error(reply?.error || 'Bağlı değil');
+    const {active,speed_bps,version}=reply.result;
+    ver.textContent=version?`v${version} · bağlı`:'Bağlı';
+    dot.classList.toggle('on', active>0);
+    liveText.textContent=active>0?`${active} aktif indirme`:'Bağlı · boşta';
+    const mb=((Number(speed_bps)||0)/1e6).toFixed(1).replace('.',',');
+    liveSpd.textContent=`${mb} MB/sn`;
+  } catch {
+    ver.textContent='SDM kapalı veya erişilemiyor';
+    dot.classList.remove('on');
+    liveText.textContent='SDM bekleniyor';
+    liveSpd.textContent='—';
+  }
+}
+refreshLiveStatus();
+
+document.getElementById('open-sdm').onclick=async()=>{
+  status.textContent='SDM açılıyor…';
+  try {
+    const reply=await chrome.runtime.sendMessage({type:'open'});
+    if(reply?.error)throw Error(reply.error);
+    status.textContent='SDM penceresi öne getirildi.';
+  }catch(error){status.textContent=error.message;}
+};
+
 document.getElementById('refresh').onclick=async()=>{
   status.textContent='Yeni dosyalar doğrulanıyor…';
   try {

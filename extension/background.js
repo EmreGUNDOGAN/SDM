@@ -114,7 +114,17 @@ if (chrome.webRequest?.onHeadersReceived) chrome.webRequest.onHeadersReceived.ad
   });
 }, {urls: ['<all_urls>'], types: ['media', 'xmlhttprequest', 'other']}, ['responseHeaders']);
 chrome.tabs.onRemoved.addListener(forgetTab);
-chrome.tabs.onUpdated.addListener((tabId, change) => { if (change.url) forgetTab(tabId); });
+chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if (!change.url) return;
+  const base = change.url.split('#')[0];
+  mediaWrites = mediaWrites.then(async () => {
+    const key = 'tab' + tabId;
+    const stored = (await chrome.storage.session.get(key))[key];
+    if (stored && stored.page === base) return;
+    await chrome.storage.session.set({[key]: {media: [], frames: {}, page: base}});
+    chrome.action.setBadgeText({tabId, text: ''}).catch(() => {});
+  }).catch(() => {});
+});
 
 // 2.0.7: the page menu's Altyazı choice (a language or '' for none); SDM validates it again.
 function subtitleChoice(message) {
@@ -134,11 +144,17 @@ function subtitleTracks(stored, item, message) {
 }
 
 // The first stream is the master playlist; the frame that asks is preferred.
+function sortedStreams(stored, frameId) {
+  const rank = {hls: 0, dash: 1, file: 2};
+  return [...(stored.media || [])].sort((a, b) => (b.frameId === frameId) - (a.frameId === frameId)
+    || rank[a.kind] - rank[b.kind] || b.size - a.size);
+}
 async function streamRequest(message, sender) {
   const stored = await tabMedia(sender.tab.id);
-  const rank = {hls: 0, dash: 1, file: 2};
-  const item = [...stored.media].sort((a, b) => (b.frameId === sender.frameId) - (a.frameId === sender.frameId)
-    || rank[a.kind] - rank[b.kind] || b.size - a.size)[0];
+  const ordered = sortedStreams(stored, sender.frameId);
+  const idx = Number.isInteger(message.streamIndex) && message.streamIndex >= 0 && message.streamIndex < ordered.length
+    ? message.streamIndex : 0;
+  const item = ordered[idx];
   if (!item) throw new Error('Bu sayfada indirilebilir video bulunamadı. Videoyu oynatıp tekrar dene.');
   // Referer is the document that loaded the stream: embedded players check their own address.
   const web = url => /^https?:\/\//i.test(url || '') ? url : '';
@@ -147,7 +163,7 @@ async function streamRequest(message, sender) {
   const body = {media_url: item.url, page_url: page, kind: item.kind, title: (sender.tab.title || 'Video').slice(0, 240),
     subtitle_tracks: subtitleTracks(stored, item, message)};
   if (message.type === 'stream-download') Object.assign(body, {height: Number.isInteger(message.height) ? message.height : 0,
-    audio: message.audio === true, filesize: message.filesize || 0, ...subtitleChoice(message)});
+    audio: message.audio === true, filesize: message.filesize || 0, more: message.more === true, ...subtitleChoice(message)});
   return request('/' + message.type, body);
 }
 
@@ -159,7 +175,10 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.tab && sender.id === chrome.runtime.id && message.type === 'stream-state') {
     const tabId = sender.tab.id;
     updateTab(tabId, stored => { stored.frames[sender.frameId] = sender.url; return stored; })
-      .then(() => tabMedia(tabId)).then(stored => respond({result: {media: stored.media.length, framed: !!stored.framed}}));
+      .then(() => tabMedia(tabId)).then(stored => {
+        const streams = sortedStreams(stored, sender.frameId).slice(0, 6).map((m, idx) => ({idx, kind: m.kind, size: m.size}));
+        respond({result: {media: stored.media.length, framed: !!stored.framed, streams}});
+      });
     return true;
   }
   if (sender.tab && sender.id === chrome.runtime.id && message.type === 'overlay-frame' && sender.frameId > 0) {
@@ -190,8 +209,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     }).catch(error => respond({error:error.message}));
     return true;
   }
-  if (sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('')) && ['control','settings','batch'].includes(message.type)) {
-    request({control:'/capture-control',settings:'/settings',batch:'/batch'}[message.type], message.body || {})
+  if (sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('')) && ['control','settings','batch','status','open'].includes(message.type)) {
+    request({control:'/capture-control',settings:'/settings',batch:'/batch',status:'/status',open:'/open'}[message.type], message.body || {})
       .then(result=>respond({result})).catch(error=>respond({error:error.message}));
     return true;
   }
@@ -204,7 +223,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const body = message.type === 'formats' ? {url: message.url}
     : message.type === 'music' ? {url: message.url, bitrate: message.bitrate, list: message.list === true}
     : {url: message.url, height: message.height, audio: message.audio === true, title:message.title, filesize:message.filesize,
-       ...subtitleChoice(message)};
+       more: message.more === true, ...subtitleChoice(message)};
   request('/' + message.type, body).then(result => respond({result})).catch(error => respond({error: error.message}));
   return true;
 });

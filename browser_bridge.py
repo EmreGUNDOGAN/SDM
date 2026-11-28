@@ -96,6 +96,7 @@ class BrowserBridge:
         self.decisions = {}
         self.decision_lock = threading.Lock()
         self.client_lock=threading.Lock();self.clients={}
+        self.status_provider = None
         self.token = get_token()
         bridge = self
 
@@ -141,6 +142,17 @@ class BrowserBridge:
                     bridge.record_client(data.get('client'))
                     if self.path == '/ping':
                         return self.send_json(200, {'ok': True, 'version': VERSION})
+                    if self.path == '/status':
+                        info = bridge.status_provider() if callable(bridge.status_provider) else {}
+                        return self.send_json(200, {
+                            'ok': True, 'version': VERSION,
+                            'active': max(0, int(info.get('active') or 0)),
+                            'speed_bps': max(0.0, float(info.get('speed_bps') or 0.0)),
+                        })
+                    if self.path == '/open':
+                        ticket = bridge.enqueue({'kind': 'open'})
+                        bridge.decide(ticket, 'start')
+                        return self.send_json(202, {'ok': True})
                     if self.path == '/settings':
                         settings = load_settings()
                         return self.send_json(200, {'capture':capture_enabled(settings),
@@ -210,7 +222,7 @@ class BrowserBridge:
                         ticket = bridge.enqueue({'kind':'video', 'url':media_url, 'stream':stream,
                             'headers':headers, 'height':height, 'audio':audio,
                             'filename':clean_filename(title or formats['title']), 'filesize':filesize,
-                            'subtitle':subtitle, 'subtitle_tracks':tracks or []})
+                            'subtitle':subtitle, 'subtitle_tracks':tracks or [], 'more':bool(data.get('more'))})
                         return self.send_json(202, {'ok':True, 'ticket':ticket})
                     url = validate_url(data.get('url'))
                     if self.path == '/formats':
@@ -239,7 +251,7 @@ class BrowserBridge:
                             raise ValueError('Geçersiz kalite seçimi')
                         ticket = bridge.enqueue({'kind':'video','url':url,'height':height,'audio':audio,
                             'filename':str(data.get('title','Video'))[:240],'filesize':data.get('filesize',0),
-                            'subtitle':checked_subtitle(data)})
+                            'subtitle':checked_subtitle(data),'more':bool(data.get('more'))})
                         return self.send_json(202, {'ok': True,'ticket':ticket})
                     self.send_json(404, {'error': 'Bilinmeyen işlem'})
                 except StreamDRMError:

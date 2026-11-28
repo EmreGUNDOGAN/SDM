@@ -6,7 +6,7 @@ import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import (QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+from PySide6.QtWidgets import (QCheckBox, QFrame, QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QScrollArea, QToolTip, QVBoxLayout, QWidget)
 
 from ui import motion, theme
@@ -53,7 +53,11 @@ class HistRow(QFrame):
         self.setMinimumHeight(50)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(12, 0, 12, 0)
-        lay.setSpacing(12)
+        lay.setSpacing(10)
+        self.chk = QCheckBox()
+        self.chk.setAccessibleName(f"{it['name']} seç")
+        self.chk.setChecked(it['id'] in page.selected)
+        self.chk.toggled.connect(lambda on, did=it['id']: page.toggle_select(did, on))
         kind = QLabel()
         kind.setObjectName('kind')
         kind.setFixedSize(28, 28)
@@ -102,6 +106,7 @@ class HistRow(QFrame):
         self.fade = QGraphicsOpacityEffect(self.acts)
         self.fade.setOpacity(0.0)
         self.acts.setGraphicsEffect(self.fade)
+        lay.addWidget(self.chk)
         lay.addWidget(kind)
         lay.addLayout(names, 1)
         lay.addWidget(size)
@@ -280,10 +285,13 @@ class HistoryPage(QWidget):
     keep_changed = Signal(int)
     export_csv = Signal()
     clear_all = Signal()
+    clean_missing = Signal()
+    bulk_redownload = Signal(list)
 
     def __init__(self):
         super().__init__()
-        self.query, self.kind, self.removed, self.last = '', 'all', set(), None
+        self.query, self.kind, self.removed, self.last = '', 'all', set(), []
+        self.selected = set()
         self.days, self.items = [], []
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -293,6 +301,9 @@ class HistoryPage(QWidget):
         body = QHBoxLayout(content)
         body.setContentsMargins(16, 12, 16, 16)
         body.setSpacing(12)
+        left = QVBoxLayout()
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(10)
         self.tl = QWidget()
         self.tl_lay = QVBoxLayout(self.tl)
         self.tl_lay.setContentsMargins(0, 0, 4, 0)
@@ -300,11 +311,38 @@ class HistoryPage(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.tl)
-        body.addWidget(scroll, 999)
+        left.addWidget(scroll, 1)
+        self.bulk_bar = self._bulk_bar()
+        self.bulk_bar.hide()
+        left.addWidget(self.bulk_bar)
+        body.addLayout(left, 999)
         body.addWidget(self._side(), 1, Qt.AlignmentFlag.AlignTop)
         outer.addWidget(content, 1)
         self.toast = Toast(self)
         self.toast.undo.connect(self._undo)
+
+    def _bulk_bar(self):
+        bar = QFrame()
+        bar.setObjectName('bulkBar')
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(14, 8, 10, 8)
+        lay.setSpacing(8)
+        self.bulk_lbl = QLabel()
+        self.bulk_lbl.setStyleSheet('font-weight: 700; font-size: 12.5px;')
+        lay.addWidget(self.bulk_lbl, 1)
+        again = QPushButton('Yeniden indir')
+        again.setObjectName('smallBtn')
+        again.clicked.connect(self._bulk_redownload)
+        rem = QPushButton('Geçmişten sil')
+        rem.setObjectName('dangerBtn')
+        rem.clicked.connect(self._bulk_remove)
+        clr = QPushButton('Seçimi temizle')
+        clr.setObjectName('ghostBtn')
+        clr.clicked.connect(self.clear_selection)
+        lay.addWidget(again)
+        lay.addWidget(rem)
+        lay.addWidget(clr)
+        return bar
 
     def _header(self):
         from ui.main_window import icon_button
@@ -388,6 +426,12 @@ class HistoryPage(QWidget):
         row.addWidget(clear)
         row.addStretch(1)
         l.addLayout(row)
+        l.addSpacing(6)
+        self.clean_missing_btn = QPushButton('Kayıp dosyaları temizle')
+        self.clean_missing_btn.setObjectName('smallBtn')
+        self.clean_missing_btn.clicked.connect(self.clean_missing.emit)
+        self.clean_missing_btn.setEnabled(False)
+        l.addWidget(self.clean_missing_btn)
         s.addWidget(f)
         s.addStretch(1)
         return side
@@ -401,7 +445,45 @@ class HistoryPage(QWidget):
                                f"<span style=\"{mono}\">{month['moved']}</span> taşınmış")
         self.bars.heights = month['bars']
         self.bars.update()
+        valid = {it['id'] for it in items}
+        self.selected &= valid
+        self._update_missing_btn()
         self.rebuild()
+
+    def _update_missing_btn(self):
+        if hasattr(self, 'clean_missing_btn'):
+            gone = sum(1 for it in self.items if it['gone'] and it['id'] not in self.removed)
+            self.clean_missing_btn.setEnabled(gone > 0)
+            self.clean_missing_btn.setText(f'Kayıp dosyaları temizle ({gone})' if gone else 'Kayıp dosyaları temizle')
+
+    def toggle_select(self, item_id, on):
+        if on:
+            self.selected.add(item_id)
+        else:
+            self.selected.discard(item_id)
+        self._update_bulk_bar()
+
+    def clear_selection(self):
+        self.selected.clear()
+        self.rebuild(False)
+
+    def _update_bulk_bar(self):
+        n = len(self.selected)
+        self.bulk_bar.setVisible(n > 0)
+        if n:
+            self.bulk_lbl.setText(f'{n} kayıt seçildi')
+
+    def _bulk_redownload(self):
+        ids = sorted(self.selected)
+        if ids:
+            self.bulk_redownload.emit(ids)
+            self.clear_selection()
+
+    def _bulk_remove(self):
+        ids = sorted(self.selected)
+        if ids:
+            self.selected.clear()
+            self.remove_many(ids)
 
     def visible_items(self):
         q = self.query.lower()
@@ -440,17 +522,31 @@ class HistoryPage(QWidget):
         self.rebuild()
 
     def remove(self, item_id):
-        self.removed.add(item_id)
-        self.last = item_id
-        self.deleted.emit(item_id)
+        self.remove_many([item_id])
+
+    def remove_many(self, ids):
+        ids = [i for i in ids if i not in self.removed]
+        if not ids:
+            return
+        self.removed.update(ids)
+        self.selected -= set(ids)
+        self.last = list(ids)
+        for i in ids:
+            self.deleted.emit(i)
+        self._update_missing_btn()
+        self._update_bulk_bar()
         self.rebuild(False)
-        self.toast.say('Geçmişten silindi · dosya duruyor', True)
+        msg = 'Geçmişten silindi · dosya duruyor' if len(ids) == 1 else f'{len(ids)} kayıt geçmişten silindi · dosyalar duruyor'
+        self.toast.say(msg, True)
 
     def _undo(self):
-        if self.last is not None:
-            self.removed.discard(self.last)
-            self.restored.emit(self.last)
-            self.last = None
+        if self.last:
+            restoring = list(self.last)
+            self.last = []
+            for i in restoring:
+                self.removed.discard(i)
+                self.restored.emit(i)
+            self._update_missing_btn()
             self.rebuild(False)
 
     def resizeEvent(self, e):

@@ -119,6 +119,17 @@ class MediaAdapter:
             record.queue = command.queue
             self.database.set_queue(record.did, command.queue)
             return c.Reply(True, record.did)
+        if isinstance(command, c.ChangeUrl):
+            if active or record.state == c.State.FINISHED:
+                return c.Reply(False, record.did, error_code=c.ErrorCode.UNSUPPORTED)
+            from stream_media import http_url, stream_spec
+            new_url = http_url(command.url)
+            if record.options.get('stream'):
+                spec, _ = stream_spec(new_url, record.options['stream'].get('page_url'), record.options['stream'].get('kind'))
+                record.options['stream'] = spec
+            record.url = new_url
+            self.database.update_adapter_source(record.did, new_url, record.connections, record.options)
+            return c.Reply(True, record.did)
         return c.Reply(False, record.did, error_code=c.ErrorCode.UNSUPPORTED)
 
     def _add(self, command):
@@ -158,6 +169,8 @@ class MediaAdapter:
             options['output_name'] = command.file_name
         if command.subtitles:
             options['subtitles'] = list(command.subtitles)
+        if getattr(command, 'separate_subtitles', False):
+            options['separate_subtitles'] = True
         if command.subtitle_tracks:
             from stream_media import subtitle_tracks
             tracks = [{'url': url, 'label': label} for url, label in command.subtitle_tracks]
@@ -212,6 +225,7 @@ class MediaAdapter:
                           selected_height=o.get('height'), section=o.get('section'), audio=o.get('audio'),
                           connections=record.connections, output_name=o.get('output_name'),
                           subtitles=tuple(o.get('subtitles') or ()), subtitle_tracks=o.get('subtitle_tracks') or [],
+                          separate_subtitles=bool(o.get('separate_subtitles', False)),
                           **stream,
                           queue_consumer=consume_queue, settings=self.engine.settings if self.engine is not None else None,
                           progress_callback=lambda *a: self._progress(run, *a),
@@ -382,7 +396,7 @@ class MediaAdapter:
                 record.done = record.size = size
                 event = c.Finished(self._env(record), str(record.path), size, self.clock() - record.started, False)
             elif state == c.State.FAILED:
-                code = c.ErrorCode.PROTOCOL_ERROR  # yt-dlp text may carry signed URLs; show the table text only
+                code = self._failure(record)  # yt-dlp text may carry signed URLs; show the table text only
                 event = c.Failed(self._env(record), code, MESSAGES[code], c.NextAction.RETRY)
             else:
                 event = c.StateChanged(self._env(record), state, *((record.done, record.size) if state in TERMINAL else ()))
@@ -391,7 +405,27 @@ class MediaAdapter:
                 self.database.update_download_status(did, LEGACY[state], completed=state == c.State.FINISHED)
                 self.database.update_download_progress(did, record.done, record.size)
 
+    @staticmethod
+    def _failure(record):
+        """2.0.10: a dropped connection reads "Bağlantı koptu", not "Sunucu hatası"."""
+        if getattr(record.task, 'transient_failure', False):
+            return c.ErrorCode.TRANSIENT_NETWORK
+        return c.ErrorCode.PROTOCOL_ERROR
+
     # ---- UI side ----
+    def waiting(self):
+        """2.0.10: download id -> why a running download is waiting ("Site bekletiyor · 227 sn")."""
+        with self.lock:
+            return {r.did: r.task.wait_note for r in self.records.values()
+                    if r.task is not None and r.state not in TERMINAL and getattr(r.task, 'wait_note', None)}
+
+    def fragments(self):
+        """2.1.0 L: download id -> (completed_fragments, total_fragments) for segmented streams."""
+        with self.lock:
+            return {r.did: (getattr(r.task, 'fragment_index', 0), getattr(r.task, 'fragment_count', 0))
+                    for r in self.records.values()
+                    if r.task is not None and getattr(r.task, 'fragment_count', 0) > 0}
+
     def drain(self):
         now = self.clock()
         with self.lock:
@@ -409,7 +443,7 @@ class MediaAdapter:
         with self.lock:
             return [c.DownloadView(r.did, r.run_id, r.seq, r.state, r.path.name, str(r.path.parent),
                                    urlsplit(r.url).hostname or '', r.size, r.done, r.queue,
-                                   c.ErrorCode.PROTOCOL_ERROR if r.state == c.State.FAILED else None,
+                                   self._failure(r) if r.state == c.State.FAILED else None,
                                    c.NextAction.RETRY if r.state == c.State.FAILED else c.NextAction.NONE)
                     for r in self.records.values()]
 

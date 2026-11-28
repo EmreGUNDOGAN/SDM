@@ -10,6 +10,7 @@ import os
 import re
 import socket
 import ssl
+import time
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import requests
@@ -183,6 +184,25 @@ def backoff(n):  # yt-dlp calls sleep functions as f(n=attempt), attempt from 0
     return min(2 ** n, 30)
 
 
+RETRY_AFTER_LIMIT = 300  # 2.0.10: a longer wait is left to the download's own reconnect
+
+
+def retry_after(value, now=None):
+    """Seconds a 429/503 asks to wait (a number or an HTTP date); None when absent, invalid or too long."""
+    if not value:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        seconds = int(value)
+    else:
+        from email.utils import parsedate_to_datetime
+        try:
+            seconds = parsedate_to_datetime(value).timestamp() - (time.time() if now is None else now)
+        except (TypeError, ValueError, OverflowError):
+            return None
+    return max(0.0, float(seconds)) if seconds <= RETRY_AFTER_LIMIT else None
+
+
 class StreamYoutubeDL(YoutubeDL):
     """All extractor and native downloader requests use the guarded transport."""
     def __init__(self, options, headers):
@@ -219,9 +239,22 @@ class StreamYoutubeDL(YoutubeDL):
         url = request if isinstance(request, str) else request.url
         headers = {} if isinstance(request, str) else request.headers
         method = 'GET' if isinstance(request, str) else request.method
+        owner = self.params.get('sdm_task')
         try:
-            response = self.stream_session.request(method, url, headers=headers, stream=True,
-                timeout=self.params.get('socket_timeout') or 20)
+            for attempt in range(4):
+                response = self.stream_session.request(method, url, headers=headers, stream=True,
+                    timeout=self.params.get('socket_timeout') or 20)
+                # 2.0.10: a rate-limited CDN says how long to wait (Retry-After: 227); wait that long
+                # instead of spending the fragment retries in 30 s
+                delay = retry_after(response.headers.get('Retry-After')) if response.status_code in (429, 503) else None
+                if delay is None or attempt == 3:
+                    break
+                response.close()
+                if owner is not None:owner.wait_note = f'Site bekletiyor · {round(delay)} sn'
+                stopped = owner._cancel_flag.wait(delay) if owner is not None else time.sleep(delay)
+                if owner is not None:owner.wait_note = None
+                if stopped:
+                    raise requests.ConnectionError('İndirme durduruldu')
             result = Response(response.raw, response.url, response.headers, response.status_code, response.reason)
             if response.status_code >= 400:
                 response.close()
@@ -290,8 +323,9 @@ def subtitle_tracks(tracks):
 
 
 def add_subtitle_tracks(info, tracks):
-    """Offer the player's files as yt-dlp subtitles when the manifest itself lists none."""
-    if tracks and not info.get('subtitles'):
+    """Offer the player's files as yt-dlp subtitles when the manifest itself lists no usable tracks."""
+    from video_downloader import subtitle_options
+    if tracks and not subtitle_options(info):
         info['subtitles'] = {lang: [{'url': url, 'ext': 'srt' if url.lower().split('?')[0].endswith('.srt') else 'vtt',
                                      'name': name}] for lang, url, name in tracks}
     return info

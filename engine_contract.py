@@ -126,6 +126,7 @@ class AddMedia:
     file_name: Optional[str] = None    # optional output leaf name; never an absolute path
     subtitles: tuple = ()              # video: subtitle languages ('tr', 'en'…) embedded as switchable tracks (2.0.7)
     subtitle_tracks: tuple = ()        # stream: the player's own subtitle files as (url, label) pairs (2.0.8)
+    separate_subtitles: bool = False   # 2.0.10: also save .srt sidecar file(s) next to the video
 
 
 @dataclass(frozen=True)

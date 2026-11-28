@@ -24,7 +24,11 @@ TOGGLES = [('clip', 'Panodaki bağlantıyı yakala', 'Kopyaladığın indirme ba
 GENERAL = [('minimized', 'Simge durumunda başlat', 'Windows açılınca SDM tepside bekler, pencere açılmaz.'),
            ('autostart', 'Eklenenleri hemen başlat', 'Kapalıyken yeni indirme kuyrukta bekler.'),
            ('details', 'Ayrıntıyı kendiliğinden aç', 'İndirme başlayınca sağdaki ayrıntı paneli açılır.'),
-           ('dup', 'Aynı bağlantıyı uyar', 'Daha önce indirilen bağlantıyı eklerken sorar.')]
+           ('dup', 'Aynı bağlantıyı uyar', 'Daha önce indirilen bağlantıyı eklerken sorar.'),
+           ('prevent_sleep', 'İndirme sürerken uyku modunu engelle',
+            'Etkin indirme varken bilgisayar uykuya geçmez (ekran normal kapanır); bitince koruma kalkar.')]
+DEFAULT_QUALITIES = [('best', 'En iyi'), ('1080', '1080p'), ('720', '720p'), ('480', '480p')]
+TORRENT_UPS = [(0, 'Sınırsız'), (1000, '1 MB/sn'), (2000, '2 MB/sn'), (5000, '5 MB/sn'), (10000, '10 MB/sn')]
 CATEGORIES = ('Video', 'Müzik', 'Belgeler', 'Resimler', 'Arşivler', 'Programlar', 'Diğer')
 ENDS = [('none', 'Hiçbir şey'), ('sleep', 'Uyut'), ('shutdown', 'Kapat'), ('lock', 'Kilitle')]
 PAUSES = [('none', 'Kapalı'), ('15', '15 dk'), ('60', '1 saat'), ('restart', 'Yeniden açılana dek')]
@@ -291,6 +295,12 @@ class SettingsPage(QWidget):
             self.limit_choice = LimitChoice()
             self.limit_choice.picked.connect(lambda v: self.set('limit', v))
             lay.addWidget(setting_row('Hız sınırı', 'Bütün indirmelerin toplamı.', self.limit_choice.seg))
+            self._seg(lay, 'default_quality', DEFAULT_QUALITIES, 'Varsayılan video kalitesi',
+                      'Yeni video eklerken önce seçili gelecek kalite.')
+            self._switch(lay, 'separate_srt', 'Altyazıyı ayrı .srt olarak da kaydet',
+                         'Gömülü altyazıya ek olarak videonun yanına harici .srt dosyası da yazar.')
+            self._seg(lay, 'torrent_up', TORRENT_UPS, 'Torrent gönderme hızı sınırı',
+                      'Tüm torrent gönderimlerinin toplam sınırı; sistem tepsisiyle eşzamanlıdır.')
             for k, title, desc in TOGGLES:
                 sw = Switch()
                 sw.setAccessibleName(title)
@@ -345,6 +355,9 @@ class SettingsPage(QWidget):
                                       self._pair(self.ext_status, None, None, install)))
             self._switch(lay, 'cap', 'Tarayıcı indirmelerini yakala',
                          'Kapalıyken tarayıcı dosyayı kendisi indirir. Alt+tık her zaman tarayıcıya bırakır.')
+            self._switch(lay, 'quick_video', 'Tarayıcıdan tek tıkla sessiz başlat',
+                         'Video menüsünde kalite seçince ekleme penceresi açılmadan arka planda hemen indirir; '
+                         '“Diğer seçenekler…” her zaman pencereyi açar.')
             self._seg(lay, 'pause', PAUSES, 'Yakalamayı bir süre duraklat',
                       'Süre bitince kendiliğinden açılır.')
             self.chip_rows = {}

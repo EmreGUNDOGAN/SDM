@@ -348,6 +348,30 @@ class PageTests(unittest.TestCase):
         row = self.window.queue.rows[9]
         self.assertEqual((row.chip.text(), row.chip.toolTip()), ('Bağlantı eskidi', it['msg']))
 
+    def test_stats_csv_and_history_find_and_redownload_preserve_mode(self):
+        stats_csv = self.root / 'istatistik.csv'
+        with patch.object(page_link.QFileDialog, 'getSaveFileName', return_value=(str(stats_csv), 'CSV (*.csv)')):
+            self.window.stats.export_csv.emit()
+        lines = stats_csv.read_text(encoding='utf-8-sig').splitlines()
+        self.assertEqual(lines[0], 'Bölüm;Ad;Değer;Birim')
+        self.assertTrue(any('Özet;Toplam veri;' in line for line in lines))
+
+        gone_id = next(i['id'] for i in self.window.history.items if i['name'] == 'eski.zip')
+        relocated = self.root / 'tasinan.zip'
+        relocated.write_bytes(b'abc123')
+        with patch.object(page_link.QFileDialog, 'getOpenFileName', return_value=(str(relocated), '')):
+            self.window.history.find_file.emit(gone_id)
+        updated = next(i for i in self.window.history.items if i['id'] == gone_id)
+        self.assertFalse(updated['gone'])
+        self.assertEqual(updated['name'], 'tasinan.zip')
+
+        captured = []
+        with patch.object(self.link, 'add', side_effect=lambda choice, start=True: captured.append((choice, start))):
+            self.window.history.redownload.emit(gone_id)
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0][0]['mode'], 'file')
+        self.assertEqual(captured[0][0]['name'], 'tasinan.zip')
+
 
 if __name__ == '__main__':
     unittest.main()

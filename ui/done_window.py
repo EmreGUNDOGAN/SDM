@@ -223,6 +223,7 @@ class DoneWindow(PopupFrame):
     moved = Signal(int, int)  # 2.0.4: dragged by the user; the caller remembers the spot
     open_file = Signal()
     reveal = Signal()
+    open_extracted = Signal()
     scan_requested = Signal()
     report = Signal()
     hide_next_changed = Signal(bool)
@@ -362,6 +363,14 @@ class DoneWindow(PopupFrame):
         wrap = QVBoxLayout()
         wrap.setContentsMargins(16, 12, 16, 0)
         wrap.addWidget(self.card)
+        if info.get('archive_note'):
+            note = QLabel(info['archive_note'])
+            note.setWordWrap(True)
+            note.setStyleSheet(f"color: {theme.C['amber']}; font-size: 12px; font-weight: 600; "
+                               f"padding: 7px 11px; margin-top: 8px; border-radius: 9px; "
+                               f"background: {theme.faded(theme.C['amber'], 0.12)}; "
+                               f"border: 1px solid {theme.faded(theme.C['amber'], 0.35)};")
+            wrap.addWidget(note)
         lay.addLayout(wrap)
         # footer
         ft = QHBoxLayout()
@@ -372,6 +381,11 @@ class DoneWindow(PopupFrame):
         self.hide_next.toggled.connect(self.hide_next_changed.emit)
         show = QPushButton('Klasörde göster')
         show.clicked.connect(self.reveal.emit)
+        self.extracted_btn = None
+        if info.get('extracted_dir'):
+            self.extracted_btn = QPushButton('Çıkarılan klasörü aç')
+            self.extracted_btn.setObjectName('smallBtn')
+            self.extracted_btn.clicked.connect(self.open_extracted.emit)
         media = info.get('media', False)
         self.play_btn = QPushButton('Oynat' if media else 'Aç')
         self.play_btn.setProperty('primary', True)
@@ -379,6 +393,8 @@ class DoneWindow(PopupFrame):
         self.play_btn.clicked.connect(self.open_file.emit)
         ft.addWidget(self.hide_next)
         ft.addStretch(1)
+        if self.extracted_btn is not None:
+            ft.addWidget(self.extracted_btn)
         ft.addWidget(show)
         ft.addWidget(self.play_btn)
         lay.addLayout(ft)

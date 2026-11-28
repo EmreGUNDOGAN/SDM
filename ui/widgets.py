@@ -567,6 +567,7 @@ class Rail(QFrame):
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
         self.buttons = {}
+        self.badges = {}
         for key, label in pages:
             b = QToolButton()
             b.setObjectName('railItem')
@@ -579,6 +580,16 @@ class Rail(QFrame):
             b.setFixedSize(QSize(56, 50))
             b.setAccessibleName(label)
             b.clicked.connect(lambda _=False, k=key: self.changed.emit(k))
+            badge = QLabel('', b)
+            badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            badge.setFont(theme.mono(9, True))
+            badge.setFixedHeight(16)
+            badge.setMinimumWidth(16)
+            badge.setStyleSheet(f"background: {theme.C['acc']}; color: {theme.C['on_acc']};"
+                                " border-radius: 8px; padding: 0 4px;")
+            badge.move(36, 3)
+            badge.hide()
+            self.badges[key] = badge
             self.group.addButton(b)
             self.buttons[key] = b
             lay.addWidget(b, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -591,6 +602,18 @@ class Rail(QFrame):
 
     def select(self, key):
         self.buttons[key].setChecked(True)
+
+    def set_badge(self, key, count: int):
+        badge = self.badges.get(key)
+        if badge is None:
+            return
+        if count > 0:
+            badge.setText(str(count) if count < 100 else '99+')
+            badge.adjustSize()
+            badge.move(max(24, 54 - badge.width()), 3)
+            badge.show()
+        else:
+            badge.hide()
 
     @staticmethod
     def _paint_icon(button, key, on):

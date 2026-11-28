@@ -22,7 +22,8 @@ TORRENT_COLS = (28, None, 104, 150, 124, 92, 92, 62, 58, 92, 72)  # 2.0.5: Tarih
 LINE_MIBS = 25.0  # board 3b: ring = total / 25 MB/s (line capacity; a setting later)
 DEFAULT_SETTINGS = dict(par=2, conn=16, limit=0, clip=True, done_toast=True, verify=True,
                         look='dark', anim=True, minimized=False, autostart=True, details=True, donewin=True, done_close=True,
-                        auto_scan=True, dup=True,
+                        auto_scan=True, dup=True, prevent_sleep=True, quick_video=False, default_quality='best',
+                        separate_srt=False, torrent_up=0,
                         disk=True, lang='tr', dir='', cats=False, cat_dirs={}, idle_limit=False, idle_min=2, end='none',
                         cap=True, pause='none', exts=[], sites=[], hud=False, hud_corner='br', hud_size='normal', sound=False, sound_name='droplet',
                         auto_update=False, sponsorblock='off', chapters=True, server_date=False, extract=False, extract_dir='')  # N6 page keys; page_data.settings_values gives the real ones
@@ -272,10 +273,11 @@ class HeaderRow(QFrame):
 
 class QueuePage(QWidget):
     clear_done = Signal()
+    retry_failed = Signal()
     opened = Signal(int)
     remove_selected = Signal(tuple)
     pick_torrent = Signal()
-    row_action = Signal(int, str)  # restart / top / up / down / hash / remove / pause / play / retry / folder
+    row_action = Signal(int, str)  # restart / top / up / down / hash / remove / pause / play / retry / folder / refresh_url
     manage_queues = Signal()       # N8 queue menu → N10
     move_to_queue = Signal(str)    # N8: the selected row goes to the queue shown
 
@@ -381,6 +383,11 @@ class QueuePage(QWidget):
             self.tab_buttons[label] = b
             head.addWidget(b)
         head.addStretch(1)
+        self.retry_all_btn = QPushButton('Hatalıları yeniden dene')
+        self.retry_all_btn.setObjectName('retryAllBtn')
+        self.retry_all_btn.clicked.connect(self.retry_failed.emit)
+        self.retry_all_btn.hide()
+        head.addWidget(self.retry_all_btn)
         self.schedule_btn = icon_button('clock', 'Kuyruğu zamanla')  # N2
         self.tools_btn = icon_button('tools', 'Araçlar')  # N3
         head.addWidget(self.schedule_btn)
@@ -478,6 +485,11 @@ class QueuePage(QWidget):
             w.setObjectName('foot')
             self.foot_labels[key] = (w, caption)
             foot.addWidget(w)
+        self.sleep_pill = QLabel('Uyku koruması açık')
+        self.sleep_pill.setObjectName('sleepPill')
+        self.sleep_pill.setToolTip('İndirme sürerken bilgisayar uyku moduna geçmez.')
+        self.sleep_pill.hide()
+        foot.addWidget(self.sleep_pill)
         foot.addStretch(1)
         self.version = QLabel()
         self.version.setObjectName('foot')
@@ -659,7 +671,9 @@ class QueuePage(QWidget):
         self.spark.set_values(history)
         self.count_labels['down'].setText(str(len(down)))
         self.count_labels['wait'].setText(str(sum(i['state'] in ('wait', 'paused') for i in items)))
-        self.count_labels['err'].setText(str(sum(i['state'] == 'err' for i in items)))
+        err_count = sum(i['state'] == 'err' for i in items)
+        self.count_labels['err'].setText(str(err_count))
+        self.retry_all_btn.setVisible(err_count > 0)
         left = sum(i['size'] - i['done'] for i in items if i['state'] in ('down', 'wait', 'paused'))
         v, sub = self.kpi['eta']
         v.setText(self._value(fmt_time(left / total) if total else '—'))
@@ -723,7 +737,7 @@ class QueuePage(QWidget):
         for i, name in enumerate(self.column_names, start=2):
             w.cells[i].setVisible(name in self.visible_columns)
 
-    def show_footer(self, ext_connected, conns, parallel, folder, version):
+    def show_footer(self, ext_connected, conns, parallel, folder, version, sleep_guard=False):
         ok = theme.C['mint_tx'] if ext_connected else theme.C['coral_tx']
         values = {'ext': f"<b style='color:{ok}'>{'bağlı' if ext_connected else 'bağlı değil'}</b>",
                   'conn': f"<b style='font-family:\"{theme.MONO}\"'>{conns}</b>",
@@ -731,4 +745,5 @@ class QueuePage(QWidget):
                   'dir': f'<b>{folder}</b>'}
         for key, (w, caption) in self.foot_labels.items():
             w.setText(f'{caption}: {values[key]}')
+        self.sleep_pill.setVisible(bool(sleep_guard))
         self.version.setText(f'SDM {version}')

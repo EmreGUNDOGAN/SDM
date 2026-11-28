@@ -291,6 +291,23 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(dialog.choice()['subtitles'], ())
         dialog.sub_switch.click()    # the switch on its own: the site's Turkish and English tracks
         self.assertEqual(dialog.choice()['subtitles'], ('tr', 'en'))
+        # 2.0.10: opening a fresh link resets Altyazı back to on, and stream picks preserve quality/audio
+        dialog.prefer_subtitle('')
+        dialog.open_with(self.window, 'https://www.youtube.com/watch?v=fresh', probe=False)
+        self.assertTrue(dialog.sub_switch.isChecked())
+        dialog.close_dialog()
+        formats2 = dict(title='Akış 2', qualities=[
+            dict(height=1080, label='1080p', filesize=100e6, extension='mp4'),
+            dict(height=720, label='720p', filesize=50e6, extension='mp4'),
+        ], subtitles=[])
+        with patch('stream_media.fetch_stream_formats', return_value=formats2):
+            self.bridge.put(kind='video', url='https://cdn.example.org/v2/master.m3u8',
+                            stream={'kind': 'hls', 'page_url': 'https://site.example.org/watch2'},
+                            headers={'Referer': 'https://site.example.org/watch2'},
+                            filename='Bölüm 2', height=720, audio=False)
+            self.spin(lambda: dialog.isVisible() and not dialog.loading)
+        self.assertEqual(dialog.choice()['quality'], '720p')
+        dialog.close_dialog()
 
     def test_music_list_becomes_one_numbered_row_for_an_album(self):
         playlist = dict(kind='playlist', title='Albüm', entries=[('https://music.youtube.com/watch?v=1', 'a'),
