@@ -1,11 +1,87 @@
-<!doctype html><html lang="tr"><meta charset="utf-8"><title>SDM</title>
-<style>body{width:300px;font:14px system-ui;padding:16px;color:#172331;background:#fff}h2{margin:0 0 8px}button{width:100%;padding:10px;margin:4px 0;border:1px solid #dbe4f0;border-radius:8px;color:#253449;background:#f8fafd;cursor:pointer}#status{color:#62748c;font-size:12px;min-height:32px}h3{margin:14px 0 6px;font-size:14px}#found label{display:flex;justify-content:space-between;padding:4px 2px;font-size:13px}#send{color:#fff;background:#2156d9;border-color:#2156d9}</style>
-<h2>SDM</h2>
-<h3>Sayfa tarayıcı</h3><button id="scan">Bu sayfayı tara</button><div id="found"></div><button id="send" hidden>SDM’ye gönder</button>
-<h3>Tarayıcı yakalaması</h3>
-<button data-minutes="15">15 dakika durdur</button><button data-minutes="60">1 saat durdur</button>
-<button data-minutes="-1">Tekrar açana kadar durdur</button><button data-minutes="0">Yakalamayı yeniden aç</button>
-<button id="exclude">Bu sitede yakalamayı kapat</button><p id="status"></p>
-<button id="refresh">Eklentiyi yenile</button>
-<script src="scan.js"></script><script src="popup.js"></script>
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>SDM</title>
+<style>
+  :root{
+    --bg:#0E1210;--card:#151B18;--card2:#1C2420;--line:#26312C;--tx:#EEF2EF;--tx2:#C2CBC6;--tx3:#8C9892;
+    --acc:#6AA8FF;--mint:#5FC395;--mint-bg:#5fc3951f;--on-acc:#071324;
+  }
+  @media (prefers-color-scheme:light){
+    :root{
+      --bg:#F4F6F4;--card:#FFFFFF;--card2:#EEF2EE;--line:#D9E2DC;--tx:#111915;--tx2:#394640;--tx3:#617069;
+      --acc:#2563EB;--mint:#1F8E5E;--mint-bg:#1f8e5e18;--on-acc:#FFFFFF;
+    }
+  }
+  *{box-sizing:border-box}
+  body{width:320px;margin:0;padding:14px;font:13px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;color:var(--tx);background:var(--bg)}
+  .head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+  .logo{position:relative;width:28px;height:28px;border-radius:8px;background:var(--card2);border:1px solid var(--line);display:grid;place-items:center;color:var(--acc);flex:none}
+  .logo i{position:absolute;width:6px;height:6px;border:0 solid var(--mint)}
+  .logo .c1{left:2px;top:2px;border-width:2px 0 0 2px}.logo .c2{right:2px;top:2px;border-width:2px 2px 0 0}
+  .logo .c3{left:2px;bottom:2px;border-width:0 0 2px 2px}.logo .c4{right:2px;bottom:2px;border-width:0 2px 2px 0}
+  h2{margin:0;font-size:15px;font-weight:700;letter-spacing:-.2px}
+  .ver{font:11px 'JetBrains Mono',Consolas,monospace;color:var(--tx3)}
+  .live{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:12px;background:var(--card);border:1px solid var(--line);margin-bottom:12px}
+  .live-meta{display:flex;flex-direction:column;gap:2px}
+  .live-top{display:flex;align-items:center;gap:6px;font-weight:600;font-size:12.5px}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--tx3)}
+  .dot.on{background:var(--mint);box-shadow:0 0 8px var(--mint)}
+  .spd{font:700 12px 'JetBrains Mono',Consolas,monospace;color:var(--acc)}
+  .sec{margin-top:10px;padding:10px;border-radius:12px;background:var(--card);border:1px solid var(--line)}
+  h3{margin:0 0 8px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.7px;color:var(--tx3)}
+  button{width:100%;padding:8px 10px;margin:3px 0;border:1px solid var(--line);border-radius:9px;color:var(--tx);background:var(--card2);font:600 12.5px inherit;cursor:pointer;transition:border-color .15s,background .15s}
+  button:hover{border-color:var(--acc)}
+  button:disabled{opacity:.5;cursor:default}
+  .primary{color:var(--on-acc);background:var(--acc);border-color:var(--acc)}
+  .open-btn{width:auto;padding:6px 11px;margin:0;font-size:12px;flex:none}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .grid2 button{margin:0}
+  #found{margin:6px 0}
+  #found label{display:flex;justify-content:space-between;align-items:center;padding:5px 6px;border-radius:7px;font-size:12.5px;color:var(--tx2)}
+  #found label:hover{background:var(--card2)}
+  #status{color:var(--tx3);font-size:11.5px;min-height:18px;margin:8px 2px 4px;line-height:1.4}
+  .ghost{background:transparent;color:var(--tx2)}
+</style>
+</head>
+<body>
+  <div class="head">
+    <div class="logo" aria-hidden="true"><i class="c1"></i><i class="c2"></i><i class="c3"></i><i class="c4"></i>
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5l6 5 6-5"/><path d="M6 13l6 5 6-5"/></svg>
+    </div>
+    <div><h2>SDM</h2><div id="ver" class="ver">Bağlanıyor…</div></div>
+  </div>
+
+  <div class="live">
+    <div class="live-meta">
+      <div class="live-top"><span id="dot" class="dot"></span><span id="live-text">Durum kontrol ediliyor</span></div>
+      <div id="live-spd" class="spd">0,0 MB/sn</div>
+    </div>
+    <button id="open-sdm" class="primary open-btn">SDM’yi aç</button>
+  </div>
+
+  <div class="sec">
+    <h3>Sayfa tarayıcı</h3>
+    <button id="scan">Bu sayfayı tara</button>
+    <div id="found"></div>
+    <button id="send" class="primary" hidden>SDM’ye gönder</button>
+  </div>
+
+  <div class="sec">
+    <h3>Tarayıcı yakalaması</h3>
+    <div class="grid2">
+      <button data-minutes="15">15 dk durdur</button>
+      <button data-minutes="60">1 saat durdur</button>
+      <button data-minutes="-1">Açılana dek durdur</button>
+      <button data-minutes="0">Yakalamayı aç</button>
+    </div>
+    <button id="exclude" style="margin-top:6px">Bu sitede yakalamayı kapat</button>
+  </div>
+
+  <p id="status"></p>
+  <button id="refresh" class="ghost">Eklentiyi yenile</button>
+  <script src="scan.js"></script>
+  <script src="popup.js"></script>
+</body>
 </html>

@@ -45,6 +45,7 @@
     #sent::before{content:'✓';flex:none;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;background:#5fc39533;color:#7DD9AE;font-weight:700;font-size:12px}
     /* 2.0.7 approved draft taslak-2.0.7: the Altyazı row above the qualities */
     #subs{margin:2px 0 6px;padding:8px 8px 4px;border-top:1px solid #ffffff14}#subs .slab{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;color:#C2CBC6;margin-bottom:6px}
+    #sources{margin:2px 0 6px;padding:6px 8px 4px;border-top:1px solid #ffffff14}#sources .slab{font-size:11px;font-weight:700;color:#C2CBC6;margin-bottom:5px}#srcseg{display:flex;flex-wrap:wrap;gap:4px}#srcseg button{min-height:24px;padding:0 9px;border-radius:99px;border:1px solid transparent;background:#ffffff0f;color:#C2CBC6;font-size:11px}#srcseg button[aria-pressed=true]{background:#5fc39526;border-color:#5fc39580;color:#EEF2EF}
     #subs .cc{font:700 9.5px 'JetBrains Mono',Consolas,monospace;border:1.5px solid currentColor;border-radius:3px;padding:0 3px}
     #seg{display:flex;flex-wrap:wrap;gap:4px}#seg button{min-height:26px;padding:0 11px;border-radius:99px;border:1px solid transparent;background:#ffffff0f;color:#C2CBC6;font-size:11.5px;transition:background .16s,color .16s,border-color .16s,transform .12s}
     #seg button:hover{background:#ffffff1f;color:#EEF2EF}#seg button:active{transform:scale(.96)}
@@ -102,7 +103,7 @@
     :host([data-music]) .ico{width:22px;height:22px;color:#fff}:host([data-music]) .ico i,:host([data-music]) .ico .chev{display:none}:host([data-music]) .ico .arrow{display:block}
     :host([data-music]) #qf{display:none}
     :host([data-music]) #tabs{display:flex;margin:0}:host([data-music]) #choices{border:0;padding:0}:host([data-music]) #choices button{display:flex}
-  </style><button id="toggle" aria-label="SDM ile indir"><span class="ico" aria-hidden="true"><i class="c1"></i><i class="c2"></i><i class="c3"></i><i class="c4"></i><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5l6 5 6-5"/><path d="M6 13l6 5 6-5"/></svg><svg class="arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/></svg></span><span class="lab">SDM ile indir</span></button><div id="panel" hidden><p id="title">Video kalitesi</p><div id="tabs" role="tablist"><button id="video-tab" role="tab" aria-selected="true">Video</button><button id="audio-tab" role="tab" aria-selected="false">Yalnız ses (MP3)</button></div><div id="status" aria-live="polite"></div><div id="subs" hidden><div class="slab"><span class="cc" aria-hidden="true">CC</span>Altyazı</div><div id="seg" role="group" aria-label="Altyazı seçimi"></div><div id="shint"></div></div><div id="choices"></div><div id="foot">Boyutlar tahminidir. Ses ve görüntü MKV olarak birleştirilir.</div><div id="qf"><button id="more">Diğer seçenekler…</button><button id="scan-page">Sayfayı tara</button></div></div><div id="sent" role="status" hidden></div>`;
+  </style><button id="toggle" aria-label="SDM ile indir"><span class="ico" aria-hidden="true"><i class="c1"></i><i class="c2"></i><i class="c3"></i><i class="c4"></i><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 5l6 5 6-5"/><path d="M6 13l6 5 6-5"/></svg><svg class="arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v13m-5-5 5 5 5-5M4 17v4h16v-4"/></svg></span><span class="lab">SDM ile indir</span></button><div id="panel" hidden><p id="title">Video kalitesi</p><div id="tabs" role="tablist"><button id="video-tab" role="tab" aria-selected="true">Video</button><button id="audio-tab" role="tab" aria-selected="false">Yalnız ses (MP3)</button></div><div id="status" aria-live="polite"></div><div id="sources" hidden><div class="slab">Kaynak seçimi</div><div id="srcseg" role="group" aria-label="Video kaynağı"></div></div><div id="subs" hidden><div class="slab"><span class="cc" aria-hidden="true">CC</span>Altyazı</div><div id="seg" role="group" aria-label="Altyazı seçimi"></div><div id="shint"></div></div><div id="choices"></div><div id="foot">Boyutlar tahminidir. Ses ve görüntü MKV olarak birleştirilir.</div><div id="qf"><button id="more">Diğer seçenekler…</button><button id="scan-page">Sayfayı tara</button></div></div><div id="sent" role="status" hidden></div>`;
   document.documentElement.append(host);
   // SDM's design as last stored by the extension; nothing here contacts SDM.
   function applyDesign(design) {
@@ -184,16 +185,38 @@
   }
   // Known sites send their page address; any other site downloads the stream its tab loaded (background.js).
   const STREAM = !/(^|\.)(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|tiktok\.com|instagram\.com|x\.com|twitter\.com|reddit\.com|linkedin\.com|facebook\.com|twitch\.tv|soundcloud\.com)$/i.test(location.hostname);
-  let tabMedia = false, framed = false, reportedFrame = false;
+  let tabMedia = false, framed = false, reportedFrame = false, tabStreams = [], selectedStreamIdx = 0;
+  const sourcesBox = root.getElementById('sources'), srcSeg = root.getElementById('srcseg');
+  function renderSources() {
+    srcSeg.replaceChildren();
+    if (!STREAM || tabStreams.length < 2) { sourcesBox.hidden = true; return; }
+    if (selectedStreamIdx >= tabStreams.length) selectedStreamIdx = 0;
+    for (const s of tabStreams) {
+      const btn = document.createElement('button');
+      const kindLbl = s.kind === 'hls' ? 'HLS' : s.kind === 'dash' ? 'DASH' : 'MP4';
+      btn.textContent = `Video ${s.idx + 1} · ${kindLbl}`;
+      btn.setAttribute('aria-pressed', String(s.idx === selectedStreamIdx));
+      btn.onclick = async ev => {
+        if (!ev.isTrusted || busy) return;
+        selectedStreamIdx = s.idx;
+        for (const o of srcSeg.children) o.setAttribute('aria-pressed', String(o === btn));
+        await loadFormats();
+      };
+      srcSeg.append(btn);
+    }
+    sourcesBox.hidden = false;
+  }
   // Also registers this frame's address, the Referer for streams it loads.
   function refreshMedia() {
     chrome.runtime.sendMessage({type: 'stream-state'}).then(reply => {
-      tabMedia = reply?.result?.media > 0; framed = !!reply?.result?.framed; position();
+      tabMedia = reply?.result?.media > 0; framed = !!reply?.result?.framed;
+      tabStreams = Array.isArray(reply?.result?.streams) ? reply.result.streams : [];
+      position();
     }).catch(() => {});
   }
   // 2.0.8: the player's own subtitle tracks (<track>), sent with the stream so SDM can embed them.
   function pageTracks() {
-    return [...document.querySelectorAll('video track')].filter(track => ['subtitles', 'captions'].includes(track.kind)
+    return [...document.querySelectorAll('video track')].filter(track => (!track.kind || ['subtitles', 'captions'].includes(track.kind))
       && /^https?:\/\//i.test(track.src)).map(track => ({url: track.src, label: track.label || track.srclang || ''})).slice(0, 10);
   }
   const NOTE = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>';
@@ -221,7 +244,7 @@
       busy = true; button.disabled = true; status.textContent = 'SDM’ye gönderiliyor…';
       try {
         const picked = audio || subtitle === null ? {} : {subtitle};
-        await send(STREAM ? {type: 'stream-download', height: height || 0, audio, filesize, tracks: pageTracks(), ...picked}
+        await send(STREAM ? {type: 'stream-download', height: height || 0, audio, filesize, tracks: pageTracks(), streamIndex: selectedStreamIdx, ...picked}
           : {type: 'download', url: downloadPageUrl(), height, audio,filesize,title:root.getElementById('title').textContent, ...picked});
         status.textContent = 'SDM’de indirme seçim penceresi açıldı.';
         panel.hidden = true;
@@ -272,16 +295,14 @@
     root.getElementById('foot').textContent = 'Şarkı “Sanatçı - Şarkı” adıyla; albüm ve playlist kendi adındaki tek klasöre, etiket ve kapakla kaydedilir.';
     pick(list);
   }
-  async function openPicker() {
-    if (!panel.hidden) { panel.hidden = true; return; }
-    if (MUSIC) { panel.hidden = false; choices.replaceChildren(); musicChoices(); return; }
-    panel.hidden = false; choices.replaceChildren();showSubtitles(undefined);setMode('video');
+  async function loadFormats() {
+    choices.replaceChildren(); showSubtitles(undefined); setMode('video');
     status.textContent = 'Videodaki kullanılabilir kaliteler alınıyor…'; toggle.disabled = true;
     try {
       pickerUrl = pageUrl();
       if (!STREAM && !pickerUrl) throw new Error('Bu videonun gönderi bağlantısı bulunamadı; gönderiyi açıp tekrar dene.');
       const requestedUrl = pickerUrl;
-      const info = await send(STREAM ? {type: 'stream-formats', tracks: pageTracks()} : {type: 'formats', url: pickerUrl});
+      const info = await send(STREAM ? {type: 'stream-formats', tracks: pageTracks(), streamIndex: selectedStreamIdx} : {type: 'formats', url: pickerUrl});
       if (!STREAM && (pageUrl() !== requestedUrl || pickerUrl !== requestedUrl)) throw new Error('Gönderi değişti; indirme menüsünü yeniden aç.');
       if (info.design) applyDesign(info.design);
       root.getElementById('title').textContent = info.title;
@@ -297,6 +318,19 @@
       status.textContent = choices.childElementCount ? 'İndirmek istediğin kaliteyi seç.' : 'İndirilebilir format bulunamadı.';
     } catch(error) { status.textContent = error.message; }
     finally { toggle.disabled = false; }
+  }
+  async function openPicker() {
+    if (!panel.hidden) { panel.hidden = true; return; }
+    if (MUSIC) { panel.hidden = false; choices.replaceChildren(); musicChoices(); return; }
+    panel.hidden = false;
+    if (STREAM) {
+      try {
+        const st = await chrome.runtime.sendMessage({type: 'stream-state'});
+        tabStreams = Array.isArray(st?.result?.streams) ? st.result.streams : [];
+      } catch {}
+    }
+    renderSources();
+    await loadFormats();
   }
   toggle.onclick = event=>{if(event.isTrusted)openPicker();};
   // Board E12 menu footer and the .sent balloon under the corner button (2.4 s).
@@ -314,8 +348,9 @@
     busy = true; status.textContent = 'SDM’ye gönderiliyor…';
     try {
       // SDM's own selection window lists every quality; the bridge needs one preset, the recommended one.
+      const picked = preferredHeight === null || subtitle === null ? {} : {subtitle};
       await send({type: 'download', url: downloadPageUrl(), height: preferredHeight, audio: preferredHeight === null,
-                  title: root.getElementById('title').textContent});
+                  title: root.getElementById('title').textContent, more: true, ...picked});
       panel.hidden = true;
       sent('SDM’de bütün seçenekler açıldı');
     } catch(error) { status.textContent = error.message; }

@@ -81,6 +81,11 @@ class DownloadDatabase:
                 if 'source_json' not in columns:
                     cursor.execute("ALTER TABLE downloads ADD COLUMN source_json TEXT NOT NULL DEFAULT '{}'")
                     conn.commit()
+                for name, definition in [('avg_speed_bps', 'REAL NOT NULL DEFAULT 0'),
+                                         ('peak_speed_bps', 'REAL NOT NULL DEFAULT 0')]:
+                    if name not in columns:
+                        cursor.execute(f'ALTER TABLE downloads ADD COLUMN {name} {definition}')
+                conn.commit()
                 # 2.0.6: what İstatistik needs of a removed download, so removing never lowers the statistics.
                 # Only the site (scheme + host) of the link is kept, no folder.
                 cursor.execute(
@@ -94,10 +99,18 @@ class DownloadDatabase:
                         download_type TEXT DEFAULT 'direct',
                         status TEXT NOT NULL,
                         date_added TEXT NOT NULL,
-                        date_completed TEXT
+                        date_completed TEXT,
+                        avg_speed_bps REAL NOT NULL DEFAULT 0,
+                        peak_speed_bps REAL NOT NULL DEFAULT 0
                     )
                     """
                 )
+                conn.commit()
+                arch_cols = {row[1] for row in cursor.execute('PRAGMA table_info(stats_archive)')}
+                for name, definition in [('avg_speed_bps', 'REAL NOT NULL DEFAULT 0'),
+                                         ('peak_speed_bps', 'REAL NOT NULL DEFAULT 0')]:
+                    if name not in arch_cols:
+                        cursor.execute(f'ALTER TABLE stats_archive ADD COLUMN {name} {definition}')
                 conn.commit()
             finally:
                 conn.close()
@@ -317,6 +330,21 @@ class DownloadDatabase:
             finally:
                 conn.close()
 
+    def update_download_speeds(self, download_id: int, avg_speed_bps: float, peak_speed_bps: float) -> None:
+        """2.0.10 E: record completed transfer average and peak speed (bytes/s) for Statistics."""
+        avg_v = max(0.0, float(avg_speed_bps or 0.0))
+        peak_v = max(avg_v, float(peak_speed_bps or 0.0))
+        with self._db_lock:
+            conn = self._get_connection()
+            try:
+                conn.execute(
+                    "UPDATE downloads SET avg_speed_bps = ?, peak_speed_bps = ? WHERE id = ?",
+                    (avg_v, peak_v, download_id),
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
     def delete_download(self, download_id: int) -> bool:
         """Delete a download record by ID; an ended one is first copied to `stats_archive` (same transaction)."""
         with self._db_lock:
@@ -324,14 +352,17 @@ class DownloadDatabase:
             try:
                 cursor = conn.cursor()
                 row = cursor.execute("SELECT url, filename, filesize, category, download_type, status, date_added, "
-                                     "date_completed FROM downloads WHERE id = ?", (download_id,)).fetchone()
+                                     "date_completed, avg_speed_bps, peak_speed_bps FROM downloads WHERE id = ?",
+                                     (download_id,)).fetchone()
                 if row is not None and row['status'] in ARCHIVED:
                     parts = urlsplit(str(row['url'] or ''))
                     site = f'{parts.scheme}://{parts.hostname}/' if parts.scheme and parts.hostname else ''
                     cursor.execute("INSERT INTO stats_archive (url, filename, filesize, category, download_type, status, "
-                                   "date_added, date_completed) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                                   "date_added, date_completed, avg_speed_bps, peak_speed_bps) "
+                                   "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                                    (site, row['filename'], row['filesize'], row['category'], row['download_type'],
-                                    row['status'], row['date_added'], row['date_completed']))
+                                    row['status'], row['date_added'], row['date_completed'],
+                                    row['avg_speed_bps'] or 0.0, row['peak_speed_bps'] or 0.0))
                 cursor.execute("DELETE FROM downloads WHERE id = ?", (download_id,))
                 conn.commit()
                 return cursor.rowcount > 0

@@ -37,16 +37,18 @@ def parse_lines(text):
 class MultiDialog(QFrame):
     added = Signal(list, str, bool)  # urls, queue, start
 
-    def __init__(self, queues, text=''):
+    def __init__(self, queues, text='', folder=''):
         super().__init__()
         self.setObjectName('doneWin')
         self.setWindowTitle('Çok bağlantı ekle')
-        self.setFixedWidth(640)
+        self.setFixedWidth(660)
         self.off = set()
         self.queue = queues[0]
+        self.quality = 'En iyi'
+        self.folder = folder or ''
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 14)
-        lay.setSpacing(12)
+        lay.setSpacing(10)
         head = QHBoxLayout()
         title = QLabel('Çok bağlantı ekle')
         title.setStyleSheet('font-size: 16px; font-weight: 700;')
@@ -64,7 +66,7 @@ class MultiDialog(QFrame):
         self.box.setObjectName('linksBox')
         self.box.setAccessibleName('Bağlantılar')
         self.box.setFont(theme.mono(12))
-        self.box.setFixedHeight(140)
+        self.box.setFixedHeight(128)
         self.box.textChanged.connect(self._refresh)
         lay.addWidget(self.box)
         self.list_host = QWidget()
@@ -74,15 +76,37 @@ class MultiDialog(QFrame):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setFixedHeight(170)
+        scroll.setFixedHeight(156)
         scroll.setWidget(self.list_host)
         lay.addWidget(scroll)
+        qseg, self.qual_buttons = segmented(
+            [('En iyi', 'En iyi'), ('1080p', '1080p'), ('720p', '720p'), ('MP3 320', 'MP3 320')], self._quality)
+        qseg.setAccessibleName('Video kalitesi')
+        self.qual_buttons['En iyi'].setChecked(True)
+        qrow = option_row('Video kalitesi', 'Video bağlantıları için ortak kalite.', qseg)
+        qrow.setObjectName('plainRow')
+        lay.addWidget(qrow)
         seg, self.queue_buttons = segmented([(q, q) for q in queues], self._queue)
         seg.setAccessibleName('Kuyruk')
         self.queue_buttons[self.queue].setChecked(True)
         row = option_row('Kuyruk', 'Hepsi aynı kuyruğa eklenir.', seg)
         row.setObjectName('plainRow')
         lay.addWidget(row)
+        frow_w = QWidget()
+        fh = QHBoxLayout(frow_w)
+        fh.setContentsMargins(0, 0, 0, 0)
+        fh.setSpacing(8)
+        self.folder_lbl = QLabel(self.folder or 'Varsayılan klasör')
+        self.folder_lbl.setFont(theme.mono(11))
+        self.folder_lbl.setStyleSheet(f"color: {theme.C['tx2']};")
+        pick_btn = QPushButton('Değiştir…')
+        pick_btn.setObjectName('smallBtn')
+        pick_btn.clicked.connect(self._pick_folder)
+        fh.addWidget(self.folder_lbl)
+        fh.addWidget(pick_btn)
+        frow = option_row('Klasör', 'Tüm dosyaların kaydedileceği yer.', frow_w)
+        frow.setObjectName('plainRow')
+        lay.addWidget(frow)
         foot = QHBoxLayout()
         self.sum = QLabel()
         self.sum.setAccessibleName('Özet')
@@ -101,6 +125,15 @@ class MultiDialog(QFrame):
         foot.addWidget(self.start_btn)
         lay.addLayout(foot)
         self._refresh()
+
+    def _quality(self, name):
+        self.quality = name
+
+    def _pick_folder(self):
+        picked = QFileDialog.getExistingDirectory(self, 'Klasör seç', self.folder or '')
+        if picked:
+            self.folder = picked
+            self.folder_lbl.setText(picked)
 
     def _queue(self, name):
         self.queue = name

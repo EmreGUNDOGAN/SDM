@@ -27,9 +27,13 @@ class SingleInstance(QObject):
         self.peers = set()
         self.owned = False
 
-    def acquire(self, link=None):
-        """`link`: a .torrent path or magnet link this start was opened with; a running SDM receives it."""
-        message = b'show\n' if link is None else b'open ' + link.encode('utf-8') + b'\n'
+    def acquire(self, link=None, activate=True):
+        """`link`: a .torrent path or magnet link this start was opened with; a running SDM receives it.
+        `activate`: False for `--background` starts so connecting from the extension never steals focus."""
+        if link is not None:
+            message = b'open ' + link.encode('utf-8') + b'\n'
+        else:
+            message = b'show\n' if activate else b'ping\n'
         import time
         deadline = time.monotonic() + 3
         while not self.lock.tryLock(0):
@@ -73,7 +77,9 @@ class SingleInstance(QObject):
                     link = launch_target([line[5:-1].decode('utf-8')])  # same rule as the command line
                 except UnicodeDecodeError:
                     link = None
-            if line == b'show\n' or link is not None:
+            if line == b'ping\n':
+                peer.write(b'ok\n')
+            elif line == b'show\n' or link is not None:
                 peer.write(b'ok\n')
                 self.activated.emit()
                 if link is not None:

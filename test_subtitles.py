@@ -36,6 +36,13 @@ class SubtitleTests(unittest.TestCase):
             with self.assertRaises(StreamValidationError):
                 subtitle_tracks(bad)
 
+    def test_player_tracks_used_when_manifest_subtitles_are_unusable(self):
+        from stream_media import add_subtitle_tracks, subtitle_tracks
+        info = {'subtitles': {'live_chat': [{'ext': 'json'}], 'empty': []}}
+        tracks = subtitle_tracks([{'url': 'https://cdn.example/s/tr.vtt', 'label': 'Türkçe'}])
+        add_subtitle_tracks(info, tracks)
+        self.assertEqual(subtitle_options(info), [{'lang': 'tr', 'name': 'Türkçe'}])
+
     def test_engine_keeps_valid_languages_and_refuses_the_rest(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(DownloadDatabase, '_instance', None):
             db = DownloadDatabase(Path(folder) / 'fixture.db')

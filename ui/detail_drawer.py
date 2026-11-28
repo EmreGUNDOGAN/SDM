@@ -182,6 +182,9 @@ class DetailDrawer(QFrame):
     toggle = Signal(int)
     cancel = Signal(int)
     copy_link = Signal(int)
+    open_folder = Signal(int)
+    limit_changed = Signal(int, int)  # download_id, bytes/s (0 = unlimited)
+    refresh_url = Signal(int)
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -256,6 +259,11 @@ class DetailDrawer(QFrame):
         self.eta.setFont(theme.mono(11))
         self.eta.setStyleSheet(f"color: {theme.C['tx3']};")
         l.addWidget(self.eta)
+        self.frag_label = QLabel()
+        self.frag_label.setFont(theme.mono(11))
+        self.frag_label.setStyleSheet(f"color: {theme.C['acc_tx']};")
+        self.frag_label.hide()
+        l.addWidget(self.frag_label)
         bl.addWidget(s)
         s, l = section('Bağlantılar', 'her parça ayrı bağlantı')
         self.seg_title = s.findChildren(QLabel)[0]
@@ -290,25 +298,53 @@ class DetailDrawer(QFrame):
         scroll.setWidgetResizable(True)
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
-        # footer
+        # footer (2.1.0 L: per-download speed limit + Klasörü aç + Bağlantıyı yenile)
         foot = QFrame()
         foot.setObjectName('drawerFoot')
-        fl = QHBoxLayout(foot)
-        fl.setContentsMargins(18, 12, 18, 12)
-        fl.setSpacing(8)
+        fv = QVBoxLayout(foot)
+        fv.setContentsMargins(16, 10, 16, 12)
+        fv.setSpacing(8)
+        lim_row = QHBoxLayout()
+        lim_row.setSpacing(6)
+        lim_lbl = QLabel('Dosya hız sınırı')
+        lim_lbl.setStyleSheet(f"color: {theme.C['tx3']}; font-size: 11px; font-weight: 600;")
+        lim_row.addWidget(lim_lbl)
+        lim_row.addStretch(1)
+        self.limit_btns = {}
+        for mb, text in ((0, 'Sınırsız'), (2, '2'), (5, '5'), (10, '10 MB/s')):
+            b = QPushButton(text)
+            b.setObjectName('smallBtn')
+            b.setCheckable(True)
+            b.setChecked(mb == 0)
+            b.clicked.connect(lambda _=False, v=mb: self._pick_limit(v))
+            self.limit_btns[mb] = b
+            lim_row.addWidget(b)
+        fv.addLayout(lim_row)
+        fl = QHBoxLayout()
+        fl.setSpacing(6)
         self.toggle_btn = QPushButton()
         self.toggle_btn.setProperty('primary', True)
         self.toggle_btn.clicked.connect(lambda: self.toggle.emit(self.item_id))
-        copy = QPushButton('Bağlantıyı kopyala')
+        self.folder_btn = QPushButton('Klasör')
+        self.folder_btn.setToolTip('İndirme klasörünü aç')
+        self.folder_btn.clicked.connect(lambda: self.open_folder.emit(self.item_id))
+        self.refresh_btn = QPushButton('Bağlantıyı yenile')
+        self.refresh_btn.clicked.connect(lambda: self.refresh_url.emit(self.item_id))
+        self.refresh_btn.hide()
+        copy = QPushButton('Kopyala')
+        copy.setToolTip('Bağlantıyı kopyala')
         copy.clicked.connect(lambda: self.copy_link.emit(self.item_id))
-        cancel = QPushButton('İptal et')
+        cancel = QPushButton('İptal')
         cancel.setObjectName('dangerBtn')
         cancel.setProperty('danger', True)
         cancel.clicked.connect(lambda: self.cancel.emit(self.item_id))
         fl.addWidget(self.toggle_btn)
+        fl.addWidget(self.folder_btn)
+        fl.addWidget(self.refresh_btn)
         fl.addWidget(copy)
         fl.addStretch(1)
         fl.addWidget(cancel)
+        fv.addLayout(fl)
         outer.addWidget(foot)
         shadow = QGraphicsDropShadowEffect(self)
         shadow.setBlurRadius(60)
@@ -370,6 +406,16 @@ class DetailDrawer(QFrame):
         self.eta.setText(f'Yaklaşık {int(left / speed / 60) + 1} dk kaldı' if st == 'down' and speed
                          else 'Bitti · bütünlük kontrolü geçti' if st == 'done'
                          else 'Duraklatıldı · kaldığı yerden sürer')
+        frags = it.get('fragments')
+        if frags and frags[1]:
+            self.frag_label.setText(f'Parça ilerlemesi: {frags[0]} / {frags[1]} parça')
+            self.frag_label.show()
+        else:
+            self.frag_label.hide()
+        self.refresh_btn.setVisible(st == 'err' and not it.get('torrent'))
+        cur_mb = round((it.get('limit_bps') or 0) / 1_000_000)
+        for mb, btn in self.limit_btns.items():
+            btn.setChecked(mb == cur_mb)
         self.seg_title.setText(f'BAĞLANTILAR · {len(segs)}')
         self.segs.set_parts(segs, st == 'down')
         self.spark.set_values(it.get('hist', []))
@@ -408,6 +454,12 @@ class DetailDrawer(QFrame):
         self.hide()
         self.pin.setChecked(False)
         self.closed.emit()
+
+    def _pick_limit(self, mb):
+        for k, btn in self.limit_btns.items():
+            btn.setChecked(k == mb)
+        if self.item_id is not None:
+            self.limit_changed.emit(self.item_id, mb * 1_000_000)
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key.Key_Escape:

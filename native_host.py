@@ -3,10 +3,19 @@ import json
 import os
 from pathlib import Path
 import secrets
+import socket
 import struct
 import subprocess
 import sys
 import hashlib
+
+
+def bridge_running(port):
+    try:
+        with socket.create_connection(('127.0.0.1', port), timeout=0.15):
+            return True
+    except OSError:
+        return False
 
 def extension_status():
     folder=Path(sys.executable).parent.parent/'extension'
@@ -40,16 +49,19 @@ def main():
                 stream.write(secrets.token_hex(32))
         except FileExistsError:
             pass
-        app = Path(sys.executable).parent.parent / 'SDM.exe'
-        if not app.is_file():
-            response = {'error': 'SDM application not found'}
+        port = int(os.environ.get('SDM_BRIDGE_PORT', '49282'))
+        token = token_path.read_text(encoding='ascii').strip()
+        if bridge_running(port):
+            response = {'token': token, 'port': port}
         else:
-            process = subprocess.Popen([str(app), '--background'], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                             creationflags=subprocess.CREATE_NO_WINDOW)
-            response = {'token': token_path.read_text(encoding='ascii').strip(),
-                        'port': int(os.environ.get('SDM_BRIDGE_PORT', '49282')),
-                        'pid': process.pid}
+            app = Path(sys.executable).parent.parent / 'SDM.exe'
+            if not app.is_file():
+                response = {'error': 'SDM application not found'}
+            else:
+                process = subprocess.Popen([str(app), '--background'], stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 creationflags=subprocess.CREATE_NO_WINDOW)
+                response = {'token': token, 'port': port, 'pid': process.pid}
     body = json.dumps(response).encode('utf-8')
     sys.stdout.buffer.write(struct.pack('<I', len(body)) + body)
     sys.stdout.buffer.flush()

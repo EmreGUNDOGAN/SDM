@@ -32,7 +32,7 @@ try {{
   $sdmResult.message = 'Güncelleme tamamlandı'
 }} catch {{ $sdmResult.message = $_.Exception.Message }}
 $sdmResult | ConvertTo-Json | Set-Content -LiteralPath {quote(state)} -Encoding UTF8
-if (Test-Path -LiteralPath {quote(app_path)}) {{ Start-Process -FilePath {quote(app_path)} -WindowStyle Hidden }}
+if (Test-Path -LiteralPath {quote(app_path)}) {{ Start-Process -FilePath {quote(app_path)} -WindowStyle Normal }}
 '''
 
 def launch_handoff(installer):

@@ -4,14 +4,16 @@ Hover or "Açık tut" widens it to 300 px and slides the action row open. No fil
 2.0.6: shown only while a download is live (fades in / out) and pinned to a screen corner (Ayarlar › HUD konumu,
 default bottom right); a card dragged elsewhere stays pinned to the corner it is nearest to while it grows."""
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ui import motion, theme
+from ui.widgets import ElideLabel
 
-BG, LINE, TX, TX2, TX3 = QColor(11, 14, 13, 219), QColor(255, 255, 255, 20), '#EEF2EF', '#C2CBC6', '#8C9892'
-ACC, AMBER = '#6AA8FF', '#F2B84B'
-NARROW, WIDE = 250, 300
+BG, BG_TOP, LINE, TX, TX2, TX3 = (QColor(12, 16, 15, 236), QColor(24, 32, 29, 240), QColor(95, 195, 149, 68),
+                                  '#EEF2EF', '#C2CBC6', '#8C9892')
+ACC, MINT, AMBER = '#6AA8FF', '#5FC395', '#F2B84B'
+NARROW, WIDE = 264, 316
 SCALES = {'normal': 1.0, 'large': 1.2, 'xlarge': 1.4}  # settings hud_text_size
 MIB = 1024 * 1024
 
@@ -27,6 +29,15 @@ def hud_state(items):
     eta = left_mib * MIB / (speed * 1e6) if speed > 0 and sized else None
     paused = not active and any(i['state'] == 'paused' for i in live)
     return speed, active, len(live) - active, (total - left_mib) / total if total else 0.0, eta, paused
+
+
+def hud_title(items):
+    """Active (or paused/waiting) download filename for the HUD footer line."""
+    for st in ('down', 'paused', 'wait'):
+        hit = next((i.get('name', '') for i in items if i.get('state') == st and i.get('name')), '')
+        if hit:
+            return hit
+    return ''
 
 
 class Chevrons(QWidget):
@@ -76,6 +87,7 @@ class Chevrons(QWidget):
 
 class Hud(QWidget):
     toggle_pause = Signal()
+    open_main = Signal()
     moved = Signal(int, int)  # top-left after the user drags the card
 
     def __init__(self):
@@ -95,40 +107,46 @@ class Hud(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         row = QHBoxLayout()
-        row.setContentsMargins(12, 10, 12, 10)
+        row.setContentsMargins(13, 11, 13, 8)
         row.setSpacing(10)
         self.chev = Chevrons()
         row.addWidget(self.chev)
         mid = QVBoxLayout()
-        mid.setSpacing(0)
+        mid.setSpacing(1)
         self.speed = QLabel()
         self.speed.setTextFormat(Qt.TextFormat.RichText)
         self.sub = QLabel()
         self.sub.setStyleSheet(f'color: {TX2}; font-size: 11px; background: transparent;')
+        self.file_label = ElideLabel('')
+        self.file_label.setStyleSheet(f'color: {TX3}; font-size: 10.5px; background: transparent;')
+        self.file_label.hide()
         mid.addWidget(self.speed)
         mid.addWidget(self.sub)
+        mid.addWidget(self.file_label)
         row.addLayout(mid, 1)
         self.pct = QLabel()
         self.pct.setFont(theme.mono(13, True))
-        self.pct.setStyleSheet(f'color: {TX2}; background: transparent;')
+        self.pct.setStyleSheet(f'color: {MINT}; background: transparent;')
         row.addWidget(self.pct)
         lay.addLayout(row)
         self.more = QWidget()
         acts = QHBoxLayout(self.more)
-        acts.setContentsMargins(12, 0, 12, 10)
+        acts.setContentsMargins(13, 0, 13, 10)
         acts.setSpacing(6)
         self.pause_btn = self._hb('Duraklat', self.toggle_pause.emit)
         self.pin_btn = self._hb('Açık tut', self.toggle_pin)
+        self.open_btn = self._hb('Aç', self.open_main.emit)
         self.eta = QLabel()
         self.eta.setFont(theme.mono(11))
         self.eta.setStyleSheet(f'color: {TX2}; background: transparent;')
         acts.addWidget(self.pause_btn)
         acts.addWidget(self.pin_btn)
+        acts.addWidget(self.open_btn)
         acts.addStretch(1)
         acts.addWidget(self.eta)
         self.more.setMaximumHeight(0)
         lay.addWidget(self.more)
-        lay.addSpacing(3)  # the bar is painted into these 3 px
+        lay.addSpacing(4)  # the bar is painted into these 4 px
 
     @staticmethod
     def _hb(text, slot):
@@ -145,7 +163,7 @@ class Hud(QWidget):
         return b
 
     # ---- data ----
-    def show_state(self, mibs, active, waiting, fraction, eta_s, paused):
+    def show_state(self, mibs, active, waiting, fraction, eta_s, paused, title=''):
         self.paused, self.fraction = paused, fraction
         self.chev.set_speed(mibs, paused)
         shown = 0.0 if paused else mibs
@@ -156,7 +174,13 @@ class Hud(QWidget):
                            f"&nbsp;MB/sn</span>")
         self.sub.setText(f'Duraklatıldı · {active + waiting} dosya' if paused
                          else f'{active} indiriliyor · {waiting} sırada')
+        if title:
+            self.file_label.setText(title)
+            self.file_label.show()
+        else:
+            self.file_label.hide()
         self.pct.setText(f'{int(fraction * 100)}%')
+        self.pct.setStyleSheet(f'color: {AMBER if paused else MINT}; background: transparent;')
         self.eta.setText('—' if paused or eta_s is None else f'{int(eta_s) // 60}:{int(eta_s) % 60:02d} kaldı')
         self.pause_btn.setText('Devam et' if paused else 'Duraklat')
         self.update()
@@ -164,6 +188,7 @@ class Hud(QWidget):
     def set_scale(self, size):
         self.k = SCALES.get(size, 1.0)
         self.sub.setStyleSheet(f'color: {TX2}; font-size: {11 * self.k:.0f}px; background: transparent;')
+        self.file_label.setStyleSheet(f'color: {TX3}; font-size: {10.5 * self.k:.0f}px; background: transparent;')
         self.pct.setFont(theme.mono(13 * self.k, True))
         self.eta.setFont(theme.mono(11 * self.k))
         corner = self._corner()
@@ -257,17 +282,42 @@ class Hud(QWidget):
             self._grab = None
             self.moved.emit(self.x(), self.y())
 
+    def mouseDoubleClickEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._grab = None
+            self.open_main.emit()
+        super().mouseDoubleClickEvent(e)
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         clip = QPainterPath()
-        clip.addRoundedRect(r, 14, 14)
-        p.fillPath(clip, BG)
+        clip.addRoundedRect(r, 15, 15)
+        bg = QLinearGradient(0, 0, 0, self.height())
+        bg.setColorAt(0.0, BG_TOP)
+        bg.setColorAt(0.35, BG)
+        bg.setColorAt(1.0, BG)
+        p.fillPath(clip, bg)
         p.setClipPath(clip)
-        bar = QRectF(0, self.height() - 3, self.width(), 3)
-        p.fillRect(bar, QColor(255, 255, 255, 26))
-        p.fillRect(QRectF(0, bar.y(), self.width() * self.fraction, 3), QColor(AMBER if self.paused else ACC))
+        bar = QRectF(0, self.height() - 4, self.width(), 4)
+        p.fillRect(bar, QColor(255, 255, 255, 22))
+        fill_w = self.width() * self.fraction
+        if fill_w > 0:
+            fg = QLinearGradient(0, 0, max(1.0, fill_w), 0)
+            if self.paused:
+                fg.setColorAt(0.0, QColor(AMBER))
+                fg.setColorAt(1.0, QColor('#F7CB74'))
+            else:
+                fg.setColorAt(0.0, QColor(MINT))
+                fg.setColorAt(1.0, QColor(ACC))
+            p.fillRect(QRectF(0, bar.y(), fill_w, 4), fg)
         p.setClipping(False)
-        p.setPen(QPen(LINE, 1))
+        p.setPen(QPen(QColor(AMBER if self.paused else MINT), 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        # Subtle Stenwick vizör corners (top-left & bottom-right)
+        p.drawLine(QPointF(6, 6), QPointF(14, 6))
+        p.drawLine(QPointF(6, 6), QPointF(6, 14))
+        p.drawLine(QPointF(self.width() - 6, self.height() - 8), QPointF(self.width() - 14, self.height() - 8))
+        p.drawLine(QPointF(self.width() - 6, self.height() - 8), QPointF(self.width() - 6, self.height() - 16))
+        p.setPen(QPen(QColor(AMBER if self.paused else LINE), 1))
         p.drawPath(clip)

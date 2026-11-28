@@ -57,6 +57,8 @@ def media_command(choice, folder):
             quality.update(subtitle_tracks=tuple((t.get('url'), t.get('label', '')) for t in choice['subtitle_tracks']))
     if choice['mode'] != 'audio' and choice.get('subtitles'):
         quality.update(subtitles=tuple(choice['subtitles']))
+        if choice.get('separate_subtitles'):
+            quality.update(separate_subtitles=True)
     return c.AddMedia(url=choice['url'].strip(), folder=folder, queue=choice.get('queue') or 'Ana kuyruk', file_name=choice.get('name') or None, **quality)
 
 
@@ -116,6 +118,8 @@ class EngineLink(QObject):
         window.add_dialog.queued.connect(lambda choice: self.add(choice, start=False))
         window.queue.row_action.connect(self.act)
         window.torrent.row_action.connect(self.act)
+        window.queue.retry_failed.connect(lambda: self.retry_failed(torrent=False))
+        window.torrent.retry_failed.connect(lambda: self.retry_failed(torrent=True))
         from ui.curl_link import CurlLink
         self.curl = CurlLink(window.add_dialog)
         window.add_dialog.link_changed.connect(self.probe)
@@ -227,9 +231,36 @@ class EngineLink(QObject):
         elif result and result.get('kind') == 'video':
             dialog.set_formats(url, result)
         elif result and result.get('kind') == 'playlist':
-            dialog.set_failed(url, f"Oynatma listesi ({len(result['entries'])} öğe); liste indirme sonraki adımda.")
+            dialog.close()
+            from ui.playlist_dialog import PlaylistDialog
+            queues = [q['name'] for q in self.adapter.settings.get('queues') or [{'name': 'Ana kuyruk'}]]
+            pl = self.playlist_dialog = PlaylistDialog(result.get('title') or 'Oynatma listesi',
+                                                       result.get('entries') or [], queues, self.folder, self.window)
+            pl.confirmed.connect(self._add_playlist)
+            pl.open_over(self.window)
         else:
             dialog.set_failed(url, 'Site yanıt vermedi ya da oturum istiyor.')
+
+    def _add_playlist(self, cfg):
+        """2.0.10 Item 2: add each selected playlist video as a separate download with shared quality/sub/folder/queue."""
+        entries = cfg.get('entries') or []
+        if not entries:
+            return
+        q = cfg.get('quality') or 'En iyi'
+        is_audio = q.startswith('MP3')
+        subs = tuple(cfg.get('subtitles') or ())
+        sep = bool(self.adapter.settings.get('separate_subtitles', False))
+        folder = cfg.get('folder') or self.folder
+        queue = cfg.get('queue') or 'Ana kuyruk'
+        start = bool(cfg.get('start', True))
+        ok_count = 0
+        for item_url, _title in entries:
+            choice = dict(url=item_url, mode='audio' if is_audio else 'video', quality=q, folder=folder,
+                          queue=queue, subtitles=list(subs), separate_subtitles=sep)
+            if self.add(choice, start=start).ok:
+                ok_count += 1
+        if self.notice:
+            self.notice('Oynatma listesi eklendi', f'{ok_count} öğe {"başlatıldı" if start else "kuyruğa alındı"}.')
 
     def pause_all(self):
         for engine in self.adapters():
@@ -242,6 +273,25 @@ class EngineLink(QObject):
             for v in engine.snapshot():
                 if v.state == c.State.PAUSED:
                     engine.submit(c.Start(v.download_id))
+
+    def retry_failed(self, torrent=False):
+        """2.1.0 D: retry failed rows in one click; warn instead of blindly retrying expired/changed links."""
+        need_refresh = 0
+        started = 0
+        for engine in self.adapters():
+            for v in engine.snapshot():
+                if v.state != c.State.FAILED or bool(v.torrent) != bool(torrent):
+                    continue
+                if v.error in (c.ErrorCode.LINK_EXPIRED, c.ErrorCode.SOURCE_CHANGED):
+                    need_refresh += 1
+                    continue
+                if engine.submit(c.Start(v.download_id)).ok:
+                    started += 1
+        if need_refresh and self.notice:
+            self.notice('Bağlantı yenileme gerekiyor',
+                        f'{need_refresh} indirmede adres eskimiş veya değişmiş; satırdan "Bağlantıyı yenile…" seç.')
+        elif started and self.notice:
+            self.notice('Yeniden deneniyor', f'{started} hatalı indirme başlatıldı.')
 
     def summary(self):
         """Tray state, menu header and tooltip, in words (E10: colour never speaks alone)."""
@@ -302,6 +352,12 @@ class EngineLink(QObject):
                 did = event.env.download_id
                 self.speeds.pop(did, None)
                 if isinstance(event, c.Finished):
+                    avg_bps = (event.size / event.seconds) if event.seconds and event.seconds > 0 else 0.0
+                    peak_bps = max((s * 1e6 for s in self.hist.get(did, [])), default=avg_bps)
+                    try:
+                        self.adapter.database.update_download_speeds(did, avg_bps, peak_bps)
+                    except Exception:
+                        pass
                     self.note(did, 'tamamlandı', True)
                     self.finished.emit(event)
                 elif isinstance(event, c.Failed):
@@ -329,8 +385,11 @@ class EngineLink(QObject):
     def refresh(self):
         self.items = items = [item(v, self.speeds.get(v.download_id, 0.0), engine is self.media)
                               for engine in self.adapters() for v in engine.snapshot()]
+        waiting = self.media.waiting() if self.media is not None and hasattr(self.media, 'waiting') else {}
         for it in items:
             it['added'] = self._added(it['id'])
+            if it['id'] in waiting and it['state'] == 'down':  # 2.0.10: the row says why it is not moving
+                it['chip'], it['msg'] = waiting[it['id']], 'Site bekleme istedi; SDM süre dolunca kendiliğinden devam eder.'
             record = self.locked.get(it['id'])
             if record is not None:   # 2.0.5 Kara kutu: real name on screen, seconds left until deletion
                 import blackbox as bb
@@ -352,8 +411,12 @@ class EngineLink(QObject):
         free = usage.free / 1e9 if usage else 0
         self.window.queue.show_items([i for i in items if not i['torrent']], self.history, self.today[0], free,
                                      yesterday_gb=self.today[1], disk_used_frac=usage.used / usage.total if usage else None)
-        self.window.torrent.show_items([i for i in items if i['torrent']], self.history, self.today[0], free,
+        tor_items = [i for i in items if i['torrent']]
+        self.window.torrent.show_items(tor_items, self.history, self.today[0], free,
                                        yesterday_gb=self.today[1], disk_used_frac=usage.used / usage.total if usage else None)
+        if hasattr(self.window.rail, 'set_badge'):
+            active_tor = sum(1 for i in tor_items if i['state'] in ('down', 'wait', 'paused'))
+            self.window.rail.set_badge('torrent', active_tor)
 
     def _disk_received(self,folder,usage):
         self.disk_running = False

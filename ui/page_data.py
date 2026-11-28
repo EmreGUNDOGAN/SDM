@@ -112,9 +112,14 @@ def stats_board(records, rng='d30', now=None):
     ended = Counter(r.get('status') for r in records if r.get('status') in (DONE, FAILED, CANCELLED)
                     and start <= (_stamp(r.get('date_completed') or r.get('date_added')) or before) < end)
     success = ended[DONE] / sum(ended.values()) * 100 if ended else None
+    avgs = [float(r.get('avg_speed_bps') or 0) for r in cur if float(r.get('avg_speed_bps') or 0) > 0]
+    prev_avgs = [float(r.get('avg_speed_bps') or 0) for r in prev if float(r.get('avg_speed_bps') or 0) > 0]
+    avg_mb = (sum(avgs) / len(avgs) / 1e6) if avgs else 0.0
+    prev_avg_mb = (sum(prev_avgs) / len(prev_avgs) / 1e6) if prev_avgs else 0.0
+    avg_kpi = (tr(avg_mb), 'MB/sn', *change(avg_mb, prev_avg_mb)) if avgs else ('—', 'MB/sn', 'henüz kayıt yok', True)
     kpis = [('Toplam veri', tr(total, 1 if total < 10 else 0), 'GB', *change(total, total_prev)),
             ('Dosya', f'{len(cur):,}'.replace(',', '.'), '', *change(len(cur), len(prev))),
-            ('Ortalama hız', '—', 'MB/sn', 'kaydedilmiyor', True),
+            ('Ortalama hız', *avg_kpi),
             ('Başarı oranı', f'%{tr(success)}' if success is not None else '—', '', '—', True)]
     kinds = Counter(kind_of(r) for r in cur)
     sites = Counter()
@@ -126,11 +131,14 @@ def stats_board(records, rng='d30', now=None):
         top_sites.append((f'Diğer {others} site', round(sum(v for n, v in sites.items()
                                                              if n not in dict(top_sites)) / GB)))
     biggest = max(cur, key=_size, default=None)
+    fastest = max((r for r in cur if float(r.get('peak_speed_bps') or 0) > 0),
+                  key=lambda r: float(r.get('peak_speed_bps') or 0), default=None)
     lists = [(int(m.group(1)), r) for r in cur for m in [re.search(r' · (\d+) parça$', str(r.get('filename')))] if m]
     longest = max(lists, key=lambda x: x[0], default=(0, None))[1]  # music lists are named "Title · N parça"
     records_row = [('file', 'En büyük dosya', biggest['filename'] if biggest else '—',
                     f'{tr(_size(biggest) / GB, 2)} GB' if biggest else ''),
-                   ('bolt', 'En yüksek hız', '—', 'hız kaydedilmiyor'),
+                   ('bolt', 'En yüksek hız', fastest['filename'] if fastest else '—',
+                    f"{tr(float(fastest['peak_speed_bps']) / 1e6)} MB/sn" if fastest else 'henüz kayıt yok'),
                    ('note', 'En uzun albüm', longest['filename'].rsplit(' · ', 1)[0] if longest else '—',
                     longest['filename'].rsplit(' · ', 1)[-1] if longest else '')]
     return dict(series=series, unit=unit, heat=heat, kpis=kpis,
@@ -203,7 +211,12 @@ def settings_values(s):
                 sponsorblock=s.get('sponsorblock_mode', 'off'), chapters=bool(s.get('embed_chapters', True)),
                 server_date=bool(s.get('preserve_server_date', False)),
                 extract=bool(s.get('auto_extract', False)), extract_dir=s.get('extract_dir', ''),
-                auto_update=bool(s.get('update_check_on_start')))
+                auto_update=bool(s.get('update_check_on_start')),
+                prevent_sleep=bool(s.get('prevent_sleep', True)),
+                quick_video=bool(s.get('quick_browser_video', False)),
+                default_quality=s.get('default_video_quality', 'best'),
+                separate_srt=bool(s.get('separate_subtitles', False)),
+                torrent_up=int(s.get('torrent_upload_kbs') or 0))
 
 
 CATEGORIES = ('Video', 'Müzik', 'Belgeler', 'Resimler', 'Arşivler', 'Programlar', 'Diğer')  # E4 keys
@@ -241,7 +254,12 @@ def settings_saved(values, s):
                preserve_server_date=values.get('server_date', False),
                auto_extract=bool(values.get('extract', s.get('auto_extract', False))),
                extract_dir=values.get('extract_dir', s.get('extract_dir', '')),
-               update_check_on_start=values['auto_update'])
+               update_check_on_start=values['auto_update'],
+               prevent_sleep=bool(values.get('prevent_sleep', s.get('prevent_sleep', True))),
+               quick_browser_video=bool(values.get('quick_video', s.get('quick_browser_video', False))),
+               default_video_quality=values.get('default_quality', s.get('default_video_quality', 'best')),
+               separate_subtitles=bool(values.get('separate_srt', s.get('separate_subtitles', False))),
+               torrent_upload_kbs=int(values.get('torrent_up', s.get('torrent_upload_kbs', 0))))
     if out['hud_corner'] and out['hud_corner'] != s.get('hud_corner', 'br'):
         out['hud_position'] = []  # 2.0.6: picking a corner puts a dragged HUD back into it
     if values['pause'] != values.get('pause_saved', pause_kind(s.get('capture_paused_until', 0))):  # unchanged keeps the running pause

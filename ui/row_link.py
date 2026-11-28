@@ -103,6 +103,9 @@ class RowLink(QObject):
         drawer.toggle.connect(self._drawer_toggle)
         drawer.cancel.connect(lambda did: self.link.owner(did).submit(c.Cancel(did)))
         drawer.copy_link.connect(self._copy_link)
+        drawer.open_folder.connect(lambda did: self.link.act(did, 'folder'))
+        drawer.limit_changed.connect(self._drawer_limit)
+        drawer.refresh_url.connect(self.refresh_url_dialog)
         self.digest.connect(self._digest)
         self.scanned.connect(lambda win, state, text: win.set_scan(state, text))
         self.removal_notice.connect(self._say)
@@ -121,8 +124,36 @@ class RowLink(QObject):
     def act(self, did, key):
         if key == 'restart':
             self.restart(did)
+        elif key == 'refresh_url':
+            self.refresh_url_dialog(did)
         elif key in ('top', 'up', 'down'):
             self.save_order()
+
+    def _drawer_limit(self, did, bps):
+        self.window.queue.row_limits.setdefault(did, {'dl': 0, 'ul': 0})['dl'] = bps
+        self.link.act(did, f'dl:{bps}')
+
+    def refresh_url_dialog(self, did):
+        """2.1.0 I: paste a fresh URL for an expired/failed download and resume from where it stopped."""
+        from PySide6.QtWidgets import QInputDialog
+        row = self.db.get_download(did)
+        if not row:
+            return
+        new_url, ok = QInputDialog.getText(
+            self.window, 'Bağlantıyı yenile',
+            f"{row.get('filename', '')}\nYeni indirme adresini yapıştır (kaldığı yerden devam eder):",
+            text='')
+        new_url = (new_url or '').strip()
+        if not ok or not new_url:
+            return
+        if not is_valid_url(new_url):
+            return self._say('Geçersiz adres', 'Lütfen geçerli bir HTTP veya HTTPS adresi yapıştır.')
+        engine = self.link.owner(did)
+        reply = engine.submit(c.ChangeUrl(did, new_url))
+        if not reply.ok:
+            return self._say('Bağlantı yenilenemedi', 'Adres doğrulanamadı ya da indirme uygun durumda değil.')
+        engine.submit(c.Start(did))
+        self._say('Bağlantı yenilendi', 'İndirme kaldığı yerden devam ediyor.')
 
     def save_order(self):
         """The list order is the priority: stored in the table (the first row is the highest)."""
@@ -198,8 +229,10 @@ class RowLink(QObject):
             info.append(('Bağlantı', f'{event.connections_open} açık / hedef {event.connections_target}', False))
         if did in self.link.resumable:
             info.append(('Sürdürme', 'destekleniyor' if self.link.resumable[did] else 'yok', False))
+        frags = self.link.media.fragments().get(did) if self.link.media and hasattr(self.link.media, 'fragments') else None
+        lim_bps = self.window.queue.row_limits.get(did, {}).get('dl', 0)
         return dict(it, fmt=it['fmt'], segs=segs or None, hist=self.link.hist.get(did, []), info=info,
-                    log=self.link.log.get(did, []))
+                    log=self.link.log.get(did, []), fragments=frags, limit_bps=lim_bps)
 
     def _live(self):
         drawer = self.window.drawer
@@ -230,6 +263,10 @@ class RowLink(QObject):
         did = event.env.download_id
         row = self.db.get_download(did) or {}
         name = row.get('filename') or Path(event.path).name
+        from archive_tools import extraction_outcome
+        arc = extraction_outcome(event.path) or {}
+        if arc.get('status') == 'encrypted':
+            self._say('Arşiv şifreli', arc.get('message') or 'Arşiv şifreli, otomatik açılmadı.')
         if self.settings.get('notifications_enabled', True) and self.shell:
             self.shell.tray.show_completion(name, event.path)
         if not self.settings.get('completion_popup', True):
@@ -239,7 +276,9 @@ class RowLink(QObject):
         info = dict(name=name, folder=str(Path(event.path).parent), ext=Path(name).suffix.lstrip('.').upper() or 'FILE',
                     at=time.strftime('%H:%M'), size=size_text(event.size), time=clock(event.seconds),
                     speed=f'{mbps(speed)} MB/sn', peak=mbps(max(hist, default=speed)), history=hist[-40:],
-                    media=Path(name).suffix.lower() in MEDIA)
+                    media=Path(name).suffix.lower() in MEDIA,
+                    extracted_dir=arc.get('path') if arc.get('status') == 'ok' else '',
+                    archive_note=arc.get('message') if arc.get('status') == 'encrypted' else '')
         if self.done is not None:
             self.done.close_window()
         win = self.done = DoneWindow(info)
@@ -248,6 +287,8 @@ class RowLink(QObject):
         win.report.connect(open_scan_report)
         win.open_file.connect(lambda: os.startfile(event.path))
         win.reveal.connect(lambda: subprocess.Popen(['explorer', '/select,', os.path.normpath(event.path)]))
+        if info['extracted_dir']:
+            win.open_extracted.connect(lambda p=info['extracted_dir']: os.startfile(p))
         win.hide_next_changed.connect(self._popup_pref)
         win.closed.connect(lambda: setattr(self, 'done', None))
         win.moved.connect(self._done_moved)
@@ -364,13 +405,17 @@ class RowLink(QObject):
         self.open_multi('\n'.join(links))  # several links: the N9 window shows them first
 
     def open_multi(self, text=''):
-        d = self.multi = MultiDialog([q['name'] for q in self.settings.get('queues') or [{'name': 'Ana kuyruk'}]], text)
+        d = self.multi = MultiDialog(
+            [q['name'] for q in self.settings.get('queues') or [{'name': 'Ana kuyruk'}]], text, folder=self.link.folder)
         d.added.connect(self._add_many)
         d.open_over(self.window)
 
     def _add_many(self, urls, queue, start):
-        """Best quality for videos, as the Ekle window's default; each link is its own download."""
-        failed = sum(not self.link.add(dict(url=u, mode='video', quality='En iyi', queue=queue), start=start).ok
+        """Apply chosen shared quality and folder from MultiDialog; each link is its own download."""
+        q = getattr(getattr(self, 'multi', None), 'quality', 'En iyi') or 'En iyi'
+        folder = getattr(getattr(self, 'multi', None), 'folder', '') or self.link.folder
+        mode = 'audio' if q.startswith('MP3') else 'video'
+        failed = sum(not self.link.add(dict(url=u, mode=mode, quality=q, queue=queue, folder=folder), start=start).ok
                      for u in urls)
         added = len(urls) - failed
         self._say('Bağlantılar eklendi', f'{added} bağlantı {"başladı" if start else "kuyrukta"}'

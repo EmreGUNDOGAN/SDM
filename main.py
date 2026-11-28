@@ -42,7 +42,7 @@ def main(argv=None):
         if '--smoke-test' not in args:
             from app_instance import SingleInstance
             instance = SingleInstance(CONFIG_DIR, os.environ.get('SDM_INSTANCE_PORT', '49281'))
-            if not instance.acquire(torrent):
+            if not instance.acquire(torrent, activate='--background' not in args):
                 return 0
         integration = '--integration-test' in args
         if integration and (os.environ.get('SDM_INSTANCE_PORT', '49281') == '49281'
