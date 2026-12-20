@@ -80,6 +80,24 @@ def extract_archive(source,folder=None,stopped=lambda:False):
 
 _extract_lock = threading.Lock()
 _extracted = {}
+_outcomes = {}
+
+
+def _record_outcome(source, status, path=None, message=''):
+    key = str(Path(source).resolve())
+    if len(_outcomes) >= 128:
+        _outcomes.pop(next(iter(_outcomes)))
+    _outcomes[key] = {'status': status, 'path': str(path) if path else '', 'message': message}
+
+
+def extraction_outcome(source):
+    """2.0.10 P: pop latest auto-extract result for `source` (ok + folder, or encrypted notice)."""
+    try:
+        key = str(Path(source).resolve())
+    except OSError:
+        return None
+    with _extract_lock:
+        return _outcomes.pop(key, None)
 
 
 def _run_archiver(args, stopped, timeout, **options):
@@ -142,9 +160,22 @@ def extract_completed(source, settings, stopped=lambda:False):
             result = _run_archiver([tool_path('7z'),'t','-p-','--',str(source)],stopped,600,
                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             if result.returncode:
+                try:
+                    lst = _run_archiver([tool_path('7z'),'l','-slt','-ba','-p-','--',str(source)],stopped,30,
+                        stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,encoding='utf-8')
+                    if 'Encrypted = +' in (lst.stdout or '') or 'Wrong password' in (lst.stderr or ''):
+                        _record_outcome(source, 'encrypted', message='Arşiv şifreli, otomatik açılmadı.')
+                except Exception:
+                    pass
                 return None
-        destination = extract_archive(source, settings.get('extract_dir') or None, stopped)
+        try:
+            destination = extract_archive(source, settings.get('extract_dir') or None, stopped)
+        except ValueError as err:
+            if 'Parolalı' in str(err):
+                _record_outcome(source, 'encrypted', message='Arşiv şifreli, otomatik açılmadı.')
+            raise
         if len(_extracted) >= 128:
             _extracted.pop(next(iter(_extracted)))
         _extracted[identity] = destination
+        _record_outcome(source, 'ok', path=destination)
         return destination

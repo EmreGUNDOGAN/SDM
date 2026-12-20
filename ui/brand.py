@@ -1,20 +1,40 @@
-"""E11 · Logo (approved board Logo.dc.html): vizör corners (Stenwick family) + two strip chevrons (SDM mark).
-`paint_mark` is the one drawing used everywhere: app/tray icon sizes, variants, installer wizard images,
-extension icons and the animated hero mark (corners lock in from 60 px, chevrons draw themselves)."""
+"""E11 · Logo. 2.0.6 (approved draft taslak-2.0.6 sekme 5, option B "Büyük çift ok"): the Stenwick family tile —
+dark rounded square (radius 56/256), one bold mint sign, a coral dot top right (as HUD, Vault, Alerts) — with SDM's
+double chevron as the sign. `paint_mark` is the one drawing used everywhere: app/tray icon sizes, variants, installer
+wizard images, extension icons, the rail logo and the animated hero mark (tile settles, chevrons draw, dot lands)."""
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
-from ui import motion, theme
+from ui import motion
 
-# Board SZ: icon px → (glyph px, stroke in 24-unit glyph space, corner px, corner border px); radius = n / 5.
-SIZES = {16: (13, 3.4, 3, 1.5), 24: (18, 3.2, 5, 2), 32: (22, 3.0, 7, 2), 48: (32, 2.8, 10, 3),
-         64: (40, 2.8, 13, 3), 128: (76, 2.6, 26, 5), 256: (152, 2.6, 52, 10)}
-VARIANTS = {  # bg, chevrons, corners, inset outline
-    'main': ('#0B0E0D', '#6AA8FF', '#5FC395', None),
-    'light': ('#FFFFFF', '#1F63D6', '#1F8A5B', '#DAE2DF'),
-    'mono': ('#0B0E0D', '#EEF2EF', '#EEF2EF', None),
+SIZES = (16, 24, 32, 48, 64, 128, 256)  # icon px written by tools/make_brand.py
+VARIANTS = {  # tile, chevrons, dot, inset outline
+    'main': ('#1A201D', '#5FC395', '#E8614D', None),
+    'light': ('#FFFFFF', '#1F8A5B', '#E8614D', '#DAE2DF'),
+    'mono': ('#1A201D', '#EEF2EF', None, None),
 }
+# Option B in a 256 box (the draft's SVG): two chevrons, 28 wide, and the dot.
+B_CHEVRONS = (((66, 76), (128, 128), (190, 76)), ((66, 140), (128, 192), (190, 140)))
+B_STROKE, B_DOT = 28, (204, 52, 20)
+
+
+def b_chevrons(p, n, color, draw=1.0, stroke=None):
+    """The mark's two chevrons on an n px tile; `draw` 0→1 reveals each along its length."""
+    k = n / 256
+    p.setPen(QPen(QColor(color), (stroke or B_STROKE) * k, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                  Qt.PenJoinStyle.RoundJoin))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    for a, b, c in B_CHEVRONS:
+        a, b, c = (QPointF(x * k, y * k) for x, y in (a, b, c))
+        path = QPainterPath(a)
+        if draw >= 0.5:
+            path.lineTo(b)
+            path.lineTo(b + (c - b) * ((draw - 0.5) * 2))
+        else:
+            path.lineTo(a + (b - a) * (draw * 2))
+        if draw > 0:
+            p.drawPath(path)
 
 
 def chevrons(p, rect, color, stroke, draw=1.0):
@@ -38,34 +58,24 @@ def chevrons(p, rect, color, stroke, draw=1.0):
             p.drawPath(path)
 
 
-def corners(p, rect, color, length, width, radius, off=0.0):
-    """Four L-shaped vizör corners with rounded outer bends; `off` pushes them outwards (lock-in animation)."""
-    p.setPen(QPen(QColor(color), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin))
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    h = width / 2
-    r = max(0.0, min(radius, length - h))
-    x0, y0, x1, y1 = rect.left() + h, rect.top() + h, rect.right() - h, rect.bottom() - h
-    for sx, sy, cx, cy in ((-1, -1, x0, y0), (1, -1, x1, y1 - (y1 - y0)), (-1, 1, x0, y1), (1, 1, x1, y1)):
-        cx, cy = cx + sx * off, cy + sy * off
-        path = QPainterPath(QPointF(cx - sx * (length - h), cy))
-        path.lineTo(cx - sx * r, cy)
-        path.quadTo(QPointF(cx, cy), QPointF(cx, cy - sy * r))
-        path.lineTo(cx, cy - sy * (length - h))
-        p.drawPath(path)
-
-
 def paint_mark(p, n, variant='main', plate=True):
-    """Board .ic: n px rounded tile (radius n/5), corners at the tile edge, glyph centred."""
-    g, sw, c, b = SIZES[n] if n in SIZES else (n * 0.6, 2.6, n * 0.2, max(1.5, n / 26))
-    bg, chev, corner, outline = VARIANTS[variant]
+    """n px family tile (radius 56/256), the two mint chevrons, the coral dot. At 24 px and below the strokes and the
+    dot grow a little so the tray and the 16 px icon stay readable."""
+    bg, chev, dot, outline = VARIANTS[variant]
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     rect = QRectF(0, 0, n, n)
     if plate:
         p.setPen(QPen(QColor(outline), 1) if outline else Qt.PenStyle.NoPen)
         p.setBrush(QColor(bg))
-        p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5) if outline else rect, n / 5, n / 5)
-    corners(p, rect, corner, c, b, b * 1.6)
-    chevrons(p, QRectF((n - g) / 2, (n - g) / 2, g, g), chev, sw)
+        p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5) if outline else rect, n * 56 / 256, n * 56 / 256)
+    small = n <= 24
+    b_chevrons(p, n, chev, stroke=B_STROKE * (1.25 if small else 1))
+    if dot:
+        x, y, r = B_DOT
+        r *= 1.3 if small else 1
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(dot))
+        p.drawEllipse(QPointF(x * n / 256, y * n / 256), r * n / 256, r * n / 256)
 
 
 def mark_image(n, variant='main', scale=1):
@@ -79,8 +89,8 @@ def mark_image(n, variant='main', scale=1):
 
 
 def _stripe(p, y, w, h, alpha):
-    """Board .wl .stripe: right-pointing triangles every h px in accent at 35 % (× alpha)."""
-    c = QColor('#6AA8FF')
+    """Board .wl .stripe: right-pointing triangles every h px at 35 % (× alpha); 2.0.6 mint like the mark."""
+    c = QColor('#5FC395')
     c.setAlphaF(0.35 * alpha)
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(c)
@@ -101,9 +111,10 @@ def wizard_image(scale=1):
     p.scale(scale, scale)
     _stripe(p, 30, w, 22, 1.0)
     _stripe(p, h - 22, w, 22, 0.5)
-    m = QRectF(w / 2 - 42, h * 0.44 - 42, 84, 84)
-    corners(p, m, '#5FC395', 18, 2, 3)
-    chevrons(p, m.adjusted(14, 14, -14, -14), '#6AA8FF', 2.8)
+    p.save()
+    p.translate(w / 2 - 42, h * 0.44 - 42)
+    paint_mark(p, 84)
+    p.restore()
     f = QFont('Segoe UI')  # installer art is fixed; the board uses Segoe UI ExtraBold
     f.setPixelSize(14)
     f.setWeight(QFont.Weight.ExtraBold)
@@ -127,15 +138,15 @@ def wizard_small(scale=1):
     p = QPainter(img)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.scale(scale, scale)
-    corners(p, QRectF(6, 6, n - 12, n - 12), '#5FC395', 10, 2, 3)
-    chevrons(p, QRectF((n - 34) / 2, (n - 34) / 2, 34, 34), '#6AA8FF', 2.8)
+    p.translate(5, 5)
+    paint_mark(p, n - 10)
     p.end()
     return img
 
 
 class HeroMark(QWidget):
-    """Board .mark: 220 px; corners (44 px, 6 px) lock in from 60 px out (0.6 s), chevrons draw (0.7 s, 0.35 s and
-    0.5 s delays). Used by the first-run screen."""
+    """The first-run mark: the tile settles in (0.6 s), then the chevrons draw (0.85 s) and the dot lands at the end.
+    Animations off → shown whole."""
 
     def __init__(self, size=220):
         super().__init__()
@@ -159,8 +170,19 @@ class HeroMark(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         s = self.width()
-        k = s / 220
+        grow = 0.9 + 0.1 * self.lock
+        p.translate(s * (1 - grow) / 2, s * (1 - grow) / 2)
+        p.scale(grow, grow)
         p.setOpacity(self.lock)
-        corners(p, QRectF(0, 0, s, s), theme.C['mint'], 44 * k, 6 * k, 14 * k, off=60 * k * (1 - self.lock))
+        tile, chev, dot, _ = VARIANTS['main']
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(tile))
+        p.drawRoundedRect(QRectF(0, 0, s, s), s * 56 / 256, s * 56 / 256)
         p.setOpacity(1.0)
-        chevrons(p, QRectF(s / 2 - 55 * k, s / 2 - 55 * k, 110 * k, 110 * k), theme.C['acc'], 2.6, self.draw)
+        b_chevrons(p, s, chev, self.draw)
+        land = max(0.0, self.draw * 4 - 3)  # the last quarter of the drawing
+        if land > 0:
+            x, y, r = B_DOT
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(dot))
+            p.drawEllipse(QPointF(x * s / 256, y * s / 256), r * s / 256 * land, r * s / 256 * land)

@@ -1,4 +1,9 @@
-"""GitHub releases updater. Credentials stay DPAPI-encrypted on this PC."""
+"""GitHub releases updater. Credentials stay DPAPI-encrypted on this PC.
+
+2.0.6: with the user's update key (Ayarlar › Güncelleme) releases come from the shared private repository
+(`stenwick-surumler`, tags `sdm-vX.Y.Z`, the same key as Vault and HUD); without one from the old public
+SDM-Updates. The key is sent only to that repository's API, never to a download redirect."""
+from datetime import datetime, timezone
 import ctypes
 from ctypes import wintypes
 import hashlib
@@ -13,6 +18,11 @@ from utils import ensure_config_dir
 
 REPO = 'EmreGUNDOGAN/SDM-Updates'
 API = f'https://api.github.com/repos/{REPO}'
+PRIVATE_REPO = 'EmreGUNDOGAN/stenwick-surumler'
+PRIVATE_API = f'https://api.github.com/repos/{PRIVATE_REPO}'
+PRIVATE_TAG = 'sdm-v'
+KEY_ERROR = 'Gizli sürüm deposu okunamadı. Anahtarı kontrol et ya da yenisini yapıştır.'
+KEY_FILE = 'update-key.bin'  # 2.0.6; the older github-update-token.bin is never read again
 
 
 class UpdateError(RuntimeError):
@@ -46,7 +56,9 @@ def _protect(data, decrypt=False):
 
 
 def save_token(token):
-    path = ensure_config_dir() / 'github-update-token.bin'
+    path = ensure_config_dir() / KEY_FILE
+    if re.search(r'\s', token.strip()) or len(token.strip()) > 512:
+        raise UpdateError('Anahtar geçersiz görünüyor; GitHub\'daki kodu boşluksuz yapıştır.')
     if not token.strip():
         path.unlink(missing_ok=True)
     else:
@@ -56,7 +68,7 @@ def save_token(token):
 
 
 def load_token():
-    path = ensure_config_dir() / 'github-update-token.bin'
+    path = ensure_config_dir() / KEY_FILE
     return _protect(path.read_bytes(), True).decode() if path.exists() else ''
 
 
@@ -69,12 +81,13 @@ def version_tuple(value):
 
 class GitHubUpdater:
     def __init__(self, token=None, session=None):
-        self.token = ''  # Public release repository: never transmit legacy credentials.
+        self.token = token or ''
+        self.api = PRIVATE_API if self.token else API
         self.session = session or requests.Session()
 
     def _get(self, url, binary=False):
         # Credentials are sent only to this repository's API, never to redirects.
-        if not url.startswith(API + '/'):
+        if not url.startswith(self.api + '/'):
             raise UpdateError('Güncelleme kaynağı doğrulanamadı.')
         headers = {'Accept': 'application/octet-stream' if binary else 'application/vnd.github+json',
                    'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': f'SDM/{VERSION}'}
@@ -95,6 +108,9 @@ class GitHubUpdater:
                 response.close()
                 response = self.session.get(location, headers={'Accept': 'application/octet-stream'},
                                             stream=binary, timeout=(15, 45), allow_redirects=False)
+            if response.status_code in (401, 403, 404) and self.token:
+                response.close()
+                raise UpdateError(KEY_ERROR)
             if response.status_code in (401, 403, 404):
                 response.close()
                 raise UpdateError('Güncelleme deposuna erişilemiyor veya henüz yayımlanmış sürüm yok. Daha sonra tekrar dene.')
@@ -103,9 +119,25 @@ class GitHubUpdater:
         except requests.RequestException:
             raise UpdateError('GitHub bağlantısı tamamlanamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.') from None
 
+    def _private_release(self):
+        """Newest stable `sdm-v…` release of the shared repository (other apps' releases live there too)."""
+        with self._get(self.api + '/releases?per_page=100') as response:
+            releases = response.json()
+        ours = [r for r in releases if isinstance(r, dict) and str(r.get('tag_name', '')).startswith(PRIVATE_TAG)
+                and r.get('draft') is False and r.get('prerelease') is False]
+        if not ours:
+            return None
+        release = max(ours, key=lambda r: version_tuple(r['tag_name'][len(PRIVATE_TAG):]))
+        return dict(release, tag_name='v' + release['tag_name'][len(PRIVATE_TAG):])
+
     def check(self):
-        with self._get(API + '/releases/latest') as response:
-            release = response.json()
+        if self.token:
+            release = self._private_release()
+            if release is None:
+                return None
+        else:
+            with self._get(API + '/releases/latest') as response:
+                release = response.json()
         version = release.get('tag_name', '')
         if release.get('draft') or release.get('prerelease'):
             raise UpdateError('Kararlı bir sürüm bulunamadı.')
@@ -116,10 +148,24 @@ class GitHubUpdater:
         digest = asset.get('digest', '') if asset else ''
         if not asset or not re.fullmatch(r'sha256:[0-9a-fA-F]{64}', digest):
             raise UpdateError('Yeni sürümün setup dosyası veya SHA-256 doğrulama bilgisi bulunamadı.')
-        expected_url = f'{API}/releases/assets/{int(asset["id"])}'
+        expected_url = f'{self.api}/releases/assets/{int(asset["id"])}'
         if asset.get('url') != expected_url or not 0 < asset.get('size', 0) < 1024 ** 3:
             raise UpdateError('Setup dosyasının kaynak bilgisi geçersiz.')
-        return {'version': version, 'asset': asset}
+        return {'version': version, 'asset': asset, 'notes': release.get('body', '')}
+
+    def key_days(self):
+        """(valid, days left or None) for Ayarlar › Güncelleme › Sına; never raises for a bad key."""
+        try:
+            response = self._get(self.api + '/releases?per_page=1')
+        except UpdateError:
+            return False, None
+        with response:
+            stamp = response.headers.get('github-authentication-token-expiration', '')
+        try:
+            end = datetime.strptime(stamp.replace(' UTC', '').strip(), '%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc)
+        except ValueError:
+            return True, None  # a key without an end date
+        return True, max(0, (end - datetime.now(timezone.utc)).days)
 
     def download(self, update, progress=None):
         asset = update['asset']
@@ -135,7 +181,7 @@ class GitHubUpdater:
         digest = hashlib.sha256()
         count = 0
         try:
-            with self._get(f'{API}/releases/assets/{int(asset["id"])}', True) as response, partial.open('wb') as output:
+            with self._get(f'{self.api}/releases/assets/{int(asset["id"])}', True) as response, partial.open('wb') as output:
                 for chunk in response.iter_content(256 * 1024):
                     if not chunk:
                         continue

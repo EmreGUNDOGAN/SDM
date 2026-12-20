@@ -10,6 +10,7 @@ async function connect() {
     .then(value => {
       if (!value.token || value.port !== 49282) throw new Error('SDM bağlantısı kurulamadı. Setup paketini yeniden çalıştırın.');
       connection = value;
+      chrome.alarms.create(UPDATE_ALARM + '-soon', {delayInMinutes: 1});  // not now: a reload would drop this request
       return value;
     }).finally(() => { connecting = null; });
   return connecting;
@@ -57,6 +58,14 @@ function mediaKind(url, type) {
   if (type.startsWith('video/') || /\.(mp4|webm|mkv|mov|m4v)$/.test(path)) return 'file';
   return null;  // segments (.ts/.m4s), audio and everything else
 }
+// 2.0.8: subtitle files a player loads beside its stream (film sites switch them on and off).
+const SUBTITLE_LIMIT = 12;
+function subtitleFile(url, type) {
+  let path;
+  try { path = new URL(url).pathname.toLowerCase(); } catch { return false; }
+  type = (type || '').split(';')[0].trim().toLowerCase();
+  return /\.(vtt|srt)$/.test(path) || ['text/vtt', 'application/x-subrip', 'text/srt'].includes(type);
+}
 function header(details, name) {
   return details.responseHeaders?.find(item => item.name.toLowerCase() === name)?.value || '';
 }
@@ -81,6 +90,15 @@ function forgetTab(tabId) {
 }
 if (chrome.webRequest?.onHeadersReceived) chrome.webRequest.onHeadersReceived.addListener(details => {
   if (details.tabId < 0 || details.statusCode >= 400 || details.url.startsWith('http://127.0.0.1:49282/')) return;
+  if (subtitleFile(details.url, header(details, 'content-type'))) {
+    updateTab(details.tabId, stored => {
+      stored.subs = stored.subs || [];
+      if (stored.subs.length >= SUBTITLE_LIMIT || stored.subs.some(item => item.url === details.url)) return null;
+      stored.subs.push({url: details.url, frameId: details.frameId});
+      return stored;
+    });
+    return;
+  }
   const kind = mediaKind(details.url, header(details, 'content-type'));
   if (!kind) return;
   // Range replies carry the full size after '/'; small files are previews or ads.
@@ -96,22 +114,56 @@ if (chrome.webRequest?.onHeadersReceived) chrome.webRequest.onHeadersReceived.ad
   });
 }, {urls: ['<all_urls>'], types: ['media', 'xmlhttprequest', 'other']}, ['responseHeaders']);
 chrome.tabs.onRemoved.addListener(forgetTab);
-chrome.tabs.onUpdated.addListener((tabId, change) => { if (change.url) forgetTab(tabId); });
+chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if (!change.url) return;
+  const base = change.url.split('#')[0];
+  mediaWrites = mediaWrites.then(async () => {
+    const key = 'tab' + tabId;
+    const stored = (await chrome.storage.session.get(key))[key];
+    if (stored && stored.page === base) return;
+    await chrome.storage.session.set({[key]: {media: [], frames: {}, page: base}});
+    chrome.action.setBadgeText({tabId, text: ''}).catch(() => {});
+  }).catch(() => {});
+});
+
+// 2.0.7: the page menu's Altyazı choice (a language or '' for none); SDM validates it again.
+function subtitleChoice(message) {
+  return typeof message.subtitle === 'string' ? {subtitle: message.subtitle.slice(0, 24)} : {};
+}
+
+// 2.0.8: the player's <track> files (from the page menu) and the subtitle files the tab loaded, the stream's frame first.
+function subtitleTracks(stored, item, message) {
+  const web = url => typeof url === 'string' && /^https?:\/\//i.test(url) && url.length <= 2048;
+  const loaded = [...(stored.subs || [])].sort((a, b) => (b.frameId === item.frameId) - (a.frameId === item.frameId))
+    .map(sub => ({url: sub.url, label: ''}));
+  const page = Array.isArray(message.tracks) ? message.tracks.filter(track => web(track?.url))
+    .map(track => ({url: track.url, label: String(track.label || '').slice(0, 60)})) : [];
+  const tracks = [];
+  for (const track of [...page, ...loaded]) if (!tracks.some(other => other.url === track.url)) tracks.push(track);
+  return tracks.slice(0, 10);
+}
 
 // The first stream is the master playlist; the frame that asks is preferred.
+function sortedStreams(stored, frameId) {
+  const rank = {hls: 0, dash: 1, file: 2};
+  return [...(stored.media || [])].sort((a, b) => (b.frameId === frameId) - (a.frameId === frameId)
+    || rank[a.kind] - rank[b.kind] || b.size - a.size);
+}
 async function streamRequest(message, sender) {
   const stored = await tabMedia(sender.tab.id);
-  const rank = {hls: 0, dash: 1, file: 2};
-  const item = [...stored.media].sort((a, b) => (b.frameId === sender.frameId) - (a.frameId === sender.frameId)
-    || rank[a.kind] - rank[b.kind] || b.size - a.size)[0];
+  const ordered = sortedStreams(stored, sender.frameId);
+  const idx = Number.isInteger(message.streamIndex) && message.streamIndex >= 0 && message.streamIndex < ordered.length
+    ? message.streamIndex : 0;
+  const item = ordered[idx];
   if (!item) throw new Error('Bu sayfada indirilebilir video bulunamadı. Videoyu oynatıp tekrar dene.');
   // Referer is the document that loaded the stream: embedded players check their own address.
   const web = url => /^https?:\/\//i.test(url || '') ? url : '';
   const page = web(item.frameId === sender.frameId ? sender.url : stored.frames[item.frameId]) || web(sender.tab.url);
   if (!page) throw new Error('Geçersiz sayfa');
-  const body = {media_url: item.url, page_url: page, kind: item.kind, title: (sender.tab.title || 'Video').slice(0, 240)};
+  const body = {media_url: item.url, page_url: page, kind: item.kind, title: (sender.tab.title || 'Video').slice(0, 240),
+    subtitle_tracks: subtitleTracks(stored, item, message)};
   if (message.type === 'stream-download') Object.assign(body, {height: Number.isInteger(message.height) ? message.height : 0,
-    audio: message.audio === true, filesize: message.filesize || 0});
+    audio: message.audio === true, filesize: message.filesize || 0, more: message.more === true, ...subtitleChoice(message)});
   return request('/' + message.type, body);
 }
 
@@ -123,8 +175,17 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.tab && sender.id === chrome.runtime.id && message.type === 'stream-state') {
     const tabId = sender.tab.id;
     updateTab(tabId, stored => { stored.frames[sender.frameId] = sender.url; return stored; })
-      .then(() => tabMedia(tabId)).then(stored => respond({result: {media: stored.media.length}}));
+      .then(() => tabMedia(tabId)).then(stored => {
+        const streams = sortedStreams(stored, sender.frameId).slice(0, 6).map((m, idx) => ({idx, kind: m.kind, size: m.size}));
+        respond({result: {media: stored.media.length, framed: !!stored.framed, streams}});
+      });
     return true;
+  }
+  if (sender.tab && sender.id === chrome.runtime.id && message.type === 'overlay-frame' && sender.frameId > 0) {
+    // 2.0.8: an embedded player shows its own button, so the top page must not add a second one over it.
+    updateTab(sender.tab.id, stored => { if (stored.framed) return null; stored.framed = true; return stored; });
+    chrome.tabs.sendMessage(sender.tab.id, {type: 'sdm-framed'}, {frameId: 0}).catch(() => {});
+    return;
   }
   if (sender.tab && sender.id === chrome.runtime.id && message.type === 'scan-page') {
     // Corner menu "Sayfayı tara": the popup's scan, every type but images, opened in SDM's batch window.
@@ -148,8 +209,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     }).catch(error => respond({error:error.message}));
     return true;
   }
-  if (sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('')) && ['control','settings','batch'].includes(message.type)) {
-    request({control:'/capture-control',settings:'/settings',batch:'/batch'}[message.type], message.body || {})
+  if (sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('')) && ['control','settings','batch','status','open'].includes(message.type)) {
+    request({control:'/capture-control',settings:'/settings',batch:'/batch',status:'/status',open:'/open'}[message.type], message.body || {})
       .then(result=>respond({result})).catch(error=>respond({error:error.message}));
     return true;
   }
@@ -161,7 +222,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   } catch { respond({error: 'Geçersiz sayfa'}); return; }
   const body = message.type === 'formats' ? {url: message.url}
     : message.type === 'music' ? {url: message.url, bitrate: message.bitrate, list: message.list === true}
-    : {url: message.url, height: message.height, audio: message.audio === true, title:message.title, filesize:message.filesize};
+    : {url: message.url, height: message.height, audio: message.audio === true, title:message.title, filesize:message.filesize,
+       more: message.more === true, ...subtitleChoice(message)};
   request('/' + message.type, body).then(result => respond({result})).catch(error => respond({error: error.message}));
   return true;
 });
@@ -182,7 +244,8 @@ async function verifyExtensionFiles() {
   return {reload:true,version:status.version};
 }
 
-chrome.runtime.onStartup.addListener(async()=> {
+// SDM's update rewrites the files in its extension folder; a newer SDM version reloads the extension.
+async function updateFromSdm() {
   try {
     const status=await chrome.runtime.sendNativeMessage(HOST,{action:'extension-status'});
     if(status.version && status.version!==chrome.runtime.getManifest().version) {
@@ -190,7 +253,13 @@ chrome.runtime.onStartup.addListener(async()=> {
       if(verified.reload)chrome.runtime.reload();
     }
   } catch { /* The popup provides actionable feedback when SDM is unavailable. */ }
-});
+}
+chrome.runtime.onStartup.addListener(updateFromSdm);
+// 2.0.7: also while the browser stays open (every 5 minutes, and a minute after SDM first answers),
+// so an update needs no browser restart. Created only once: re-creating would restart its countdown.
+const UPDATE_ALARM = 'sdm-update';
+chrome.alarms.get(UPDATE_ALARM).then(alarm => { if (!alarm) chrome.alarms.create(UPDATE_ALARM, {periodInMinutes: 5}); });
+chrome.alarms.onAlarm.addListener(alarm => { if (alarm.name.startsWith(UPDATE_ALARM)) updateFromSdm(); });
 
 // Pause first, transfer only after the app preflights and accepts the URL.
 // If transfer fails, resume the original browser download. The cookie store is never read.

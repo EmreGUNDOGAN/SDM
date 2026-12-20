@@ -10,9 +10,22 @@ from PySide6.QtGui import QGuiApplication
 
 import engine_contract as c
 from clipboard_monitor import is_downloadable_url
-from ui.hud import Hud, hud_state
+from ui.hud import Hud, hud_state, hud_title
 from ui.tray import Tray
 from utils import save_settings
+
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001
+
+
+def set_sleep_prevented(on: bool) -> bool:
+    """Keep Windows awake while a download runs; never forces the display on."""
+    import sys
+    if sys.platform != 'win32':
+        return False
+    import ctypes
+    flags = ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if on else 0)
+    return bool(ctypes.windll.kernel32.SetThreadExecutionState(flags))
 
 MB = 1_000_000  # tray limits are MB/s
 
@@ -79,6 +92,8 @@ class Shell(QObject):
     def __init__(self, app, window, link, settings, bridge=None):
         super().__init__(window)
         self.app, self.window, self.link, self.settings, self.bridge = app, window, link, settings, bridge
+        if bridge is not None:
+            bridge.status_provider = self._bridge_status
         self.quitting = False
         self.ticket = None  # the bridge request the add dialog is answering
         self.tray = Tray(window)
@@ -87,7 +102,7 @@ class Shell(QObject):
         self.tray.paste_link.connect(self.paste)
         self.tray.toggle_pause.connect(lambda: self.link.resume_all() if self._can_resume()
                                        else self.link.pause_all())
-        self.tray.limit_changed.connect(lambda mb: self.link.adapter.submit(c.SetSpeedLimit(None, mb * MB)))
+        self.tray.limit_changed.connect(lambda mb: self.link.adapter.submit(c.SetSpeedLimit(None, round(mb * MB))))
         self.tray.set_upload(settings.get('torrent_upload_kbs', 0))
         self.tray.upload_changed.connect(self.set_torrent_upload)
         self.tray.quit_requested.connect(self.quit)
@@ -107,6 +122,7 @@ class Shell(QObject):
         self.clip_seen = ''
         QGuiApplication.clipboard().dataChanged.connect(self._clipboard)
         self.hud = None
+        self._sleep_lock = False
         if settings.get('mini_hud'):
             self.show_hud()
         self.timer = QTimer(self, interval=250, timeout=self._tick)
@@ -114,25 +130,35 @@ class Shell(QObject):
 
     # ---- desktop HUD (E8) ----
     def show_hud(self):
-        """Open at the saved spot when it is still on a screen, otherwise the primary screen's bottom-right."""
+        """2.0.6: created with the setting, shown only while a download is live (`_tick`)."""
         self.hud = Hud()
         self.hud.set_scale(self.settings.get('hud_text_size', 'normal'))
         self.hud.toggle_pause.connect(self.tray.toggle_pause.emit)
+        self.hud.open_main.connect(self.show_window)
         self.hud.moved.connect(self._hud_moved)
-        self.hud.show_state(*hud_state(self.link.items))
-        self.hud.adjustSize()
+        state = hud_state(self.link.items)
+        self.hud.show_state(*state, title=hud_title(self.link.items))
+        self.place_hud()
+        self.hud.set_live(state[1] + state[2] > 0)
+
+    def place_hud(self):
+        """At the spot the user dropped it while that is still on a screen, otherwise the chosen corner
+        (Ayarlar › HUD konumu, default bottom right) of the primary screen."""
+        if self.hud is None:
+            return
         spot = self.settings.get('hud_position') or []
-        if len(spot) == 2 and QGuiApplication.screenAt(QPoint(*spot)) is not None:
-            self.hud.move(*spot)
-        else:
-            area = QGuiApplication.primaryScreen().availableGeometry()
-            self.hud.move(area.right() - self.hud.width() - 20, area.bottom() - self.hud.height() - 20)
-        self.hud.show()
+        on_screen = len(spot) == 2 and QGuiApplication.screenAt(QPoint(*spot)) is not None
+        screen = QGuiApplication.screenAt(QPoint(*spot)) if on_screen else QGuiApplication.primaryScreen()
+        self.hud.place(screen.availableGeometry(), self.settings.get('hud_corner', 'br') or 'br',
+                       QPoint(*spot) if on_screen else None)
 
     def _hud_moved(self, x, y):
-        updated = dict(self.settings, hud_position=[x, y])
+        """Remembered when the user lets go; the corner choice gives way to the dropped spot."""
+        updated = dict(self.settings, hud_position=[x, y], hud_corner='')
         if save_settings(updated):
             self.settings.update(updated)
+            self.window.settings.set_saved_value('hud_corner', '')
+            self.place_hud()  # re-anchor to the nearest corner
         else:
             self._say('Ayarlar kaydedilmedi', 'HUD konumu diske yazılamadı.')
 
@@ -156,6 +182,7 @@ class Shell(QObject):
             self.settings['torrent_upload_kbs'] = kbs
         else:
             self._say('Gönderme hızı kaydedilmedi', 'Ayarlar diske yazılamadı; bu oturumda yine uygulanır.')
+        self.window.settings.set_saved_value('torrent_up', kbs)
         self.link.adapter.settings['torrent_upload_kbs'] = kbs  # a torrent engine started later reads it here
         adapter = self.link.torrents.adapter
         if adapter is not None:
@@ -165,6 +192,9 @@ class Shell(QObject):
         if EXIT_WATCHDOG and not self.quitting:
             exit_watchdog()
         self.quitting = True
+        if self._sleep_lock:
+            self._sleep_lock = False
+            set_sleep_prevented(False)
         self.tray.hide()
         if self.hud is not None:
             self.hud.close()
@@ -199,8 +229,14 @@ class Shell(QObject):
         paused = self._can_resume()
         self.tray.set_state(*self.link.summary(), paused=paused)
         self.window.top.set_any_paused(paused)
+        state = hud_state(self.link.items)
+        want_awake = bool(self.settings.get('prevent_sleep', True) and state[1] > 0)
+        if want_awake != self._sleep_lock:
+            self._sleep_lock = want_awake
+            set_sleep_prevented(want_awake)
         if self.hud is not None:
-            self.hud.show_state(*hud_state(self.link.items))
+            self.hud.show_state(*state, title=hud_title(self.link.items))
+            self.hud.set_live(state[1] + state[2] > 0)  # 2.0.6: only while something downloads, waits or is paused
         if (getattr(self.window, 'integration_test', False) and self.ticket is not None
                 and self.window.add_dialog.isVisible() and self.window.add_dialog.now.isEnabled()):
             self.window.add_dialog.now.click()  # explicit isolated installer test mode only.
@@ -210,9 +246,19 @@ class Shell(QObject):
             if self._request(self.bridge.pending.get_nowait()):
                 return
 
+    def _bridge_status(self):
+        """2.0.10 M: privacy-safe summary for browser popup (active count & total speed only, no names/URLs)."""
+        items = self.link.items
+        active = sum(1 for i in items if i['state'] == 'down')
+        speed_bps = sum(i['speed'] for i in items if i['state'] == 'down') * 1e6
+        return {'active': active, 'speed_bps': speed_bps}
+
     def _request(self, request):
         """True when the request now waits on the add dialog."""
         kind = request['kind']
+        if kind == 'open':
+            self.show_window()
+            return False
         if kind == 'music' and not request['list']:
             reply = self.link.add_command(c.AddMedia(url=request['url'], folder=self.link.folder, audio_codec='mp3',
                                                      audio_bitrate=request['bitrate']), start=self.auto_start())
@@ -221,23 +267,59 @@ class Shell(QObject):
         if kind == 'music':
             self._music_lookup(request)
             return False
+        if kind == 'video' and self.settings.get('quick_browser_video', False) and not request.get('more'):
+            from utils import clean_filename
+            is_audio = bool(request.get('audio'))
+            height = request.get('height')
+            choice = dict(url=request['url'], mode='audio' if is_audio else 'video',
+                          quality='MP3 320' if is_audio else (f'{height}p' if height else 'En iyi'))
+            if request.get('stream'):
+                stream = request['stream']
+                choice.update(stream_kind=stream['kind'], page_url=stream['page_url'])
+                if request.get('subtitle_tracks'):
+                    choice['subtitle_tracks'] = request['subtitle_tracks']
+                if request.get('filename', '').strip(' .'):
+                    choice['name'] = clean_filename(request['filename'] + '.mp4')
+            sub = request.get('subtitle')
+            if sub and not is_audio:
+                choice['subtitles'] = [sub]
+            reply = self.link.add(choice, start=self.auto_start())
+            if self.bridge and request.get('ticket'):
+                self.bridge.decide(request['ticket'], 'start' if reply.ok else 'cancel')
+            self._say('İndirme başladı' if reply.ok else 'İndirme başlatılamadı',
+                      f"{choice['quality']}" + (f" · altyazı: {sub}" if sub and not is_audio else ''))
+            return False
         if kind == 'video' and request.get('stream'):
             self.ticket = request['ticket']
             stream = request['stream']
             self.show_window()
-            self.window.add_dialog.open_with(self.window, request['url'], True,
-                                             {'stream_kind': stream['kind'], 'page_url': stream['page_url']}, probe=False)
-            self.link.probe_stream(request['url'], stream['kind'], stream['page_url'], request.get('filename', ''))
+            extra = {'stream_kind': stream['kind'], 'page_url': stream['page_url']}
+            if request.get('subtitle_tracks'):  # 2.0.8: the player's own subtitle files
+                extra['subtitle_tracks'] = request['subtitle_tracks']
+            # 2.0.7: the page's title, not the playlist's own name ("master"); the real extension replaces .mp4
+            from utils import clean_filename
+            if request.get('filename', '').strip(' .'):
+                extra['name'] = clean_filename(request['filename'] + '.mp4')
+            self.window.add_dialog.open_with(self.window, request['url'], True, extra, probe=False)
+            self.link.probe_stream(request['url'], stream['kind'], stream['page_url'], request.get('filename', ''),
+                                   request.get('subtitle_tracks'))
+            self.window.add_dialog.prefer(bool(request.get('audio')), request.get('height'))
+            if request.get('subtitle') is not None:
+                self.window.add_dialog.prefer_subtitle(request['subtitle'])
             return True
         if kind == 'batch':
             self.show_window()
             self.window.rail.select('scan')
             self.window.scan.set_items([scan_item(u) for u in request['urls']], request['urls'])
+            if getattr(self.window, 'scan_link', None) is not None:
+                self.window.scan_link.probe_sizes(request['urls'])
             return False
         if kind == 'video':
             self.ticket = request['ticket']
             self.open_link(request['url'], from_browser=True)
             self.window.add_dialog.prefer(bool(request.get('audio')), request.get('height'))
+            if request.get('subtitle') is not None:
+                self.window.add_dialog.prefer_subtitle(request['subtitle'])
             return True
         if kind == 'file':  # N5; already inspected by the bridge (with the page's cookie), no second lookup
             self.ticket = request['ticket']
@@ -277,9 +359,12 @@ class Shell(QObject):
 
     def _scan_selected(self, indices):
         urls = self.window.scan.urls
+        q = getattr(self.window.scan, 'quality', 'En iyi') or 'En iyi'
+        folder = getattr(self.window.scan, 'folder', '') or self.link.folder
+        mode = 'audio' if q.startswith('MP3') else 'video'
         for i in indices:
             if i < len(urls):
-                self.link.add(dict(url=urls[i], mode='video', quality='En iyi'), start=self.auto_start())
+                self.link.add(dict(url=urls[i], mode=mode, quality=q, folder=folder), start=self.auto_start())
         self.window.scan.clear_selection()
         self.window.rail.select('queue')
 

@@ -1,7 +1,8 @@
 """Download statistics from the downloads table; no extra history is stored.
 
 A finished download counts on its completion day, anything else on the day it
-was added. Removed rows are gone from the table, so they are not counted.
+was added. (2.0.6: İstatistik also reads `stats_archive`, which keeps removed downloads; this older
+summary only sees the rows it is given.)
 Speed and duration are session-only and therefore not reported here.
 """
 from collections import Counter, defaultdict

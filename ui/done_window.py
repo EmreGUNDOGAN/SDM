@@ -1,19 +1,20 @@
 """E7 · Tamamlandı — A "Teslim fişi" (approved 7 Nov, board Tamam2.dc.html). 540 px frameless window:
 file tile whose vizör corners lock in + mint tick badge, "TESLİM EDİLDİ · time", name, clickable folder;
-pin (Açık kalsın) + close inside a 10 s countdown ring; a mint stripe with one shine; Boyut / Süre / Ort. hız and a
-self-drawing speed sparkline; the Kaspersky card (only on the user's click: idle → scanning → clean / threat /
-unsure, colour + words); "Bir daha gösterme", Klasörde göster, Oynat/Aç. Countdown holds while hovered, pinned
-or scanning. Never takes focus from the user's work."""
+pin (Açık kalsın) + close; a mint stripe with one shine; Boyut / Süre / Ort. hız and a self-drawing speed
+sparkline; the Kaspersky card (idle → scanning → clean / threat / unsure, colour + words; 2.0.6: risky types start
+it by themselves); "Bir daha gösterme", Klasörde göster, Oynat/Aç. 2.0.6: when it closes by itself, a 2 minute
+countdown fills a 3 px line along the bottom edge (it replaced the ring around the close button). Countdown holds
+while hovered, pinned or scanning. Never takes focus from the user's work."""
 from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ui import motion, theme
-from ui.widgets import ElideLabel, icon_pixmap
+from ui.widgets import ElideLabel, PopupFrame, icon_pixmap
 
-SECS = 10
+SECS = 120  # 2.0.6: the user asked for 2 minutes
 SCAN = {  # state: (head, detail)
-    'idle': ('Henüz taranmadı', 'Kaspersky, yoksa Windows Defender ile; yalnız sen başlatınca taranır.'),
+    'idle': ('Henüz taranmadı', 'Kaspersky, yoksa Windows Defender ile; düğmeye basınca taranır.'),
     'scanning': ('Virüs taranıyor…', 'Pencere tarama bitene dek kapanmaz.'),
     'clean': ('Tehdit bulunmadı', 'Taranan nesnelerde tehdit yok.'),
     'threat': ('Tehdit veya şüpheli nesne bulundu', 'Dosyayı açma. Tarama raporunu incele.'),
@@ -118,30 +119,6 @@ class Tile(QWidget):
                 p.drawPath(path)
 
 
-class CloseRing(QPushButton):
-    """30 px close button inside a 2 px ring that empties over SECS; dimmed while the countdown is held."""
-
-    def __init__(self):
-        super().__init__()
-        self.setObjectName('ibPush')
-        self.setFixedSize(30, 30)
-        self.setIcon(QIcon(icon_pixmap('remove', theme.C['tx2'], 14)))
-        self.setAccessibleName('Kapat')
-        self.left, self.held = float(SECS), False
-
-    def paintEvent(self, e):
-        super().paintEvent(e)
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(2, 2, 26, 26)
-        p.setPen(QPen(QColor(theme.C['track']), 2))
-        p.drawEllipse(r)
-        acc = QColor(theme.C['acc'])
-        acc.setAlphaF(0.35 if self.held else 1.0)
-        p.setPen(QPen(acc, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawArc(r, 90 * 16, int(-360 * 16 * self.left / SECS))
-
-
 class Stripe(QWidget):
     """3 px mint line; one white shine crosses it after 0.35 s."""
 
@@ -242,10 +219,11 @@ class Indet(QWidget):
         p.fillRect(QRectF(-w + (self.width() + w) * self.v, 0, w, 2), QColor(theme.C['acc']))
 
 
-class DoneWindow(QFrame):
+class DoneWindow(PopupFrame):
     moved = Signal(int, int)  # 2.0.4: dragged by the user; the caller remembers the spot
     open_file = Signal()
     reveal = Signal()
+    open_extracted = Signal()
     scan_requested = Signal()
     report = Signal()
     hide_next_changed = Signal(bool)
@@ -253,14 +231,14 @@ class DoneWindow(QFrame):
 
     def __init__(self, info: dict):
         super().__init__()
-        self.setObjectName('doneWin')
         self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
                             | Qt.WindowType.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setFixedWidth(540)
         self.pinned = self.hovered = False
         self.scan = 'idle'
-        self.auto = True      # 2.0.4: the centred window never closes by itself (present(auto_close=False))
+        self.auto = True      # closes by itself after SECS; present(auto_close=False) when the user turned it off
+        self.left = float(SECS)
         self._grab = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -302,7 +280,7 @@ class DoneWindow(QFrame):
         self.pin = icon_button('pin', 'Açık kalsın', 30, 15)
         self.pin.setCheckable(True)
         self.pin.toggled.connect(self._pin)
-        self.close_btn = CloseRing()
+        self.close_btn = icon_button('remove', 'Kapat', 30, 14)
         self.close_btn.clicked.connect(self.close_window)
         tools = QHBoxLayout()
         tools.setSpacing(2)
@@ -375,7 +353,7 @@ class DoneWindow(QFrame):
         st.addWidget(self.scan_detail)
         kl.addLayout(st, 1)
         self.scan_btn = QPushButton('Virüs tara')
-        self.scan_btn.clicked.connect(self._scan_clicked)
+        self.scan_btn.clicked.connect(self.start_scan)
         self.report_btn = QPushButton('Raporu aç')
         self.report_btn.setObjectName('dangerBtn')
         self.report_btn.clicked.connect(self.report.emit)
@@ -385,6 +363,14 @@ class DoneWindow(QFrame):
         wrap = QVBoxLayout()
         wrap.setContentsMargins(16, 12, 16, 0)
         wrap.addWidget(self.card)
+        if info.get('archive_note'):
+            note = QLabel(info['archive_note'])
+            note.setWordWrap(True)
+            note.setStyleSheet(f"color: {theme.C['amber']}; font-size: 12px; font-weight: 600; "
+                               f"padding: 7px 11px; margin-top: 8px; border-radius: 9px; "
+                               f"background: {theme.faded(theme.C['amber'], 0.12)}; "
+                               f"border: 1px solid {theme.faded(theme.C['amber'], 0.35)};")
+            wrap.addWidget(note)
         lay.addLayout(wrap)
         # footer
         ft = QHBoxLayout()
@@ -395,6 +381,11 @@ class DoneWindow(QFrame):
         self.hide_next.toggled.connect(self.hide_next_changed.emit)
         show = QPushButton('Klasörde göster')
         show.clicked.connect(self.reveal.emit)
+        self.extracted_btn = None
+        if info.get('extracted_dir'):
+            self.extracted_btn = QPushButton('Çıkarılan klasörü aç')
+            self.extracted_btn.setObjectName('smallBtn')
+            self.extracted_btn.clicked.connect(self.open_extracted.emit)
         media = info.get('media', False)
         self.play_btn = QPushButton('Oynat' if media else 'Aç')
         self.play_btn.setProperty('primary', True)
@@ -402,6 +393,8 @@ class DoneWindow(QFrame):
         self.play_btn.clicked.connect(self.open_file.emit)
         ft.addWidget(self.hide_next)
         ft.addStretch(1)
+        if self.extracted_btn is not None:
+            ft.addWidget(self.extracted_btn)
         ft.addWidget(show)
         ft.addWidget(self.play_btn)
         lay.addLayout(ft)
@@ -416,9 +409,8 @@ class DoneWindow(QFrame):
 
     def _refresh_hold(self):
         h = self.held()
-        self.close_btn.held = h
-        self.close_btn.setToolTip('Kapat' if h else f'Kapat · {int(self.close_btn.left + 0.99)} sn sonra kendiliğinden')
-        self.close_btn.update()
+        self.close_btn.setToolTip('Kapat' if h else f'Kapat · {int(self.left + 0.99)} sn sonra kendiliğinden')
+        self._update_bar()
         if h and self.isVisible() and self.auto:
             self.hold_hint.setText('Açık kalacak' if self.pinned else
                                    'Tarama bitene dek açık' if self.scan == 'scanning' else 'Duraklatıldı')
@@ -432,10 +424,27 @@ class DoneWindow(QFrame):
     def _step(self):
         if self.held():
             return
-        self.close_btn.left = max(0.0, self.close_btn.left - 0.1)
-        self.close_btn.update()
-        if self.close_btn.left <= 0:
+        self.left = max(0.0, self.left - 0.1)
+        self._update_bar()
+        if self.left <= 0:
             self.close_window()
+
+    def _update_bar(self):
+        self.update(0, self.height() - 6, self.width(), 6)
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if not self.auto:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        inner = QPainterPath()
+        inner.addRoundedRect(QRectF(self.rect()).adjusted(2, 2, -2, -2), 14, 14)
+        p.setClipPath(inner)  # the line follows the rounded bottom corners
+        acc = QColor(theme.C['acc'])
+        acc.setAlphaF(0.35 if self.held() else 1.0)
+        width = (self.width() - 4) * (1 - self.left / SECS)
+        p.fillRect(QRectF(2, self.height() - 5, width, 3), acc)
 
     def _pin(self, on):
         self.pinned = on
@@ -453,7 +462,8 @@ class DoneWindow(QFrame):
         super().leaveEvent(e)
 
     # ---- scan ----
-    def _scan_clicked(self):
+    def start_scan(self):
+        """The user's click, or 2.0.6 auto scan right after present() for risky types."""
         self.set_scan('scanning')
         self.scan_requested.emit()
 
@@ -475,7 +485,7 @@ class DoneWindow(QFrame):
         self.tile.set_scanning(state == 'scanning')
         self.indet.run(state == 'scanning')
         if state not in ('idle', 'scanning'):
-            self.close_btn.left = max(self.close_btn.left, 6.0)  # time to read the verdict
+            self.left = max(self.left, 6.0)  # time to read the verdict
             motion.rise_in([self.scan_head])
         self._refresh_hold()
 
@@ -487,9 +497,7 @@ class DoneWindow(QFrame):
     def present(self, countdown=True, auto_close=True):
         self.auto = auto_close
         self.pin.setVisible(auto_close)   # "Açık kalsın" means nothing when it never closes by itself
-        if not auto_close:
-            self.close_btn.left = 0.0    # no emptying ring: a plain close button
-            self._refresh_hold()
+        self._refresh_hold()
         self.show()
         self.tile.play()
         self.stripe.play()

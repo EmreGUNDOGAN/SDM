@@ -100,17 +100,47 @@ class RowTests(unittest.TestCase):
         row = self.adapter.database.get_download(did)
         self.assertEqual(win.name.text(), row['filename'])
         self.assertEqual(win.path.text(), str(self.root))
-        # 2.0.4 taslak C: centred, never closes by itself (the scan verdict stays), remembers where it was dragged.
+        # 2.0.4 taslak C: centred, remembers where it was dragged. 2.0.6: closes by itself after 2 minutes (setting
+        # done_auto_close, on by default) unless pinned, hovered or scanning.
         screen = QGuiApplication.primaryScreen().availableGeometry()
         self.assertLessEqual(abs(win.geometry().center().x() - screen.center().x()), 2)
-        self.assertTrue(win.held() and not win.pin.isVisibleTo(win))
-        win.close_btn.left = 0.05
+        self.assertTrue(win.auto and win.pin.isVisibleTo(win) and win._tick.isActive())
+        win.pin.setChecked(True)
+        win.left = 0.05
         win._step()
         self.assertTrue(win.isVisible())
         win.moved.emit(120, 140)
         self.assertEqual(self.rows.settings['done_position'], [120, 140])
         win.hide_next.setChecked(True)
         self.assertFalse(self.rows.settings['completion_popup'])
+
+    def test_risky_types_scan_by_themselves_and_both_new_settings_turn_off(self):
+        """2.0.6: programs/archives/documents are scanned as the window opens (auto_scan); done_auto_close off keeps
+        the old never-closing window."""
+        import sqlite3
+        from contextlib import closing
+        from types import SimpleNamespace
+        did = self.finished()
+        self.spin(lambda: self.rows.done is not None)
+        self.assertEqual(self.rows.done.scan, 'idle')  # 'file' has no risky extension: the button waits
+        self.rows.done.close_window()
+        with closing(sqlite3.connect(self.adapter.database.db_path)) as conn, conn:
+            conn.execute("UPDATE downloads SET filename='setup.zip' WHERE id=?", (did,))
+        event = SimpleNamespace(env=SimpleNamespace(download_id=did), path=str(self.root / 'setup.zip'), size=10,
+                                seconds=1)
+        scanned = []
+        with patch('ui.row_link.antivirus.scan', lambda path: scanned.append(path) or ('clean', 'Temiz.')):
+            self.rows.on_finished(event)
+            self.spin(lambda: scanned and self.rows.done.scan != 'scanning')
+            self.assertEqual(Path(scanned[0]).name, 'setup.zip')
+            self.rows.settings.update(auto_scan=False, done_auto_close=False)
+            self.rows.on_finished(event)
+            win = self.rows.done
+            self.assertEqual((win.scan, len(scanned)), ('idle', 1))
+            self.assertTrue(not win.auto and not win.pin.isVisibleTo(win) and not win._tick.isActive())
+            win.left = 0.05
+            win._step()
+            self.assertTrue(win.isVisible())
 
     def test_real_download_notification_click_opens_download_folder(self):
         from types import SimpleNamespace
@@ -168,6 +198,20 @@ class RowTests(unittest.TestCase):
         self.window.queue._picked(second, 'top')
         self.assertEqual((self.adapter.database.get_download(second)['priority'],
                           self.adapter.database.get_download(first)['priority']), (2, 1))
+
+    def test_restart_of_a_stream_download_keeps_its_page_title_name(self):
+        """2.0.9: "Sıfırdan indir" must not fall back to yt-dlp's "master [master]"."""
+        import json
+        from types import SimpleNamespace
+        row = dict(url='https://cdn.example.org/master.m3u8', filepath=str(self.root / 'Dizi 8. Bölüm.mp4'),
+                   options_json=json.dumps({'output_name': 'Dizi 8. Bölüm.mp4',
+                                            'stream': {'kind': 'hls', 'page_url': 'https://site.example.org/watch'}}))
+        media = SimpleNamespace(submit=lambda command: None)
+        link = SimpleNamespace(media=media, owner=lambda did: media, add_command=lambda command, start: sent.append(command))
+        sent = []
+        stub = SimpleNamespace(db=SimpleNamespace(get_download=lambda did: row), link=link)
+        row_link.RowLink.restart(stub, 5)
+        self.assertEqual(sent[0].file_name, 'Dizi 8. Bölüm.mp4')
 
     def test_drops_and_shortcuts(self):
         dialog = self.window.add_dialog

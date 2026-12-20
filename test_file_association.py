@@ -74,6 +74,35 @@ class RunningInstanceTests(unittest.TestCase):
         long_magnet = MAGNET + '&tr=udp%3A%2F%2Ft.example%3A1' * 120  # many trackers: well past the old 64 bytes
         self.assertEqual(self.handoff(long_magnet), ['show', long_magnet])
 
+    def test_background_start_does_not_activate_running_sdm(self):
+        with tempfile.TemporaryDirectory() as folder:
+            owner = SingleInstance(folder, '0')
+            got = []
+            owner.activated.connect(lambda: got.append('show'))
+            self.assertTrue(owner.acquire())
+            try:
+                code = ("from PySide6.QtCore import QCoreApplication; from app_instance import SingleInstance; "
+                        "import sys; app=QCoreApplication([]); other=SingleInstance(sys.argv[1],'0'); "
+                        "assert not other.acquire(activate=False); other.close()")
+                child = subprocess.Popen([sys.executable, '-c', code, folder], cwd=ROOT,
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                try:
+                    end = time.monotonic() + 5
+                    while child.poll() is None and time.monotonic() < end:
+                        self.app.processEvents()
+                        time.sleep(.01)
+                    for _ in range(20):
+                        self.app.processEvents()
+                    _, error = child.communicate(timeout=1)
+                    self.assertEqual(child.returncode, 0, error.decode(errors='replace'))
+                    self.assertEqual(got, [])
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait()
+            finally:
+                owner.close()
+
     def test_unrelated_text_is_not_opened(self):
         # The owner rejects it (no 'ok'), so the second start keeps waiting and then reports SDM as closing.
         with tempfile.TemporaryDirectory() as folder:

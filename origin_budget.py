@@ -197,9 +197,11 @@ class OriginBudget:
         with self.condition:
             state = self.states[lease.origin]
             responding = state['responding'] - {lease}
-            if not state['progressed'] or not responding:
+            if not state['progressed']:
                 return False
-            state['limit'] = min(state['limit'], len(responding))
+            # 2.0.9: short HLS fragments finish before the next one is refused, so often nothing is
+            # mid-body at a 429; halve then (8, 4, 2, 1) instead of never learning the origin's limit
+            state['limit'] = min(state['limit'], len(responding)) if responding else max(1, state['limit'] // 2)
             state['learned'] = True
             state['checked'] = self.clock()
             state['probing'] = False

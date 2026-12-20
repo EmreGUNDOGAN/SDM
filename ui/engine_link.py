@@ -53,6 +53,12 @@ def media_command(choice, folder):
         quality.update(start_s=seconds(choice['start']), end_s=seconds(choice['end']))
     if choice.get('stream_kind'):
         quality.update(stream_kind=choice['stream_kind'], page_url=choice['page_url'])
+        if choice.get('subtitle_tracks'):
+            quality.update(subtitle_tracks=tuple((t.get('url'), t.get('label', '')) for t in choice['subtitle_tracks']))
+    if choice['mode'] != 'audio' and choice.get('subtitles'):
+        quality.update(subtitles=tuple(choice['subtitles']))
+        if choice.get('separate_subtitles'):
+            quality.update(separate_subtitles=True)
     return c.AddMedia(url=choice['url'].strip(), folder=folder, queue=choice.get('queue') or 'Ana kuyruk', file_name=choice.get('name') or None, **quality)
 
 
@@ -114,6 +120,8 @@ class EngineLink(QObject):
         window.add_dialog.queued.connect(lambda choice: self.add(choice, start=False))
         window.queue.row_action.connect(self.act)
         window.torrent.row_action.connect(self.act)
+        window.queue.retry_failed.connect(lambda: self.retry_failed(torrent=False))
+        window.torrent.retry_failed.connect(lambda: self.retry_failed(torrent=True))
         from ui.curl_link import CurlLink
         self.curl = CurlLink(window.add_dialog)
         window.add_dialog.link_changed.connect(self.probe)
@@ -232,14 +240,14 @@ class EngineLink(QObject):
             self.found.emit(url, with_cover(result))
         threading.Thread(target=run, name='SDM-FormatProbe', daemon=True).start()
 
-    def probe_stream(self, url, kind, page_url, title=''):
+    def probe_stream(self, url, kind, page_url, title='', tracks=None):
         """A stream the extension found on a page: formats through its page's Referer/Origin only."""
         self.window.add_dialog.set_loading()
 
         def run():
             from stream_media import fetch_stream_formats
             try:
-                result = dict(fetch_stream_formats(url, page_url, kind, title), kind='video')
+                result = dict(fetch_stream_formats(url, page_url, kind, title, tracks), kind='video')
             except Exception:
                 result = None
             self.found.emit(url, result)
@@ -267,6 +275,25 @@ class EngineLink(QObject):
             for v in engine.snapshot():
                 if v.state == c.State.PAUSED:
                     engine.submit(c.Start(v.download_id))
+
+    def retry_failed(self, torrent=False):
+        """2.1.0 D: retry failed rows in one click; warn instead of blindly retrying expired/changed links."""
+        need_refresh = 0
+        started = 0
+        for engine in self.adapters():
+            for v in engine.snapshot():
+                if v.state != c.State.FAILED or bool(v.torrent) != bool(torrent):
+                    continue
+                if v.error in (c.ErrorCode.LINK_EXPIRED, c.ErrorCode.SOURCE_CHANGED):
+                    need_refresh += 1
+                    continue
+                if engine.submit(c.Start(v.download_id)).ok:
+                    started += 1
+        if need_refresh and self.notice:
+            self.notice('Bağlantı yenileme gerekiyor',
+                        f'{need_refresh} indirmede adres eskimiş veya değişmiş; satırdan "Bağlantıyı yenile…" seç.')
+        elif started and self.notice:
+            self.notice('Yeniden deneniyor', f'{started} hatalı indirme başlatıldı.')
 
     def summary(self):
         """Tray state, menu header and tooltip, in words (E10: colour never speaks alone)."""
@@ -327,6 +354,12 @@ class EngineLink(QObject):
                 did = event.env.download_id
                 self.speeds.pop(did, None)
                 if isinstance(event, c.Finished):
+                    avg_bps = (event.size / event.seconds) if event.seconds and event.seconds > 0 else 0.0
+                    peak_bps = max((s * 1e6 for s in self.hist.get(did, [])), default=avg_bps)
+                    try:
+                        self.adapter.database.update_download_speeds(did, avg_bps, peak_bps)
+                    except Exception:
+                        pass
                     self.note(did, 'tamamlandı', True)
                     self.finished.emit(event)
                 elif isinstance(event, c.Failed):
@@ -354,8 +387,11 @@ class EngineLink(QObject):
     def refresh(self):
         self.items = items = [item(v, self.speeds.get(v.download_id, 0.0), engine is self.media)
                               for engine in self.adapters() for v in engine.snapshot()]
+        waiting = self.media.waiting() if self.media is not None and hasattr(self.media, 'waiting') else {}
         for it in items:
             it['added'] = self._added(it['id'])
+            if it['id'] in waiting and it['state'] == 'down':  # 2.0.10: the row says why it is not moving
+                it['chip'], it['msg'] = waiting[it['id']], 'Site bekleme istedi; SDM süre dolunca kendiliğinden devam eder.'
             record = self.locked.get(it['id'])
             if record is not None:   # 2.0.5 Kara kutu: real name on screen, seconds left until deletion
                 import blackbox as bb
@@ -383,8 +419,12 @@ class EngineLink(QObject):
         free = usage.free / 1e9 if usage else 0
         self.window.queue.show_items([i for i in items if not i['torrent']], self.history, self.today[0], free,
                                      yesterday_gb=self.today[1], disk_used_frac=usage.used / usage.total if usage else None)
+        tor_items = [i for i in items if i['torrent']]
         self.window.torrent.show_items([i for i in items if i['torrent']], self.torrent_history, self.today[0], free,
                                        yesterday_gb=self.today[1], disk_used_frac=usage.used / usage.total if usage else None)
+        if hasattr(self.window.rail, 'set_badge'):
+            active_tor = sum(1 for i in tor_items if i['state'] in ('down', 'wait', 'paused'))
+            self.window.rail.set_badge('torrent', active_tor)
 
     def _disk_received(self,folder,usage):
         self.disk_running = False

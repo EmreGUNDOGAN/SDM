@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SDM 2.0.6 taslak</title>
+<style>
+:root{--bg:#0B0E0D;--card:#121715;--card2:#171D1B;--pop:#1A2220;--line:#1F2724;--line2:#2E3834;--tx:#EEF2EF;--tx2:#C2CBC6;--tx3:#8C9892;--mint:#5FC395;--mint_tx:#7DD9AE;--coral:#E8614D;--coral_tx:#F08A78;--amber:#F2B84B;--acc:#6AA8FF;--acc_tx:#8DBBFF;--page:#060807;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--tx);font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:18px;margin:0 0 4px}.sub{color:var(--tx3);font-size:13px;margin:0 0 16px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:16px}
+.tab{background:var(--card);border:1px solid var(--line2);color:var(--tx2);border-radius:999px;padding:7px 14px;font:600 13px inherit;cursor:pointer;transition:background .18s,color .18s}
+.tab:hover{color:var(--tx)}.tab[aria-selected=true]{background:var(--mint);border-color:var(--mint);color:#06110C}
+:focus{outline:none}:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.pane{display:none}.pane.on{display:block;animation:in .22s ease-out}
+@keyframes in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.note{background:#101512;border:1px solid var(--line);border-radius:10px;padding:10px 14px;color:var(--tx2);font-size:13px;margin-bottom:14px}.note b{color:var(--tx)}
+.btn{border:1px solid var(--line2);background:#18201C;color:var(--tx);border-radius:17px;padding:7px 15px;font:600 13px inherit;cursor:pointer;transition:background .15s,border-color .15s,transform .1s;display:inline-flex;gap:7px;align-items:center}
+.btn:hover{border-color:#4A5752;background:#1E2723}.btn:active{transform:scale(.97)}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:#06101F}.btn.pri:hover{background:#82B6FF}
+.btn.ghost{background:transparent}.btn[disabled]{opacity:.45;cursor:not-allowed}
+.mono{font-family:Consolas,ui-monospace,monospace}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+@media(max-width:820px){.grid2{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--line2);border-radius:14px;padding:16px;min-width:0}
+.panel h3{margin:0 0 10px;font-size:12px;letter-spacing:.1em;color:var(--tx3);text-transform:uppercase}
+/* settings row */
+.row{display:flex;gap:14px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line)}
+.row:first-of-type{border-top:0}
+.row .t{flex:1;min-width:0}.row .t b{display:block;font-size:13.5px}.row .t small{color:var(--tx3);font-size:12px}
+.sw{width:40px;height:22px;border-radius:11px;background:#2A3430;border:0;position:relative;cursor:pointer;transition:background .2s;flex:none}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#C9D2CD;transition:left .2s,background .2s}
+.sw[aria-checked=true]{background:var(--mint)}.sw[aria-checked=true]::after{left:21px;background:#06110C}
+/* corner picker */
+.screen{width:150px;height:96px;border-radius:9px;border:1.5px solid var(--line2);background:linear-gradient(160deg,#18241f,#101614);position:relative;flex:none}
+.screen::after{content:"";position:absolute;left:0;right:0;bottom:0;height:9px;background:#0b100e;border-radius:0 0 8px 8px;border-top:1px solid var(--line)}
+.corner{position:absolute;width:40px;height:22px;border-radius:6px;border:1.5px dashed #3c4943;background:transparent;cursor:pointer;transition:background .18s,border-color .18s,transform .15s;padding:0}
+.corner:hover{border-color:var(--mint);transform:scale(1.06)}
+.corner[aria-checked=true]{border-style:solid;border-color:var(--mint);background:rgba(95,195,149,.22)}
+.corner[aria-checked=true]::after{content:"";position:absolute;left:6px;top:8px;width:26px;height:3px;border-radius:2px;background:var(--mint)}
+.c-tl{left:8px;top:8px}.c-tr{right:8px;top:8px}.c-bl{left:8px;bottom:16px}.c-br{right:8px;bottom:16px}
+.cname{font-size:12px;color:var(--tx2);margin-top:6px}.cname b{color:var(--mint_tx)}
+/* desktop stage */
+.desk{position:relative;height:330px;border-radius:12px;border:1px solid var(--line2);overflow:hidden;background:radial-gradient(700px 300px at 30% 20%,#1d2b3a,#0d1218)}
+.desk .taskbar{position:absolute;left:0;right:0;bottom:0;height:30px;background:rgba(10,14,13,.92);border-top:1px solid var(--line)}
+.hud{position:absolute;width:236px;background:rgba(18,24,22,.94);border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:10px 12px 13px;display:flex;gap:10px;align-items:center;box-shadow:0 14px 40px rgba(0,0,0,.6);transition:left .35s cubic-bezier(.2,.8,.2,1),top .35s cubic-bezier(.2,.8,.2,1),opacity .25s,transform .25s;overflow:hidden}
+.hud.off{opacity:0;transform:scale(.94);pointer-events:none}
+.hud .chev{width:24px;height:24px;color:var(--acc)}
+.hud .sp{font:700 16px Consolas,monospace}.hud .sp small{font-size:11px;color:var(--tx3);font-weight:600}
+.hud .s2{font-size:11px;color:var(--tx3)}.hud .pc{margin-left:auto;font:700 13px Consolas,monospace;color:var(--tx2)}
+.hud .pb{position:absolute;left:0;bottom:0;height:3px;width:58%;background:var(--acc)}
+.idle{position:absolute;inset:auto 0 44px 0;text-align:center;color:var(--tx3);font-size:12.5px;opacity:0;transition:opacity .25s}
+.idle.on{opacity:1}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 0}
+/* segmented limit */
+.seg{display:inline-flex;background:var(--card2);border:1px solid var(--line2);border-radius:999px;padding:3px;gap:2px;flex-wrap:wrap}
+.seg button{all:unset;cursor:pointer;padding:5px 12px;border-radius:999px;font-size:12.5px;font-weight:600;color:var(--tx2);transition:background .15s,color .15s}
+.seg button:hover{color:var(--tx)}
+.seg button[aria-pressed=true]{background:var(--tx);color:var(--bg)}
+.seg button:focus-visible{outline:2px solid var(--acc)}
+.pop{margin-top:10px;background:var(--pop);border:1px solid var(--line2);border-radius:12px;padding:12px;width:290px;max-width:100%;box-shadow:0 18px 50px rgba(0,0,0,.6);display:none}
+.pop.on{display:block;animation:in .18s ease-out}
+.pop label{display:block;font-size:12.5px;font-weight:700;margin-bottom:6px}
+.inrow{display:flex;gap:8px;align-items:center}
+.num{flex:1;min-width:0;height:36px;border-radius:9px;background:#0E1311;border:1px solid var(--line2);color:var(--tx);padding:0 10px;font:14px Consolas,monospace}
+.num:focus{border-color:var(--acc)}.num.bad{border-color:var(--coral)}
+.unit{font-size:12.5px;color:var(--tx3)}
+.err{color:var(--coral_tx);font-size:12px;margin-top:6px;min-height:16px}
+.hint{color:var(--tx3);font-size:12px;margin-top:2px}
+.menu{background:var(--pop);border:1px solid var(--line2);border-radius:10px;padding:5px;width:220px;font-size:13px}
+.menu div{padding:6px 10px;border-radius:6px;display:flex;justify-content:space-between}
+.menu div.on{background:rgba(106,168,255,.14)}.menu div.on::before{content:"●";color:var(--acc);margin-right:8px;font-size:10px}
+.menu div span{color:var(--tx3);font-size:12px}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+/* update card */
+.chip{font:700 10.5px inherit;letter-spacing:.08em;border-radius:999px;padding:3px 9px;border:1px solid}
+.chip.open{color:var(--tx2);border-color:var(--line2)}
+.chip.priv{color:var(--mint_tx);border-color:rgba(95,195,149,.5);background:rgba(95,195,149,.08)}
+.chip.bad{color:var(--coral_tx);border-color:rgba(232,97,77,.5);background:rgba(232,97,77,.08)}
+.keyrow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.keyrow .num{font-size:13px;min-width:180px}
+.state{font-size:12.5px;color:var(--tx2);margin-top:8px}
+.prog{height:6px;border-radius:3px;background:#232B28;margin-top:10px;overflow:hidden}
+.prog i{display:block;height:100%;width:62%;background:var(--acc);border-radius:3px;transition:width .4s}
+.steps{display:flex;gap:6px;font-size:11.5px;color:var(--tx3);margin-top:6px;flex-wrap:wrap}.steps b{color:var(--acc_tx)}
+/* done window */
+.stage{position:relative;border-radius:12px;border:1px solid var(--line2);overflow:hidden;background:#202020;display:flex;align-items:center;justify-content:center;padding:28px 12px}
+.win{width:440px;max-width:100%;background:var(--pop);border:2px solid var(--mint);border-radius:16px;box-shadow:0 30px 80px rgba(0,0,0,.7)}
+.win.broken{border-radius:0 0 16px 16px;position:relative}
+.win.broken::before,.win.broken::after{content:"";position:absolute;top:-2px;width:18px;height:18px;background:var(--pop);border-top:2px solid #e9ecea}
+.win.broken::before{left:-2px;border-left:2px solid #e9ecea}.win.broken::after{right:-2px;border-right:2px solid #e9ecea}
+.wh{display:flex;gap:12px;align-items:center;padding:16px 14px 12px 16px}
+.tile{width:46px;height:46px;border-radius:11px;display:grid;place-items:center;flex:none;background:rgba(95,195,149,.13);border:1px solid rgba(95,195,149,.45);color:var(--mint_tx);font:700 11px Consolas,monospace}
+.cap{font:700 11px inherit;letter-spacing:.1em;color:var(--mint_tx)}
+.nm{font-size:15px;font-weight:700;word-break:break-all}.pth{font:12px Consolas,monospace;color:var(--tx3)}
+.x{margin-left:auto;align-self:flex-start;background:none;border:1px solid transparent;color:var(--tx3);width:30px;height:30px;border-radius:9px;cursor:pointer;display:grid;place-items:center;transition:background .15s,color .15s,border-color .15s;flex:none;position:relative}
+.x:hover{background:var(--card2);border-color:var(--line2);color:var(--tx)}.x svg{width:14px;height:14px}
+.x.ringbad::after{content:"";position:absolute;inset:2px;border-radius:50%;border:2px solid transparent;border-bottom-color:#3a4540;border-left-color:#3a4540;border-right-color:#3a4540}
+.stripe{height:3px;background:var(--mint)}
+.facts{display:flex;font-size:11px;color:var(--tx3);letter-spacing:.08em}
+.facts div{flex:1;padding:10px 16px;border-right:1px solid var(--line)}.facts div:last-child{border:0}
+.facts b{display:block;font:700 14px Consolas,monospace;color:var(--tx);letter-spacing:0;margin-top:2px}
+.ft{display:flex;gap:8px;justify-content:flex-end;padding:12px 16px 16px;border-top:1px solid var(--line)}
+.lbl{font-size:12px;color:var(--tx3);margin:0 0 8px;text-align:center}
+.shot{display:block;width:100%;max-width:675px;height:auto}
+.clip{position:relative;border-radius:16px;overflow:hidden;max-width:675px;width:100%;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+.cbar{position:absolute;left:2px;right:2px;bottom:2px;height:3px;border-radius:0 0 14px 14px;overflow:hidden}
+.cbar i{display:block;height:100%;width:0;background:var(--acc);transition:width .1s linear}
+.stage .shot{border-radius:0}
+.fam{display:flex;gap:22px;flex-wrap:wrap;align-items:flex-end}
+.fam figure{margin:0;text-align:center}.fam img{width:88px;height:88px;display:block}
+.fam figcaption{font-size:12px;color:var(--tx3);margin-top:6px}.fam .now{padding-left:22px;border-left:1px dashed var(--line2)}
+.opts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media(max-width:820px){.opts{grid-template-columns:1fr}}
+.opt-card{transition:border-color .2s,transform .2s;cursor:pointer}.opt-card:hover{border-color:var(--mint);transform:translateY(-2px)}
+.ico{width:160px;height:160px;display:block;margin:6px auto 10px;filter:drop-shadow(0 10px 24px rgba(0,0,0,.5))}
+.sizes{display:flex;gap:28px;flex-wrap:wrap}.sizes div{display:flex;gap:14px;align-items:center}.sizes b{color:var(--tx3);font-size:12px;width:12px}
+.taskbar-demo{margin-top:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#0b0f0d;border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+.tb{width:40px;height:40px;border-radius:6px;display:grid;place-items:center;transition:background .15s}.tb:hover{background:rgba(255,255,255,.07)}
+.tb svg,.tb img{width:24px;height:24px}.tb.on{background:rgba(255,255,255,.06);box-shadow:inset 0 -2px 0 var(--acc)}
+.tbhint{font-size:12px;color:var(--tx3);margin-left:8px}.seg.mini{margin:0}
+.lockup{display:flex;align-items:center;gap:16px}.lockup svg{width:72px;height:72px;flex:none}
+.wm{font:600 26px "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.2px}.wm span{font-weight:400;opacity:.75}
+.fam-name{font:700 11px "Segoe UI",sans-serif;letter-spacing:.32em;color:var(--mint_tx)}.wm2{font:600 24px "Segoe UI Variable Display","Segoe UI",sans-serif}
+.logo-dark{background:#0e1311}.logo-dark .wm,.logo-dark .wm2{color:#EEF2EF}
+.logo-light{background:#F4F7F5;border-color:#D9E1DC}.logo-light h3{color:#5b6660}.logo-light .wm,.logo-light .wm2{color:#111513}.logo-light .fam-name{color:#1f8a5b}
+.railmock{background:#111614;border:1px solid var(--line);border-radius:12px;padding:14px;width:92px;display:flex;flex-direction:column;align-items:center;gap:12px}
+.railmock svg{width:48px;height:48px}.rm-items{display:flex;flex-direction:column;gap:10px}.rm-items i{display:block;width:44px;height:30px;border-radius:9px;background:#1a211e}
+.wizard{display:flex;border:1px solid var(--line2);border-radius:10px;overflow:hidden;min-height:200px;background:#F4F7F5;color:#111513}
+.wz-side{width:150px;background:#1A201D;color:#EEF2EF;padding:18px 14px;display:flex;flex-direction:column;gap:8px}
+.wz-side svg{width:56px;height:56px}.wz-t{font:600 18px "Segoe UI",sans-serif;line-height:1.15}
+.wz-main{padding:18px;flex:1;min-width:0}.wz-main p{font-size:13px;color:#4c5751}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>SDM 2.0.6 — taslak</h1>
+<p class="sub">Dört sekme. Her sekmedeki düğmelere basarak davranışı deneyebilirsin.</p>
+<div class="tabs" role="tablist">
+  <button class="tab" role="tab" aria-selected="true" data-p="p1">1 · Masaüstü HUD konumu</button>
+  <button class="tab" role="tab" aria-selected="false" data-p="p2">2 · Hız sınırı: Özel</button>
+  <button class="tab" role="tab" aria-selected="false" data-p="p3">3 · Güncelleme anahtarı</button>
+  <button class="tab" role="tab" aria-selected="false" data-p="p4">4 · Teslim penceresi</button>
+  <button class="tab" role="tab" aria-selected="false" data-p="p5">5 · Simge</button>
+  <button class="tab" role="tab" aria-selected="false" data-p="p6">6 · Logo</button>
+</div>
+
+<!-- 1 HUD -->
+<section class="pane on" id="p1">
+  <div class="note"><b>Yeni:</b> HUD yalnız süren bir indirme (indiriliyor, bekliyor ya da duraklatılmış) varken görünür; hepsi bitince yumuşakça kaybolur. Yeri dört köşeden biri, varsayılan <b>sağ alt</b>. Elle sürükleyip bırakırsan o nokta hatırlanır; köşe seçince yine köşeye oturur.</div>
+  <div class="grid2">
+    <div class="panel">
+      <h3>Ayarlar › Genel</h3>
+      <div class="row"><div class="t"><b>Masaüstü HUD</b><small>Hızı ve kalan süreyi ekranın köşesinde küçük bir kartta gösterir. Yalnız indirme sürerken görünür.</small></div><button class="sw" role="switch" aria-checked="true" id="hudsw" aria-label="Masaüstü HUD"></button></div>
+      <div class="row" id="posrow"><div class="t"><b>HUD konumu</b><small>Köşeye tıkla. Sürükleyip bırakırsan o yer hatırlanır.</small>
+        <div class="cname">Seçili: <b id="cn">Sağ alt</b></div></div>
+        <div class="screen" role="radiogroup" aria-label="HUD konumu">
+          <button class="corner c-tl" role="radio" aria-checked="false" data-c="tl" aria-label="Sol üst"></button>
+          <button class="corner c-tr" role="radio" aria-checked="false" data-c="tr" aria-label="Sağ üst"></button>
+          <button class="corner c-bl" role="radio" aria-checked="false" data-c="bl" aria-label="Sol alt"></button>
+          <button class="corner c-br" role="radio" aria-checked="true" data-c="br" aria-label="Sağ alt"></button>
+        </div></div>
+      <div class="row"><div class="t"><b>HUD yazı boyutu</b><small>Uzaktan okumak için büyütülebilir. (Değişmedi)</small></div></div>
+    </div>
+    <div class="panel">
+      <h3>Masaüstü</h3>
+      <div class="desk" id="desk">
+        <div class="hud" id="hud"><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7l6 5 6-5"/><path d="M6 13l6 5 6-5"/></svg><div><div class="sp">15,4 <small>MB/sn</small></div><div class="s2">1 indiriliyor · 0:42 kaldı</div></div><div class="pc">%58</div><div class="pb"></div></div>
+        <div class="idle" id="idle">İndirme yok — HUD gizli</div>
+        <div class="taskbar"></div>
+      </div>
+      <div class="toolbar"><button class="btn pri" id="dl">İndirme var</button><button class="btn" id="nodl">İndirmeler bitti</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- 2 limit -->
+<section class="pane" id="p2">
+  <div class="note"><b>Yeni:</b> Her yerde aynı seçenekler, her birinde birim yazılı: Sınırsız · 10 MB/sn · 5 MB/sn · 2 MB/sn ve <b>Özel</b> (eskiden yalnız sonuncusunda "MB/sn" yazdığı için 10 ve 5 sınır gibi görünmüyordu). Özel'e basınca küçük kutuya kendi değerini yazarsın (0,5 – 1000 MB/sn, virgüllü olabilir). Son yazdığın değer hatırlanır ve düğmede "Özel · 3,5" diye görünür.</div>
+  <div class="grid2">
+    <div class="panel">
+      <h3>Üst çubuk ve Ayarlar › Hız sınırı</h3>
+      <div class="seg" id="lim" aria-label="Hız sınırı">
+        <button aria-pressed="true">Sınırsız</button><button aria-pressed="false">10 MB/sn</button><button aria-pressed="false">5 MB/sn</button><button aria-pressed="false">2 MB/sn</button><button aria-pressed="false" id="cust">Özel…</button>
+      </div>
+      <div class="pop" id="pop" role="dialog" aria-label="Özel hız sınırı">
+        <label for="lv">Özel hız sınırı</label>
+        <div class="inrow"><input class="num" id="lv" inputmode="decimal" value="3,5" aria-describedby="lerr"><span class="unit">MB/sn</span><button class="btn pri" id="lok">Uygula</button></div>
+        <div class="err" id="lerr" aria-live="polite"></div>
+        <div class="hint">Bütün indirmelerin toplamı. Enter uygular, Esc kapatır.</div>
+      </div>
+    </div>
+    <div class="panel">
+      <h3>Tepsi ve satır menüsü › İndirme hızı</h3>
+      <div class="menu" id="menu">
+        <div class="on">Sınırsız</div><div>10 MB/sn</div><div>5 MB/sn</div><div>2 MB/sn</div><hr><div>Özel… <span id="mcust">son: 3,5 MB/sn</span></div>
+      </div>
+      <p class="hint" style="margin-top:10px">Kuyruk penceresindeki "Kuyruk hız sınırı" da aynı seçenekleri alır.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 3 key -->
+<section class="pane" id="p3">
+  <div class="note"><b>Yeni:</b> Ayarlar › Güncelleme bölümüne anahtar alanı gelir (HUD 1.1.0 ile aynı). Vault ve HUD'da kullandığın anahtar burada da çalışır. Anahtar bilgisayarda şifreli saklanır, ekranda bir daha gösterilmez.</div>
+  <div class="seg" id="ks" style="margin-bottom:12px"><button aria-pressed="true" data-k="none">Anahtar yok</button><button aria-pressed="false" data-k="priv">Anahtar geçerli</button><button aria-pressed="false" data-k="dl">İndiriliyor</button><button aria-pressed="false" data-k="bad">Anahtar geçersiz</button></div>
+  <div class="panel" style="max-width:640px">
+    <h3>Ayarlar › Güncelleme</h3>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><b style="font-size:14px">Güncelleme</b><span class="chip open" id="chip">AÇIK DEPO</span></div>
+    <div class="state" id="ust">Son denetim: bu oturumda yok</div>
+    <div id="progwrap" hidden><div class="prog"><i></i></div><div class="steps"><b>İndir</b>›<span>Doğrula</span>›<span>Kapat ve kur</span>›<span>Yeniden aç</span></div></div>
+    <div class="keyrow"><button class="btn" id="chk">Güncellemeyi denetle</button><button class="btn pri" id="inst" hidden>İndir ve kur</button><button class="btn" id="cnc" hidden>İptal</button></div>
+    <div class="row" style="margin-top:12px;border-top:1px solid var(--line)"><div class="t"><b>Güncelleme anahtarı</b><small id="khelp">Anahtar yoksa güncellemeler eski herkese açık depodan gelir; sonraki sürümler yalnız anahtarla görünür.</small>
+      <div class="keyrow"><input class="num" type="password" id="kin" placeholder="Anahtarı yapıştır" aria-label="Güncelleme anahtarı"><button class="btn ghost" id="show">Göster</button><button class="btn" id="tst">Sına</button><button class="btn ghost" id="rm" hidden>Kaldır</button></div>
+      <div class="state" id="kst"></div></div></div>
+  </div>
+</section>
+
+<!-- 4 done -->
+<section class="pane" id="p4">
+  <div class="note"><b>Tasarım aynen kalır.</b> Aşağıdaki iki görüntü SDM'nin kendi çizdiği gerçek penceredir. Yalnız şunlar değişir: (1) üst köşelerin dışındaki beyaz parçalar gider, (2) çarpının etrafındaki yarım halka gider, (3) <b>yeni:</b> pencere 2 dakika sonra kendiliğinden kapanır; kalan süre en altta soldan sağa dolan ince bir çizgiyle gösterilir. Fare pencerenin üstündeyken, tarama sürerken ya da <b>iğne</b> (Açık kalsın) basılıyken çizgi durur. Ayarlar'dan kapatılabilir.</div>
+  <div class="grid2">
+    <div><p class="lbl">Şimdi (2.0.5)</p><div class="stage"><img class="shot" src="2.0.6/done_before.png" alt="2.0.5 teslim penceresi: üst köşelerde beyaz parçalar, çarpıda yarım halka"></div></div>
+    <div><p class="lbl">2.0.6</p><div class="stage"><div class="clip" id="dwin"><img class="shot" src="2.0.6/done_after.png" alt="2.0.6 teslim penceresi: köşeler temiz, düz çarpı, iğne düğmesi"><div class="cbar"><i id="cbar"></i></div></div></div>
+      <div class="toolbar"><button class="btn" id="cplay">Sayacı oynat (gösterim için 10 sn)</button><button class="btn" id="chold">Fare üstünde (durdur)</button></div></div>
+  </div>
+  <div class="panel" style="max-width:720px;margin-top:16px">
+    <h3>Ayarlar › Bildirimler</h3>
+    <div class="row"><div class="t"><b>Teslim penceresi kendiliğinden kapansın</b><small>2 dakika sonra kapanır; kalan süre pencerenin altındaki çizgide görünür. Fare üstündeyken, tarama sürerken ya da "Açık kalsın" basılıyken beklemez.</small></div><button class="sw" role="switch" aria-checked="true" aria-label="Teslim penceresi kendiliğinden kapansın" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button></div>
+    <div class="row"><div class="t"><b>Bitince virüs taraması</b><small>Program, arşiv ve belgeler bitince Kaspersky, yoksa Windows Defender ile kendiliğinden taranır. Video, müzik ve resimler için teslim penceresindeki "Virüs tara" düğmesine basarsın. Tamamlanma penceresi kapalıysa tarama yapılmaz.</small></div><button class="sw" role="switch" aria-checked="true" aria-label="Bitince virüs taraması" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')"></button></div>
+  </div>
+</section>
+<!-- 5 icon -->
+<section class="pane" id="p5">
+  <div class="note"><b>Stenwick ailesinin dili:</b> koyu yuvarlak kare zemin, kalın yuvarlak uçlu nane yeşili çizgiler, sağ üstte mercan rengi nokta. SDM'nin bugünkü simgesi (en sağda) bu dilden ayrı düşüyor: köşeli zemin, mavi ok, nokta yok. Üç seçenek aşağıda; hepsi aynı dilde, SDM'nin imzası olan <b>çift aşağı ok</b> korunuyor.</div>
+  <div class="panel" style="margin-bottom:16px">
+    <h3>Aile — bugün</h3>
+    <div class="fam">
+      <figure><img src="2.0.6/fam-hud.png" alt="Stenwick HUD simgesi"><figcaption>HUD</figcaption></figure>
+      <figure><img src="2.0.6/fam-vault.png" alt="Stenwick Vault simgesi"><figcaption>Vault</figcaption></figure>
+      <figure><img src="2.0.6/fam-alerts.png" alt="Stenwick Alerts simgesi"><figcaption>Alerts</figcaption></figure>
+      <figure class="now"><img src="2.0.6/fam-sdm-now.png" alt="SDM'nin bugünkü simgesi"><figcaption>SDM bugün</figcaption></figure>
+    </div>
+  </div>
+  <div class="opts">
+    <div class="panel opt-card" data-opt="A">
+      <h3>A · Vizör + çift ok</h3>
+      <svg class="ico" viewBox="0 0 256 256" role="img" aria-label="Seçenek A"><use href="#icA"/></svg>
+      <p class="hint">HUD'un vizör köşeleri, içinde açık renk çift ok. Aileye en yakın; HUD'a fazla benzeyebilir.</p>
+    </div>
+    <div class="panel opt-card" data-opt="B">
+      <h3>B · Büyük çift ok</h3>
+      <svg class="ico" viewBox="0 0 256 256" role="img" aria-label="Seçenek B"><use href="#icB"/></svg>
+      <p class="hint">Vault ve Alerts gibi tek büyük işaret: nane yeşili çift ok, mercan nokta. Küçük boyda en okunaklı.</p>
+    </div>
+    <div class="panel opt-card" data-opt="C">
+      <h3>C · Ok ve teslim kutusu</h3>
+      <svg class="ico" viewBox="0 0 256 256" role="img" aria-label="Seçenek C"><use href="#icC"/></svg>
+      <p class="hint">Aşağı inen ok bir tepsiye düşer: "indirildi, teslim edildi". Teslim penceresiyle aynı fikir.</p>
+    </div>
+  </div>
+  <div class="panel" style="margin-top:16px">
+    <h3>Küçük boyda (görev çubuğu 32 · tepsi 16 piksel)</h3>
+    <div class="sizes">
+      <div><b>A</b><svg width="64" height="64" viewBox="0 0 256 256"><use href="#icA"/></svg><svg width="32" height="32" viewBox="0 0 256 256"><use href="#icA"/></svg><svg width="16" height="16" viewBox="0 0 256 256"><use href="#icA16"/></svg></div>
+      <div><b>B</b><svg width="64" height="64" viewBox="0 0 256 256"><use href="#icB"/></svg><svg width="32" height="32" viewBox="0 0 256 256"><use href="#icB"/></svg><svg width="16" height="16" viewBox="0 0 256 256"><use href="#icB"/></svg></div>
+      <div><b>C</b><svg width="64" height="64" viewBox="0 0 256 256"><use href="#icC"/></svg><svg width="32" height="32" viewBox="0 0 256 256"><use href="#icC"/></svg><svg width="16" height="16" viewBox="0 0 256 256"><use href="#icC16"/></svg></div>
+    </div>
+    <p class="hint">A ve C 16 pikselde sadeleşir (köşeler / tepsi kalınlaşır); B olduğu gibi küçülür.</p>
+    <div class="taskbar-demo">
+      <span class="tb"><svg viewBox="0 0 256 256"><use href="#fHud"/></svg></span>
+      <span class="tb"><img src="2.0.6/fam-vault.png" alt=""></span>
+      <span class="tb"><img src="2.0.6/fam-alerts.png" alt=""></span>
+      <span class="tb on" id="tbSdm"><svg viewBox="0 0 256 256"><use id="tbUse" href="#icB"/></svg></span>
+      <span class="tbhint">Görev çubuğunda aile yan yana (SDM: <b id="tbName">B</b>) —</span>
+      <span class="seg mini" id="tbPick"><button aria-pressed="false" data-o="A">A</button><button aria-pressed="true" data-o="B">B</button><button aria-pressed="false" data-o="C">C</button></span>
+    </div>
+  </div>
+</section>
+
+<!-- 6 logo -->
+<section class="pane" id="p6">
+  <div class="note"><b>Logo:</b> simge + yazı, Alerts'teki gibi "Stenwick" ailesi adıyla. Program içinde kenar çubuğunun üstünde, kurulum sihirbazında ve sürüm sayfasında kullanılır. Aşağıda seçtiğin simgeyle gösteriliyor.</div>
+  <div class="seg" id="lgPick" style="margin-bottom:12px"><button aria-pressed="false" data-o="A">A</button><button aria-pressed="true" data-o="B">B</button><button aria-pressed="false" data-o="C">C</button></div>
+  <div class="grid2">
+    <div class="panel logo-dark">
+      <h3>Koyu zemin</h3>
+      <div class="lockup"><svg viewBox="0 0 256 256"><use class="lgUse" href="#icB"/></svg><div><div class="wm">Stenwick <span>Download Manager</span></div></div></div>
+      <div class="lockup stack" style="margin-top:22px"><svg viewBox="0 0 256 256"><use class="lgUse" href="#icB"/></svg><div><div class="fam-name">STENWICK</div><div class="wm2">Download Manager</div></div></div>
+    </div>
+    <div class="panel logo-light">
+      <h3>Açık zemin</h3>
+      <div class="lockup"><svg viewBox="0 0 256 256"><use class="lgUse" href="#icB"/></svg><div><div class="wm">Stenwick <span>Download Manager</span></div></div></div>
+      <div class="lockup stack" style="margin-top:22px"><svg viewBox="0 0 256 256"><use class="lgUse" href="#icB"/></svg><div><div class="fam-name">STENWICK</div><div class="wm2">Download Manager</div></div></div>
+    </div>
+  </div>
+  <div class="panel" style="margin-top:16px">
+    <h3>Programda (kenar çubuğu üstü) ve kurulum sihirbazında</h3>
+    <div class="grid2">
+      <div class="railmock"><svg viewBox="0 0 256 256"><use class="lgUse" href="#icB"/></svg><div class="rm-items"><i></i><i></i><i></i><i></i></div></div>
+      <div class="wizard"><div class="wz-side"><svg viewBox="0 0 256 256"><use class="lgUse" href="#icB"/></svg><div class="fam-name">STENWICK</div><div class="wz-t">Download<br>Manager</div></div><div class="wz-main"><b>Stenwick Download Manager 2.0.x kurulumu</b><p>Kurulum programı bilgisayarına SDM'yi kuracak.</p><span class="btn pri" style="pointer-events:none">İleri</span></div></div>
+    </div>
+  </div>
+</section>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="tile" viewBox="0 0 256 256"><rect width="256" height="256" rx="56" fill="#1A201D"/></symbol>
+    <symbol id="icA" viewBox="0 0 256 256"><use href="#tile"/>
+      <g fill="none" stroke="#5FC395" stroke-width="16" stroke-linecap="round"><path d="M40 86V40H86"/><path d="M216 170V216H170"/><path d="M86 216H40V170"/><path d="M216 120V86"/></g>
+      <g fill="none" stroke="#E4EAE6" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"><path d="M84 88L128 126L172 88"/><path d="M84 138L128 176L172 138"/></g>
+      <circle cx="194" cy="62" r="16" fill="#E8614D"/></symbol>
+    <symbol id="icA16" viewBox="0 0 256 256"><use href="#tile"/>
+      <g fill="none" stroke="#E4EAE6" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"><path d="M70 84L128 132L186 84"/><path d="M70 144L128 192L186 144"/></g>
+      <circle cx="200" cy="56" r="26" fill="#E8614D"/></symbol>
+    <symbol id="icB" viewBox="0 0 256 256"><use href="#tile"/>
+      <g fill="none" stroke="#5FC395" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"><path d="M66 76L128 128L190 76"/><path d="M66 140L128 192L190 140"/></g>
+      <circle cx="204" cy="52" r="20" fill="#E8614D"/></symbol>
+    <symbol id="icC" viewBox="0 0 256 256"><use href="#tile"/>
+      <path d="M60 150V180Q60 200 80 200H176Q196 200 196 180V150" fill="none" stroke="#5FC395" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
+      <g fill="none" stroke="#E4EAE6" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"><path d="M128 52V150"/><path d="M90 114L128 152L166 114"/></g>
+      <circle cx="198" cy="62" r="16" fill="#E8614D"/></symbol>
+    <symbol id="icC16" viewBox="0 0 256 256"><use href="#tile"/>
+      <path d="M52 148V182Q52 206 76 206H180Q204 206 204 182V148" fill="none" stroke="#5FC395" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>
+      <g fill="none" stroke="#E4EAE6" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"><path d="M128 44V146"/><path d="M84 108L128 152L172 108"/></g></symbol>
+    <symbol id="fHud" viewBox="0 0 256 256"><rect width="256" height="256" rx="56" fill="#1A201D"/>
+      <g fill="none" stroke="#5FC395" stroke-width="16" stroke-linecap="round"><path d="M40 86V40H86"/><path d="M170 40H216V86"/><path d="M216 170V216H170"/><path d="M86 216H40V170"/></g>
+      <g transform="translate(70 66) scale(.48)"><path fill="#E4EAE6" d="M164 36H96C56 36 32 60 32 96C32 128 56 148 96 148H144C162 148 172 156 172 170C172 184 160 192 144 192H52V224H144C182 224 208 202 208 170C208 138 184 116 144 116H96C76 116 68 108 68 96C68 80 78 72 96 72H164Z"/></g>
+      <circle cx="188" cy="68" r="14" fill="#E8614D"/></symbol>
+  </defs>
+</svg>
+</div>
+<script>
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.setAttribute('aria-selected',x===t));document.querySelectorAll('.pane').forEach(p=>p.classList.toggle('on',p.id===t.dataset.p))});
+// 1
+const names={tl:'Sol üst',tr:'Sağ üst',bl:'Sol alt',br:'Sağ alt'},desk=document.getElementById('desk'),hud=document.getElementById('hud');
+let corner='br',active=true;
+function place(){const W=desk.clientWidth,H=desk.clientHeight-30,w=hud.offsetWidth,h=hud.offsetHeight,m=14;hud.style.left=(corner[1]==='l'?m:W-w-m)+'px';hud.style.top=(corner[0]==='t'?m:H-h-m)+'px'}
+document.querySelectorAll('.corner').forEach(b=>b.onclick=()=>{corner=b.dataset.c;document.querySelectorAll('.corner').forEach(x=>x.setAttribute('aria-checked',x===b));document.getElementById('cn').textContent=names[corner];place()});
+function vis(){const on=active&&document.getElementById('hudsw').getAttribute('aria-checked')==='true';hud.classList.toggle('off',!on);document.getElementById('idle').classList.toggle('on',!on)}
+document.getElementById('dl').onclick=()=>{active=true;vis()};document.getElementById('nodl').onclick=()=>{active=false;vis()};
+document.getElementById('hudsw').onclick=e=>{const s=e.currentTarget;s.setAttribute('aria-checked',s.getAttribute('aria-checked')!=='true');document.getElementById('posrow').style.opacity=s.getAttribute('aria-checked')==='true'?1:.45;vis()};
+addEventListener('resize',place);setTimeout(place,30);
+// 2
+const segb=[...document.querySelectorAll('#lim button')],pop=document.getElementById('pop'),lv=document.getElementById('lv'),lerr=document.getElementById('lerr'),cust=document.getElementById('cust');
+function press(b){segb.forEach(x=>x.setAttribute('aria-pressed',x===b))}
+segb.forEach(b=>b.onclick=()=>{if(b===cust){pop.classList.add('on');lv.focus();lv.select()}else{press(b);pop.classList.remove('on')}});
+function apply(){const v=parseFloat(lv.value.replace(',','.'));if(!(v>=0.5&&v<=1000)||/[^0-9,.\s]/.test(lv.value)){lv.classList.add('bad');lerr.textContent='0,5 ile 1000 arasında bir sayı yaz.';return}lv.classList.remove('bad');lerr.textContent='';const t=String(v).replace('.',',');cust.textContent='Özel · '+t;document.getElementById('mcust').textContent='son: '+t+' MB/sn';press(cust);pop.classList.remove('on')}
+document.getElementById('lok').onclick=apply;lv.onkeydown=e=>{if(e.key==='Enter')apply();if(e.key==='Escape')pop.classList.remove('on')};lv.oninput=()=>{lv.classList.remove('bad');lerr.textContent=''};
+// 3
+const $=id=>document.getElementById(id);
+function ks(k){document.querySelectorAll('#ks button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.k===k));
+ const chip=$('chip');chip.className='chip '+(k==='none'?'open':k==='bad'?'bad':'priv');chip.textContent=k==='none'?'AÇIK DEPO':k==='bad'?'ANAHTAR GEÇERSİZ':'GİZLİ DEPO';
+ $('rm').hidden=k==='none';$('khelp').hidden=k!=='none';
+ $('kst').innerHTML=k==='priv'||k==='dl'?'Anahtar geçerli · <b>341 gün</b> kaldı':k==='bad'?'<span style="color:var(--coral_tx)">Gizli sürüm deposu okunamadı. Anahtarı kontrol et ya da yenisini yapıştır.</span>':'';
+ $('ust').textContent=k==='priv'?'Yeni sürüm var: 2.0.7':k==='dl'?'İndiriliyor · 26,4 / 42,6 MB':k==='bad'?'Güncelleme denetlenemedi.':'Son denetim: bu oturumda yok';
+ $('inst').hidden=k!=='priv';$('chk').hidden=k==='priv'||k==='dl';$('cnc').hidden=k!=='dl';$('progwrap').hidden=k!=='dl';$('kin').disabled=k==='dl'}
+document.querySelectorAll('#ks button').forEach(b=>b.onclick=()=>ks(b.dataset.k));
+$('show').onclick=()=>{const p=$('kin').type==='password';$('kin').type=p?'text':'password';$('show').textContent=p?'Gizle':'Göster'};
+$('tst').onclick=()=>{$('kin').value='';ks('priv')};$('rm').onclick=()=>ks('none');$('inst').onclick=()=>ks('dl');$('cnc').onclick=()=>ks('priv');
+// 4
+let cv=0,ch=false,ct=null;const cb=document.getElementById('cbar'),chold=document.getElementById('chold');
+document.getElementById('cplay').onclick=()=>{cv=0;cb.style.width='0';clearInterval(ct);ct=setInterval(()=>{if(ch)return;cv+=1;cb.style.width=cv+'%';if(cv>=100){clearInterval(ct);const d=document.getElementById('dwin');d.style.transition='opacity .3s';d.style.opacity=0;setTimeout(()=>{d.style.opacity=1;cb.style.width='0'},1200)}},100)};
+chold.onclick=()=>{ch=!ch;chold.textContent=ch?'Fare çekildi (devam)':'Fare üstünde (durdur)';cb.style.opacity=ch?.4:1};
+// 5-6
+function pickIcon(o){document.querySelectorAll('#tbPick button,#lgPick button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.o===o));
+ document.getElementById('tbUse').setAttribute('href','#ic'+o);document.getElementById('tbName').textContent=o;
+ document.querySelectorAll('.lgUse').forEach(u=>u.setAttribute('href','#ic'+o))}
+document.querySelectorAll('#tbPick button,#lgPick button').forEach(b=>b.onclick=()=>pickIcon(b.dataset.o));
+document.querySelectorAll('.opt-card').forEach(c=>c.onclick=()=>pickIcon(c.dataset.opt));
+</script>
+</body>
+</html>

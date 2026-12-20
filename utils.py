@@ -34,6 +34,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "browser_capture": True,
     "auto_open_details": True,
     "completion_popup": True,
+    "done_auto_close": True,
+    "auto_scan": True,
     "excluded_sites": ['canva.com'],
     "capture_extensions": [],
     "excluded_extensions": [],
@@ -59,10 +61,15 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "extract_dir": '',
     "mini_hud": False,
     "hud_position": [],
+    "hud_corner": "br",
     "done_position": [],
     "hud_text_size": "normal",
     "duplicate_warning": True,
     "preserve_server_date": False,
+    "prevent_sleep": True,
+    "quick_browser_video": False,
+    "default_video_quality": "best",
+    "separate_subtitles": False,
     "sponsorblock_mode": "off",
     "embed_chapters": True,
     "torrent_port": 0,
@@ -103,9 +110,12 @@ def normalize_download_settings(data):
         raise ValueError('Geçersiz tamamlanma sesi.')
     if 'qt_look' in result and result['qt_look'] not in ('dark', 'light', 'system'):
         raise ValueError('Geçersiz Qt görünüm ayarı.')
-    for key in ('animations', 'welcome_done', 'completion_sound', 'verify_after_download'):
+    for key in ('animations', 'welcome_done', 'completion_sound', 'verify_after_download',
+                'prevent_sleep', 'quick_browser_video', 'separate_subtitles'):
         if key in result and type(result[key]) is not bool:
             raise ValueError('Geçersiz Qt tercih ayarı.')
+    if 'default_video_quality' in result and result['default_video_quality'] not in ('best', '1080', '720'):
+        raise ValueError('Geçersiz varsayılan video kalitesi.')
     if 'auto_extract' in result and type(result['auto_extract']) is not bool:
         raise ValueError('Geçersiz otomatik arşiv ayarı.')
     if 'extract_dir' in result and (not isinstance(result['extract_dir'], str) or '\0' in result['extract_dir']):

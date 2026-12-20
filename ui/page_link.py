@@ -29,7 +29,9 @@ class PageLink(QObject):
         self.peak = 0.0
         self.db = link.adapter.database
         from ui.scan_link import ScanLink
-        self.scan_link = ScanLink(window)
+        self.scan_link = window.scan_link = ScanLink(window)
+        from ui.music_link import MusicLink
+        self.music_link = window.music_link = MusicLink(window, link, settings)
         page = window.settings
         page.load(page_data.settings_values(settings))
         page.before_save.connect(self.sync_capture)
@@ -39,6 +41,8 @@ class PageLink(QObject):
         page.install_extension.connect(self.install_extension)
         page.torrent_default.connect(self.make_torrent_default)
         page.check_update.connect(self.check_update)
+        page.key_test.connect(self.test_key)
+        page.key_remove.connect(self.remove_key)  # UpdateLink (made after this) wires key_checked back here
         from PySide6.QtGui import QGuiApplication
         # Re-read on coming back to SDM: the user may have just picked an app in Windows Default apps. A bound slot
         # (not a lambda) so Qt drops the connection when this link and its window are destroyed.
@@ -54,19 +58,26 @@ class PageLink(QObject):
         window.torrent.manage_queues.connect(self.open_queues)
         window.torrent.move_to_queue.connect(self.move_selected)
         window.torrent.set_queues([x['name'] for x in settings['queues']])
+        window.add_dialog.set_queues([x['name'] for x in settings['queues']])
+        window.add_dialog.set_default_quality(settings.get('default_video_quality', 'best'))
+        window.add_dialog.srt_switch.setChecked(bool(settings.get('separate_subtitles', False)))
+        window.scan.set_folder(settings.get('download_dir') or link.folder)
         self.apply(page.cur)
         window.stats.range_changed.disconnect()  # the board sample
         window.stats.range_changed.connect(self.show_stats)
+        window.stats.export_csv.connect(self.export_stats_csv)
         window.rail.changed.connect(self._entered)
         h = window.history
         h.reveal.connect(self.reveal)
-        h.find_file.connect(self.reveal)
+        h.find_file.connect(self.find_file)
         h.redownload.connect(self.redownload)
         h.deleted.connect(self.delete_later)
         h.restored.connect(self.undo)
         h.keep_changed.connect(self.keep)
         h.export_csv.connect(self.export_csv)
         h.clear_all.connect(self.clear_all)
+        h.clean_missing.connect(self.clean_missing_history)
+        h.bulk_redownload.connect(lambda ids: [self.redownload(i) for i in ids])
         shell = getattr(window, 'shell', None)
         if shell:
             shell.tray.limit_changed.connect(self.tray_limit)
@@ -81,6 +92,10 @@ class PageLink(QObject):
 
     def rows(self):
         return self.db.get_all_downloads()
+
+    def stats_rows(self):
+        """2.0.6: İstatistik and the queue side panel also count removed downloads (stats_archive)."""
+        return self.db.get_all_downloads() + self.db.get_stats_archive()
 
     # ---- E1 ----
     def save_settings(self, values):
@@ -117,6 +132,23 @@ class PageLink(QObject):
             self._update_wired = True
         page.set_update_status('GitHub denetleniyor…', busy=True)
         updates.check(manual=True)
+
+    # ---- 2.0.6 update key ----
+    def test_key(self, text):
+        updates = getattr(self.window, 'updates', None)
+        if updates is not None:
+            updates.test_key(text)
+
+    def remove_key(self):
+        updates = getattr(self.window, 'updates', None)
+        if updates is not None:
+            updates.remove_key()
+        self.window.settings.show_key('none')
+
+    def _key_checked(self, state, days, message):
+        self.window.settings.show_key(state, days, message or None)
+        if state == 'ok':
+            self.check_update()  # a working key: look for a release there right away
 
     def _app_state(self, state):
         from PySide6.QtCore import Qt
@@ -225,8 +257,10 @@ class PageLink(QObject):
             self.link.adapter.apply_settings(previous)
             return self._refused(title, OSError('Ayarlar diske yazılamadı; klasör izinlerini ve boş alanı kontrol et.'), '')
         self.settings.update(updated)
-        self.window.queue.set_queues([q['name'] for q in self.settings['queues']])
-        self.window.torrent.set_queues([q['name'] for q in self.settings['queues']])
+        names = [q['name'] for q in self.settings['queues']]
+        self.window.queue.set_queues(names)
+        self.window.torrent.set_queues(names)
+        self.window.add_dialog.set_queues(names)
         return True
 
     def move_selected(self, queue):
@@ -276,20 +310,31 @@ class PageLink(QObject):
     def apply(self, values):
         self.link.adapter.max_concurrent = values['par']
         self.link.connections = values['conn']
-        self.window.top.limit_buttons[values['limit']].setChecked(True)
-        self.link.adapter.submit(c.SetSpeedLimit(None, values['limit'] * MB))
+        self.window.top.limit.set(values['limit'])
+        self.link.adapter.submit(c.SetSpeedLimit(None, round(values['limit'] * MB)))
         theme.USER_ANIMATIONS = values['anim']
         self.settings['clipboard_monitoring'] = values['clip']
         self.link.folder = self.settings['download_dir']
         self.window.add_dialog.set_folder(self.link.folder)
+        self.window.add_dialog.set_default_quality(self.settings.get('default_video_quality', 'best'))
+        self.window.add_dialog.srt_switch.setChecked(bool(self.settings.get('separate_subtitles', False)))
+        self.window.scan.set_folder(self.link.folder)
         shell = getattr(self.window, 'shell', None)
+        t_up = int(self.settings.get('torrent_upload_kbs') or 0)
+        t_adapter = self.link.torrents.adapter
+        if t_adapter is not None:
+            t_adapter.submit(c.SetUploadLimit(None, t_up * 1024))
         if shell:
             shell.tray.set_limit(values['limit'])
+            if hasattr(shell.tray, 'set_torrent_upload'):
+                shell.tray.set_torrent_upload(t_up)
             if values['hud'] and shell.hud is None:
                 shell.show_hud()
             elif not values['hud'] and shell.hud is not None:
                 shell.hud.close()
                 shell.hud = None
+            elif shell.hud is not None:
+                shell.place_hud()  # a new corner (the save cleared the dropped spot)
             if shell.hud is not None:
                 shell.hud.set_scale(values['hud_size'])
 
@@ -314,7 +359,7 @@ class PageLink(QObject):
 
     def show_stats(self, rng):
         self.window.stats_range = rng
-        self.window.stats.show_data(page_data.stats_board(self.rows(), rng))
+        self.window.stats.show_data(page_data.stats_board(self.stats_rows(), rng))
 
     def show_history(self):
         self.window.history.show_data(*page_data.history_board(self.rows()))
@@ -329,10 +374,60 @@ class PageLink(QObject):
         elif row and os.path.isdir(os.path.dirname(row['filepath'])):
             os.startfile(os.path.dirname(row['filepath']))
 
+    def find_file(self, did):
+        row = self._row(did)
+        if not row:
+            return
+        if row['filepath'] and os.path.exists(row['filepath']):
+            return self.reveal(did)
+        start = os.path.dirname(row['filepath']) if row['filepath'] else self.link.folder
+        if not os.path.isdir(start):
+            start = self.link.folder
+        path, _ = QFileDialog.getOpenFileName(self.window, 'Taşınan dosyayı seç', start)
+        if not path or not os.path.isfile(path):
+            return
+        norm = os.path.normpath(path)
+        try:
+            size = os.path.getsize(norm)
+        except OSError:
+            size = row['filesize'] or 0
+        self.db.update_download_metadata(did, os.path.basename(norm), norm, size, row['category'])
+        self.show_history()
+
     def redownload(self, did):
         row = self._row(did)
-        if row:
-            self.link.add(dict(url=row['url'], mode='video', quality='En iyi'), start=True)
+        if not row:
+            return
+        import json
+        from video_downloader import is_video_site
+        try:
+            options = json.loads(row.get('options_json') or '{}')
+        except (TypeError, ValueError):
+            options = {}
+        folder = os.path.dirname(row['filepath']) if row.get('filepath') else self.link.folder
+        if not os.path.isdir(folder):
+            folder = self.link.folder
+        audio = options.get('audio') or {}
+        stream = options.get('stream') or {}
+        if audio:
+            codec = (audio.get('codec') or 'mp3').upper()
+            rate = audio.get('bitrate')
+            quality = f'{codec} {rate}' if codec == 'MP3' and rate else codec
+            choice = dict(url=row['url'], mode='audio', quality=quality, folder=folder)
+        elif stream or options.get('height') or options.get('subtitles') or is_video_site(row['url']):
+            height = options.get('height')
+            choice = dict(url=row['url'], mode='video', quality=f'{height}p' if height else 'En iyi', folder=folder)
+            if options.get('subtitles'):
+                choice['subtitles'] = list(options['subtitles'])
+            if stream:
+                choice.update(stream_kind=stream.get('kind'), page_url=stream.get('page_url'))
+            if options.get('subtitle_tracks'):
+                choice['subtitle_tracks'] = list(options['subtitle_tracks'])
+            if options.get('output_name'):
+                choice['name'] = options['output_name']
+        else:
+            choice = dict(url=row['url'], mode='file', folder=folder, name=row.get('filename') or None)
+        self.link.add(choice, start=True)
 
     def delete_later(self, did):
         timer = QTimer(self, singleShot=True, interval=UNDO_MS, timeout=lambda: self._forget(did))
@@ -363,6 +458,13 @@ class PageLink(QObject):
             if when.timestamp() < limit:
                 self.link.owner(row['id']).submit(c.Remove(row['id'], delete_files=False))
 
+    def clean_missing_history(self):
+        """2.0.10 N: remove only history records whose files no longer exist on disk (never touches real files)."""
+        ids = [it['id'] for it in self.window.history.items
+               if it.get('gone') and it['id'] not in self.window.history.removed]
+        if ids:
+            self.window.history.remove_many(ids)
+
     def clear_all(self):
         for _, row in page_data.finished(self.rows()):
             self.link.owner(row['id']).submit(c.Remove(row['id'], delete_files=False))
@@ -381,6 +483,24 @@ class PageLink(QObject):
                 out.writerow([when.strftime('%Y-%m-%d %H:%M'), row['filename'], page_data._site(row['url']),
                               row['filesize'], os.path.dirname(row['filepath'])])
 
+    def export_stats_csv(self):
+        path, _ = QFileDialog.getSaveFileName(self.window, 'İstatistikleri dışa aktar', 'sdm-istatistik.csv', 'CSV (*.csv)')
+        if path:
+            rng = getattr(self.window, 'stats_range', 'd30')
+            self.write_stats_csv(path, rng)
+
+    def write_stats_csv(self, path, rng='d30'):
+        board = page_data.stats_board(self.stats_rows(), rng)
+        with open(path, 'w', newline='', encoding='utf-8-sig') as f:
+            out = csv.writer(f, delimiter=';')
+            out.writerow(['Bölüm', 'Ad', 'Değer', 'Birim'])
+            for title, val, unit, *_ in board['kpis']:
+                out.writerow(['Özet', title, val, unit])
+            for name, count, _ in board['types']:
+                out.writerow(['Tür', name, count, 'dosya'])
+            for site, gb in board['sites']:
+                out.writerow(['Site', site, gb, 'GB'])
+
     # ---- queue side panel ----
     def side(self):
         self.sync_capture()
@@ -388,7 +508,7 @@ class PageLink(QObject):
         due = page_data.once_due(self.settings, datetime.now())
         if due:
             self.commit(due, 'Zamanlama')  # a one-off schedule's day is over: it switches itself off
-        d = page_data.queue_side(self.rows())
+        d = page_data.queue_side(self.stats_rows())
         self.link.today = (d['today_gb'], d['yesterday_gb'] or None)
         speed = sum(i['speed'] for i in self.link.items)
         self.peak = max(self.peak, speed)
@@ -397,9 +517,11 @@ class PageLink(QObject):
         q.show_breakdown(d['sites'], d['types'], d['success'], None, d['biggest_mib'])
         clients = self.bridge.client_snapshot() if self.bridge else {}
         connected = any(time.monotonic() - v['seen'] < 120 for v in clients.values())
+        sleep_guard = bool(self.settings.get('prevent_sleep', True) and any(i['state'] == 'down' for i in self.link.items))
         q.show_footer(connected, self.link.connections, self.link.adapter.max_concurrent, self.link.folder,
-                      self.version)
+                      self.version, sleep_guard=sleep_guard)
         t = self.window.torrent
         t.show_stats(sum(i['speed'] for i in self.link.items if i['torrent']), self.peak, d['week'], self.window.settings.cur['limit'])
         t.show_breakdown(d['sites'], d['types'], d['success'], None, d['biggest_mib'])
-        t.show_footer(connected, self.link.connections, self.link.adapter.max_concurrent, self.link.folder, self.version)
+        t.show_footer(connected, self.link.connections, self.link.adapter.max_concurrent, self.link.folder, self.version,
+                      sleep_guard=sleep_guard)

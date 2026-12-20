@@ -26,6 +26,7 @@ def run(app):
                     window.settings.show_section(section)
                     assert window.settings.panes.currentWidget() is window.settings.pane_by_key[section]
                 window.shell.show_hud()
+                window.shell.hud.set_live(True)  # 2.0.6: shown only while downloading; force it for the check
                 assert window.shell.hud.isVisible()
                 window.shell.hud.close()
                 assert window.shell.tray.isVisible()

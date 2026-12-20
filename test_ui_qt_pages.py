@@ -150,6 +150,29 @@ class PageTests(unittest.TestCase):
         path=self.root/'history-backup.json';export_settings(path,self.pages.settings)
         self.assertEqual(import_settings(path)['history_keep_days'],30)
 
+    def test_hud_switch_off_closes_the_card(self):
+        """2.0.6 (kullanıcı): turning Masaüstü HUD off in Ayarlar must take the card off the desktop."""
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+        from ui.hud import Hud
+        shell = SimpleNamespace(hud=None, tray=MagicMock(), placed=0)
+        shell.show_hud = lambda: (setattr(shell, 'hud', Hud()), shell.hud.set_live(True))
+        shell.place_hud = lambda: setattr(shell, 'placed', shell.placed + 1)
+        self.window.shell = shell
+        page = self.window.settings
+        page.set('hud', True)
+        page.save()
+        hud = shell.hud
+        self.assertTrue(hud is not None and hud.isVisible())
+        page.set('hud_corner', 'tl')
+        page.save()
+        self.assertEqual((shell.hud, shell.placed), (hud, 1))  # a new corner moves the open card
+        page.set('hud', False)
+        page.save()
+        self.assertIsNone(shell.hud)
+        self.assertFalse(hud.isVisible())
+        del self.window.shell
+
     def test_settings_load_save_and_apply(self):
         page = self.window.settings
         self.assertEqual(page.cur['par'], self.settings['max_simultaneous_downloads'])
@@ -160,7 +183,7 @@ class PageTests(unittest.TestCase):
         page.save()
         self.assertEqual(load_settings()['max_simultaneous_downloads'], 5)
         self.assertEqual(load_settings()['speed_limit_kbs'], 2000)
-        self.assertTrue(self.window.top.limit_buttons[2].isChecked())
+        self.assertTrue(self.window.top.limit.buttons[2].isChecked())
         self.assertEqual(self.adapter.max_concurrent, 5)
         self.assertFalse(theme.animations_enabled())
         self.assertEqual(load_settings()['design'], self.settings['design'])  # the old Tk key is untouched
@@ -257,7 +280,7 @@ class PageTests(unittest.TestCase):
         d.name.setText('Gece')
         d._rename('Gece')
         d._limit(-1)
-        d.speed_buttons[2].click()
+        d.speed.buttons[2].click()
         d._save()
         q = load_settings()['queues'][1]
         self.assertEqual((q['name'], q['limit'], q['speed_limit_kbs']), ('Gece', 2, 2000))
@@ -361,6 +384,30 @@ class PageTests(unittest.TestCase):
         self.window.queue.show_items([it], [0], 0, 1)
         row = self.window.queue.rows[9]
         self.assertEqual((row.chip.text(), row.chip.toolTip()), ('Bağlantı eskidi', it['msg']))
+
+    def test_stats_csv_and_history_find_and_redownload_preserve_mode(self):
+        stats_csv = self.root / 'istatistik.csv'
+        with patch.object(page_link.QFileDialog, 'getSaveFileName', return_value=(str(stats_csv), 'CSV (*.csv)')):
+            self.window.stats.export_csv.emit()
+        lines = stats_csv.read_text(encoding='utf-8-sig').splitlines()
+        self.assertEqual(lines[0], 'Bölüm;Ad;Değer;Birim')
+        self.assertTrue(any('Özet;Toplam veri;' in line for line in lines))
+
+        gone_id = next(i['id'] for i in self.window.history.items if i['name'] == 'eski.zip')
+        relocated = self.root / 'tasinan.zip'
+        relocated.write_bytes(b'abc123')
+        with patch.object(page_link.QFileDialog, 'getOpenFileName', return_value=(str(relocated), '')):
+            self.window.history.find_file.emit(gone_id)
+        updated = next(i for i in self.window.history.items if i['id'] == gone_id)
+        self.assertFalse(updated['gone'])
+        self.assertEqual(updated['name'], 'tasinan.zip')
+
+        captured = []
+        with patch.object(self.link, 'add', side_effect=lambda choice, start=True: captured.append((choice, start))):
+            self.window.history.redownload.emit(gone_id)
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0][0]['mode'], 'file')
+        self.assertEqual(captured[0][0]['name'], 'tasinan.zip')
 
 
 if __name__ == '__main__':

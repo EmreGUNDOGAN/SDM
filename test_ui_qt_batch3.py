@@ -102,7 +102,7 @@ def main():
     d.pin.setChecked(True)
     assert d.held()
     d.pin.setChecked(False)
-    d.close_btn.left = 0.15
+    d.left = 0.15
     # Exercise the real hover handlers without moving the desktop cursor.
     point = QPointF()
     d.enterEvent(QEnterEvent(point, point, point))
@@ -137,14 +137,14 @@ def main():
                     time.sleep(.01)
                 app.processEvents()
                 state = (f'held={d.held()} hovered={d.hovered} pinned={d.pinned} scan={d.scan} '
-                         f'tick={d._tick.isActive()} left={d.close_btn.left:.2f} '
+                         f'tick={d._tick.isActive()} left={d.left:.2f} '
                          f'visible={d.isVisible()}')
                 got.append('auto-closed' if not d.isVisible() else f'closed? ({state})')
                 assert got[-2:] == ['closed', 'auto-closed'], got
                 d2 = DoneWindow(info)
                 d2.move(60, 60)
                 d2.present(countdown=False)
-                d2.close_btn.left = 7
+                d2.left = 7
                 d2.set_scan('clean')
                 QTimer.singleShot(1300, lambda: g3(d2))
 

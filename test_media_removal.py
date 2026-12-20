@@ -62,7 +62,11 @@ class MediaRemovalTests(unittest.TestCase):
                 self.assertIsNone(media.database.get_download(did))
                 self.assertFalse(record.path.exists())
                 self.assertEqual(keep.read_bytes(), b'keep')
-                self.assertTrue(any(isinstance(e, c.Removed) for e in media.drain()))
+                events = []  # Removed is queued just after the record leaves media.records
+                while not any(isinstance(e, c.Removed) for e in events) and time.monotonic() < end:
+                    events += media.drain()
+                    time.sleep(.01)
+                self.assertTrue(any(isinstance(e, c.Removed) for e in events))
             finally:
                 cancelled.set(); release.set()
                 media.close()

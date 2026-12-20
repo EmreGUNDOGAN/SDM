@@ -9,7 +9,7 @@ from prepare_ci_tools import fetch,CACHE,TOOLS
 
 def main():
     CACHE.mkdir(exist_ok=True);TOOLS.mkdir(exist_ok=True)
-    archive=fetch('https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip','ffmpeg.zip','60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba')
+    archive=fetch('https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip','ffmpeg.zip','60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba')
     with zipfile.ZipFile(archive) as bundle:
         for name in ('ffmpeg.exe','ffprobe.exe'):
             entry=next(path for path in bundle.namelist() if path.endswith('/'+name))

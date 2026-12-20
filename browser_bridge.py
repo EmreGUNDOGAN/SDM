@@ -34,6 +34,15 @@ def get_token():
     return path.read_text(encoding='ascii').strip()
 
 
+def checked_subtitle(data):
+    """2.0.7: the page menu's subtitle choice: a language code, '' for Altyazısız, None when not sent."""
+    subtitle = data.get('subtitle')
+    from video_downloader import SUBTITLE_LANG
+    if subtitle is not None and (not isinstance(subtitle, str) or subtitle and not SUBTITLE_LANG.fullmatch(subtitle)):
+        raise ValueError('Geçersiz altyazı seçimi')
+    return subtitle
+
+
 def validate_batch(urls):
     """Scanned page links: http(s) only, no credentials, no loopback/private literal hosts.
 
@@ -88,6 +97,7 @@ class BrowserBridge:
         self.decisions = {}
         self.decision_lock = threading.Lock()
         self.client_lock=threading.Lock();self.clients={}
+        self.status_provider = None
         self.token = get_token()
         bridge = self
 
@@ -122,6 +132,12 @@ class BrowserBridge:
             def do_POST(self):
                 if not self.permitted() or not hmac.compare_digest(
                         self.headers.get('Authorization', ''), 'Bearer ' + bridge.token):
+                    try:
+                        unread = int(self.headers.get('Content-Length', '0'))
+                        if 0 < unread <= 65536:
+                            self.rfile.read(unread)
+                    except (ValueError, OSError):
+                        pass
                     return self.send_json(403, {'error': 'Erişim reddedildi'})
                 try:
                     size = int(self.headers.get('Content-Length', '0'))
@@ -133,6 +149,17 @@ class BrowserBridge:
                     bridge.record_client(data.get('client'))
                     if self.path == '/ping':
                         return self.send_json(200, {'ok': True, 'version': VERSION})
+                    if self.path == '/status':
+                        info = bridge.status_provider() if callable(bridge.status_provider) else {}
+                        return self.send_json(200, {
+                            'ok': True, 'version': VERSION,
+                            'active': max(0, int(info.get('active') or 0)),
+                            'speed_bps': max(0.0, float(info.get('speed_bps') or 0.0)),
+                        })
+                    if self.path == '/open':
+                        ticket = bridge.enqueue({'kind': 'open'})
+                        bridge.decide(ticket, 'start')
+                        return self.send_json(202, {'ok': True})
                     if self.path == '/settings':
                         settings = load_settings()
                         return self.send_json(200, {'capture':capture_enabled(settings),
@@ -185,6 +212,7 @@ class BrowserBridge:
                         title = data.get('title', '')
                         if not isinstance(title, str) or len(title) > 240 or any(ord(c) < 32 or ord(c) == 127 for c in title):
                             raise ValueError('Geçersiz video başlığı')
+                        subtitle = checked_subtitle(data)
                         if not should_capture(media_url, page_url, load_settings(),
                                 'video.mp3' if data.get('audio') else 'video.mp4'):
                             return self.send_json(409, {'error':'Bu sitede SDM yakalaması kapalı'})
@@ -196,13 +224,15 @@ class BrowserBridge:
                                 raise ValueError('Geçersiz kalite seçimi')
                         # Re-inspect on download too: the browser cannot assert
                         # that a source is clear, public or still accessible.
-                        formats = fetch_stream_formats(media_url, page_url, stream['kind'], title)
+                        tracks = data.get('subtitle_tracks')
+                        formats = fetch_stream_formats(media_url, page_url, stream['kind'], title, tracks)
                         if self.path == '/stream-formats':
                             return self.send_json(200, formats)
                         from utils import clean_filename
                         ticket = bridge.enqueue({'kind':'video', 'url':media_url, 'stream':stream,
                             'headers':headers, 'height':height, 'audio':audio,
-                            'filename':clean_filename(title or formats['title']), 'filesize':filesize})
+                            'filename':clean_filename(title or formats['title']), 'filesize':filesize,
+                            'subtitle':subtitle, 'subtitle_tracks':tracks or [], 'more':bool(data.get('more'))})
                         return self.send_json(202, {'ok':True, 'ticket':ticket})
                     url = validate_url(data.get('url'))
                     if self.path == '/formats':
@@ -230,7 +260,8 @@ class BrowserBridge:
                                 (type(height) is not int or not 1 <= height <= 16384)):
                             raise ValueError('Geçersiz kalite seçimi')
                         ticket = bridge.enqueue({'kind':'video','url':url,'height':height,'audio':audio,
-                            'filename':str(data.get('title','Video'))[:240],'filesize':data.get('filesize',0)})
+                            'filename':str(data.get('title','Video'))[:240],'filesize':data.get('filesize',0),
+                            'subtitle':checked_subtitle(data),'more':bool(data.get('more'))})
                         return self.send_json(202, {'ok': True,'ticket':ticket})
                     self.send_json(404, {'error': 'Bilinmeyen işlem'})
                 except StreamDRMError:

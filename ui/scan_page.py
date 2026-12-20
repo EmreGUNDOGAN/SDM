@@ -3,7 +3,7 @@ radar + progress, type filters with counts, minimum-size segment, "select visibl
 (220 px min, 96 px thumbnail, checkbox, type tag, name, meta + size) and a sticky selection bar."""
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
+from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
                                QSizePolicy, QVBoxLayout, QWidget)
 
 from ui import motion, theme
@@ -67,7 +67,7 @@ class Card(QFrame):
         row = QHBoxLayout()
         m = QLabel(meta)
         m.setObjectName('scanMeta')
-        s = QLabel(fmt_size(mb))
+        self.size_lbl = s = QLabel(fmt_size(mb))
         s.setFont(theme.mono(11))
         s.setStyleSheet(f"color: {theme.C['tx3']};")
         row.addWidget(m)
@@ -159,6 +159,8 @@ class ScanPage(QWidget):
     def __init__(self):
         super().__init__()
         self.found, self.filter, self.min, self.selected, self.q = 0, 'all', 1, set(), ''
+        self.quality = 'En iyi'
+        self.folder = ''
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
@@ -291,9 +293,19 @@ class ScanPage(QWidget):
         bar.setObjectName('savebar')
         lay = QHBoxLayout(bar)
         lay.setContentsMargins(16, 10, 10, 10)
+        lay.setSpacing(8)
         self.sel_text = QLabel()
         self.sel_text.setObjectName('saveText')
         lay.addWidget(self.sel_text, 1)
+        qseg, self.qual_buttons = segmented(
+            [('En iyi', 'En iyi'), ('1080p', '1080p'), ('720p', '720p'), ('MP3 320', 'MP3 320')], self._set_quality)
+        qseg.setAccessibleName('Video kalitesi')
+        self.qual_buttons['En iyi'].setChecked(True)
+        lay.addWidget(qseg)
+        self.folder_btn = QPushButton('Klasör…')
+        self.folder_btn.setObjectName('saveGhost')
+        self.folder_btn.clicked.connect(self._pick_folder)
+        lay.addWidget(self.folder_btn)
         clear = QPushButton('Seçimi temizle')
         clear.setObjectName('saveGhost')
         clear.clicked.connect(self.clear_selection)
@@ -305,6 +317,33 @@ class ScanPage(QWidget):
         lay.addWidget(clear)
         lay.addWidget(add)
         return bar
+
+    def _set_quality(self, val):
+        self.quality = val
+
+    def set_folder(self, folder):
+        self.folder = folder or ''
+        if hasattr(self, 'folder_btn'):
+            import os
+            leaf = os.path.basename(self.folder.rstrip('\\/')) if self.folder else ''
+            self.folder_btn.setText(f'Klasör: {leaf[:16]}' if leaf else 'Klasör…')
+            self.folder_btn.setToolTip(self.folder)
+
+    def _pick_folder(self):
+        picked = QFileDialog.getExistingDirectory(self, 'Klasör seç', self.folder or '')
+        if picked:
+            self.set_folder(picked)
+
+    def update_size(self, idx, mb):
+        """2.0.10 O: update a card's size once background HEAD probe resolves Content-Length."""
+        if 0 <= idx < len(self.items) and mb > 0:
+            kind, name, ext, _old, meta = self.items[idx]
+            self.items[idx] = (kind, name, ext, mb, meta)
+            if idx < len(self.cards):
+                self.cards[idx].mb = mb
+                self.cards[idx].size_lbl.setText(fmt_size(mb))
+            if idx in self.selected:
+                self._bar()
 
     # ---- data / state ----
     def set_found(self, n):

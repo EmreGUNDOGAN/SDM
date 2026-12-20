@@ -30,7 +30,12 @@ class BudgetRaw:
 
     def read(self, *args, **kwargs):
         try:
-            return self._received(self.raw.read(*args, **kwargs))
+            data = self._received(self.raw.read(*args, **kwargs))
+            if (args[0] if args else kwargs.get('amt')) is None:
+                # 2.0.9: read() with no size reached EOF; a chunked body (no length) kept its
+                # connection slot until garbage collection, and with one slot the next request waited forever
+                self.lease.close()
+            return data
         except Exception:
             self.close()
             raise

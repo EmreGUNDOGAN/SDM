@@ -20,7 +20,7 @@ from media_adapter import MediaAdapter, shared_ids  # noqa: E402
 from origin_budget import OriginBudget  # noqa: E402
 from ui import theme  # noqa: E402
 from ui.app_shell import Shell  # noqa: E402
-from ui.hud import hud_state  # noqa: E402
+from ui.hud import NARROW, hud_state  # noqa: E402
 from ui.engine_link import EngineLink  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
 
@@ -163,7 +163,7 @@ class ShellTests(unittest.TestCase):
             self.link.poll();self.shell._tick()
             self.assertEqual(self.window.top.pause_btn.accessibleName(),'Hepsini sürdür')
         finally:release.set();server.shutdown();server.server_close()
-        self.window.top.limit_buttons[2].click()
+        self.window.top.limit.buttons[2].click()
         from transfer_control import GLOBAL_LIMITER
         self.assertEqual(GLOBAL_LIMITER.rate,2_000_000)
 
@@ -291,11 +291,15 @@ class ShellTests(unittest.TestCase):
 
     def test_page_stream_uses_its_page_and_goes_to_yt_dlp(self):
         dialog = self.window.add_dialog
-        formats = dict(title='Akış', qualities=[dict(height=720, label='720p', filesize=50e6, extension='mp4')])
+        formats = dict(title='Akış', qualities=[dict(height=720, label='720p', filesize=50e6, extension='mp4')],
+                       subtitles=[dict(lang='tr', name='Türkçe'), dict(lang='en', name='English'),
+                                  dict(lang='de', name='Deutsch')])
         with patch('stream_media.fetch_stream_formats', return_value=formats) as fetch:
             ticket = self.bridge.put(kind='video', url='https://cdn.example.org/v/master.m3u8',
                                      stream={'kind': 'hls', 'page_url': 'https://site.example.org/watch'},
-                                     headers={'Referer': 'https://site.example.org/watch'}, filename='Akış')
+                                     headers={'Referer': 'https://site.example.org/watch'},
+                                     filename='The Walking Dead 3. Sezon 8. Bölüm izle', subtitle='en',
+                                     subtitle_tracks=[{'url': 'https://cdn.example.org/tr.vtt', 'label': ''}])
             self.spin(lambda: dialog.isVisible() and not dialog.loading)
         self.assertEqual(fetch.call_args.args[1:3], ('https://site.example.org/watch', 'hls'))
         self.assertEqual([card.title.text() for card in dialog.cards], ['720p'])
@@ -303,7 +307,34 @@ class ShellTests(unittest.TestCase):
             dialog.now.click()
         add = submit.call_args_list[0].args[0]
         self.assertEqual((add.stream_kind, add.page_url, add.height), ('hls', 'https://site.example.org/watch', 720))
+        # 2.0.7: named after the page (not "master"), the browser's subtitle pick embedded
+        self.assertEqual((add.file_name, add.subtitles), ('The Walking Dead 3. Sezon 8. Bölüm izle.mp4', ('en',)))
+        # 2.0.8: the player's own subtitle files reach the lookup and the download
+        self.assertEqual(fetch.call_args.args[4], [{'url': 'https://cdn.example.org/tr.vtt', 'label': ''}])
+        self.assertEqual(add.subtitle_tracks, (('https://cdn.example.org/tr.vtt', ''),))
         self.assertEqual(self.bridge.decisions, [(ticket, 'start')])
+        dialog.prefer_subtitle('')   # Altyazısız in the browser: the switch goes off, nothing is embedded
+        self.assertFalse(dialog.sub_switch.isChecked())
+        self.assertEqual(dialog.choice()['subtitles'], ())
+        dialog.sub_switch.click()    # the switch on its own: the site's Turkish and English tracks
+        self.assertEqual(dialog.choice()['subtitles'], ('tr', 'en'))
+        # 2.0.10: opening a fresh link resets Altyazı back to on, and stream picks preserve quality/audio
+        dialog.prefer_subtitle('')
+        dialog.open_with(self.window, 'https://www.youtube.com/watch?v=fresh', probe=False)
+        self.assertTrue(dialog.sub_switch.isChecked())
+        dialog.close_dialog()
+        formats2 = dict(title='Akış 2', qualities=[
+            dict(height=1080, label='1080p', filesize=100e6, extension='mp4'),
+            dict(height=720, label='720p', filesize=50e6, extension='mp4'),
+        ], subtitles=[])
+        with patch('stream_media.fetch_stream_formats', return_value=formats2):
+            self.bridge.put(kind='video', url='https://cdn.example.org/v2/master.m3u8',
+                            stream={'kind': 'hls', 'page_url': 'https://site.example.org/watch2'},
+                            headers={'Referer': 'https://site.example.org/watch2'},
+                            filename='Bölüm 2', height=720, audio=False)
+            self.spin(lambda: dialog.isVisible() and not dialog.loading)
+        self.assertEqual(dialog.choice()['quality'], '720p')
+        dialog.close_dialog()
 
     def test_music_list_becomes_one_numbered_row_for_an_album(self):
         playlist = dict(kind='playlist', title='Albüm', entries=[('https://music.youtube.com/watch?v=1', 'a'),
@@ -336,7 +367,7 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(self.link.summary()[0], 'paused')
         self.link.items = [dict(state='err', speed=0), dict(state='down', speed=1)]
         self.assertEqual(self.link.summary()[0], 'err')
-        self.link.items = [dict(state='err', speed=0), dict(state='paused', speed=0)]
+        self.link.items = [dict(state='err', speed=0, size=0, done=0, name='Hata'), dict(state='paused', speed=0, size=0, done=0, name='Duraklatıldı')]
         self.shell._tick()
         self.assertEqual(self.shell.tray.pause_act.text(), 'Hepsini sürdür')
         self.link.items = []
@@ -352,7 +383,7 @@ class ShellTests(unittest.TestCase):
         self.assertTrue(self.window.rail.buttons['queue'].isChecked())
         self.settings['hud_text_size'] = 'large'
         self.shell.show_hud()
-        self.assertEqual((self.shell.hud.k, self.shell.hud.width()), (1.2, 300))
+        self.assertEqual((self.shell.hud.k, self.shell.hud.width()), (1.2, round(NARROW * 1.2)))
         self.shell.hud.close()
 
     def test_hud_follows_the_queue_and_remembers_where_it_was_dragged(self):
@@ -370,10 +401,16 @@ class ShellTests(unittest.TestCase):
         self.settings['hud_position'] = [spot.x(), spot.y()]
         self.shell.show_hud()
         hud = self.shell.hud
-        self.assertTrue(hud.isVisible())
+        self.assertFalse(hud.isVisible())  # 2.0.6: nothing downloads, so no HUD
         self.assertEqual((hud.x(), hud.y()), (spot.x(), spot.y()))
+        with patch.object(self.link, 'items', [dict(state='paused', speed=0.0, size=10.0, done=2.0)]):
+            self.shell._tick()
+            self.assertTrue(hud.isVisible())  # a paused download keeps it up
+            self.assertEqual(hud.sub.text(), 'Duraklatıldı · 1 dosya')
         self.shell._tick()
-        self.assertEqual(hud.sub.text(), '0 indiriliyor · 0 sırada')
+        self.app.processEvents()
+        self.spin(lambda: not hud.isVisible())  # the last one is gone: it fades out
+        hud.set_live(True)
         with patch('ui.app_shell.save_settings') as saved:
             hud.move(spot + QPoint(25, 15))
             hud.moved.emit(hud.x(), hud.y())
@@ -382,6 +419,21 @@ class ShellTests(unittest.TestCase):
         with patch.object(self.app, 'quit'):
             self.shell.quit()
         self.assertFalse(hud.isVisible())
+
+    def test_dark_surfaces_are_opaque_and_add_dialog_never_clips(self):
+        import re
+        from ui import theme
+
+        theme.use('dark')
+        sheet = theme.qss()
+        # Every qlineargradient in QSS must use opaque hex stops (never rgba alpha < 1 that bleeds behind!)
+        for grad in re.findall(r'qlineargradient\([^)]+\)', sheet):
+            self.assertNotIn('rgba(', grad, f'Translucent gradient leaks background: {grad}')
+        self.window.resize(1280, 740)
+        self.window.add_dialog.open_with(self.window, url='https://www.youtube.com/watch?v=test', from_browser=True, probe=False)
+        self.app.processEvents()
+        self.assertLessEqual(self.window.add_dialog.modal.height(), self.window.height() - 20)
+        self.window.add_dialog.close_dialog()
 
 
 if __name__ == '__main__':

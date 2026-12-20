@@ -11,8 +11,8 @@ from urllib.parse import urlsplit
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath
-from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy,
-                               QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
+                               QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from ui import motion, theme
 from ui.detail_drawer import Placeholder
@@ -207,11 +207,17 @@ class AddDialog(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.mode, self.pick = 'video', {'video': 2, 'audio': 0}
         self.preferred_height = None   # 2.0.5: the quality the browser card was clicked on
+        self.default_quality = 'best'  # 2.1.0 F: Ayarlar › Varsayılan video kalitesi
         self.lists = {'video': VIDEO, 'audio': AUDIO}
         self.duration, self.loading = 348, False  # board sample: 5:48
         self.extra = {}  # request fields the choice carries on (headers_ref of a browser capture)
         self.cut = False
         self.sub = True
+        self.separate_subtitles = False
+        self.queue_names = ['Ana kuyruk']
+        self.selected_queue = 'Ana kuyruk'
+        self.sub_tracks = []   # 2.0.7: the site's subtitle languages (set_formats)
+        self.sub_pick = None   # 2.0.7: the language picked in the browser menu
         root = QVBoxLayout(self)
         root.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.modal = QFrame()
@@ -251,6 +257,16 @@ class AddDialog(QWidget):
         head.addStretch(1)
         head.addWidget(close)
         m.addLayout(head)
+        # 2.0.11: scrollable body so header & footer buttons never clip on 768p/900p windows
+        self.body_scroll = QScrollArea()
+        self.body_scroll.setWidgetResizable(True)
+        self.body_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.body_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.body_host = QWidget()
+        body_lay = QVBoxLayout(self.body_host)
+        body_lay.setContentsMargins(0, 0, 0, 0)
+        body_lay.setSpacing(0)
+        self.body_scroll.setWidget(self.body_host)
         # link + preview
         box = QVBoxLayout()
         box.setContentsMargins(20, 14, 20, 0)
@@ -309,7 +325,7 @@ class AddDialog(QWidget):
         self.preview.addWidget(skel)
         self.preview.addWidget(self._file_card())
         box.addWidget(self.preview)
-        m.addLayout(box)
+        body_lay.addLayout(box)
         from PySide6.QtWidgets import QCheckBox, QComboBox, QListWidget
         self.playlist = QFrame()
         playlist_layout = QVBoxLayout(self.playlist)
@@ -321,18 +337,31 @@ class AddDialog(QWidget):
         self.videos.itemChanged.connect(self._count_selection)
         self.resolution = QComboBox()
         self.resolution.setAccessibleName('Video kalitesi')
-        self.resolution.addItems(['En iyi', '2160p', '1440p', '1080p', '720p', '480p'])
+        self.resolution.addItems(['En iyi', '2160p', '1440p', '1080p', '720p', '480p', 'MP3 320'])
         playlist_layout.addWidget(self.select_all)
         playlist_layout.addWidget(self.videos)
         playlist_layout.addWidget(QLabel('Video kalitesi · Seçilen çözünürlük yoksa daha düşük kalite kullanılır.'))
         playlist_layout.addWidget(self.resolution)
         self.playlist.hide()
-        m.addWidget(self.playlist)
+        body_lay.addWidget(self.playlist)
         # mode + quality grid
         self.media_box = QWidget()
         q = QVBoxLayout(self.media_box)
-        q.setContentsMargins(20, 14, 20, 0)
+        q.setContentsMargins(20, 12, 20, 0)
         q.setSpacing(0)
+        # 2.1.0 A: editable filename for video / music downloads
+        mn_row = QHBoxLayout()
+        mn_row.setSpacing(8)
+        mn_lbl = QLabel('Dosya adı')
+        mn_lbl.setStyleSheet('font-size: 12px; font-weight: 600;')
+        self.media_name = QLineEdit()
+        self.media_name.setObjectName('inp')
+        self.media_name.setPlaceholderText('Boş bırakılırsa site başlığı kullanılır')
+        self.media_name.setAccessibleName('Video veya müzik dosya adı')
+        mn_row.addWidget(mn_lbl)
+        mn_row.addWidget(self.media_name, 1)
+        q.addLayout(mn_row)
+        q.addSpacing(10)
         bar = QHBoxLayout()
         bar.setSpacing(10)
         seg, self.mode_buttons = segmented([('video', 'Video'), ('audio', 'Yalnız ses')], self.set_mode)
@@ -349,8 +378,8 @@ class AddDialog(QWidget):
         for c in range(4):
             self.grid.setColumnStretch(c, 1)
         q.addLayout(self.grid)
-        m.addWidget(self.media_box)
-        m.addWidget(self._file_box())
+        body_lay.addWidget(self.media_box)
+        body_lay.addWidget(self._file_box())
         self.cards = []
         # options
         opts = QVBoxLayout()
@@ -360,8 +389,14 @@ class AddDialog(QWidget):
         self.sub_switch.setChecked(True)
         self.sub_switch.setAccessibleName('Altyazı')
         self.sub_switch.clicked.connect(lambda on: setattr(self, 'sub', on))
-        self.sub_row = option_row('Altyazı', 'Türkçe ve İngilizce SRT olarak yanına kaydedilir.', self.sub_switch)
+        self.sub_row = option_row('Altyazı', 'Türkçe ve İngilizce varsa videonun içine eklenir. İzlerken açıp kapatabilirsin.',
+                                  self.sub_switch)
         opts.addWidget(self.sub_row)
+        self.srt_switch = Switch()
+        self.srt_switch.setAccessibleName('Ayrı .srt dosyası')
+        self.srt_switch.clicked.connect(lambda on: setattr(self, 'separate_subtitles', on))
+        self.srt_row = option_row('Ayrı .srt dosyası da kaydet', 'Videonun yanına ayrı altyazı dosyası ekler.', self.srt_switch)
+        opts.addWidget(self.srt_row)
         self.cut_switch = Switch()
         self.cut_switch.setAccessibleName('Yalnız bir bölüm')
         self.cut_switch.clicked.connect(self.set_cut)
@@ -380,15 +415,21 @@ class AddDialog(QWidget):
             edit.setObjectName('inp')
             edit.setFont(theme.mono(13))
             edit.setAccessibleName(lab_text)
+            edit.textChanged.connect(self._update_cut_dur)
             col.addWidget(l)
             col.addWidget(edit)
             rl.addLayout(col, 1)
-        dur = QLabel('1:45')
-        dur.setFont(theme.mono(13))
-        dur.setStyleSheet(f"color: {theme.C['tx3']};")
-        rl.addWidget(dur, 0, Qt.AlignmentFlag.AlignBottom)
+        self.cut_dur = QLabel('1:45')
+        self.cut_dur.setFont(theme.mono(13))
+        self.cut_dur.setStyleSheet(f"color: {theme.C['tx3']};")
+        rl.addWidget(self.cut_dur, 0, Qt.AlignmentFlag.AlignBottom)
         self.reveal.hide()
         opts.addWidget(self.reveal)
+        self.queue_row_host = QWidget()
+        self.queue_row_lay = QVBoxLayout(self.queue_row_host)
+        self.queue_row_lay.setContentsMargins(0, 0, 0, 0)
+        self.queue_row_host.hide()
+        opts.addWidget(self.queue_row_host)
         change = QPushButton('Değiştir')
         change.clicked.connect(self._pick_folder)
         self.folder = ''
@@ -404,7 +445,8 @@ class AddDialog(QWidget):
                                   'Taranana kadar açılamaz; taranmazsa 6 saatte kalıcı silinir.', self.box_switch)
         self.box_row.hide()
         opts.addWidget(self.box_row)
-        m.addLayout(opts)
+        body_lay.addLayout(opts)
+        m.addWidget(self.body_scroll, 1)
         # footer
         foot = QFrame()
         foot.setObjectName('modalFoot')
@@ -568,6 +610,7 @@ class AddDialog(QWidget):
         self.set_blackbox(False)
         self.media_box.hide()
         self.sub_row.hide()
+        self.srt_row.hide()
         self.cut_row.hide()
         self.reveal.hide()
         self.file_box.show()
@@ -592,6 +635,8 @@ class AddDialog(QWidget):
         for button in (self.queue, self.now):
             button.setEnabled(True)
         self.now.setToolTip('Hemen indir (Enter)')
+        if self.isVisible():
+            self._fit_modal()
         motion.rise_in([self.preview, self.file_box])
 
     def _editing(self):
@@ -615,7 +660,7 @@ class AddDialog(QWidget):
         self._media_mode()
         self.loading = False
         self.title.setText('Oynatma listesi')
-        for widget in (self.preview, self.media_box, self.sub_row, self.cut_row, self.reveal):
+        for widget in (self.preview, self.media_box, self.sub_row, self.srt_row, self.cut_row, self.reveal):
             widget.hide()
         self.playlist.show()
         self.select_all.setText('Tümünü seç · İlk 100 öğe' if len(result['entries']) >= 100 else 'Tümünü seç')
@@ -626,8 +671,10 @@ class AddDialog(QWidget):
                 item = QListWidgetItem(title or 'Video', self.videos)
                 item.setData(Qt.ItemDataRole.UserRole, link)
                 item.setCheckState(Qt.CheckState.Checked)
-        self.resolution.setCurrentIndex(max(0, self.resolution.findText(f'{self.preferred_height}p')))
+        self.resolution.setCurrentIndex(max(0, self.resolution.findText(f'{self.preferred_height}p' if self.preferred_height else str(self.default_quality) + 'p')))
         self._count_selection()
+        if self.isVisible():
+            self._fit_modal()
 
     def _select_all(self, on):
         from PySide6.QtCore import QSignalBlocker
@@ -657,6 +704,7 @@ class AddDialog(QWidget):
         self.box_row.hide()
         self.blackbox = False
         self.sub_row.show()
+        self.srt_row.show()
         self.cut_row.show()
         self.reveal.setVisible(self.cut)
         self.file_box.hide()
@@ -685,10 +733,19 @@ class AddDialog(QWidget):
         qualities = found.get('qualities') or []
         self.lists = {'video': video_list(qualities), 'audio': audio_list(self.duration)}
         self.pick = {'video': 0, 'audio': 0}
-        if self.preferred_height and qualities:   # 2.0.5: keep the browser's choice (nearest height)
+        target_h = self.preferred_height or (int(self.default_quality) if str(self.default_quality).isdigit() else None)
+        if target_h and qualities:   # browser pick wins; else Ayarlar › Varsayılan video kalitesi
             self.pick['video'] = min(range(len(qualities)),
-                                     key=lambda i: abs((qualities[i].get('height') or 0) - self.preferred_height))
-        self.vtitle.setText(found.get('title') or 'Video')
+                                     key=lambda i: abs((qualities[i].get('height') or 0) - target_h))
+        title = found.get('title') or 'Video'
+        self.vtitle.setText(title)
+        if not self.extra.get('name'):
+            self.media_name.setText(title)
+            self._initial_media_title = title
+        else:
+            self.media_name.setText(self.extra['name'])
+            self._initial_media_title = self.extra['name']
+        self.sub_tracks = [track['lang'] for track in found.get('subtitles') or []]
         from PySide6.QtGui import QImage
         self.cover.set_image(QImage.fromData(found['cover']) if found.get('cover') else None)
         minutes, secs = divmod(int(self.duration), 60)
@@ -704,6 +761,7 @@ class AddDialog(QWidget):
         self.lists = {'video': video_list([]), 'audio': audio_list(0)}
         self.pick = {'video': 0, 'audio': 0}
         self.vtitle.setText('Biçimler alınamadı')
+        self.sub_tracks = []
         self.cover.set_image(None)
         self.vmeta.setText(text)
         self.vsrc.setText('En iyi kalite yine de denenebilir.')
@@ -738,6 +796,8 @@ class AddDialog(QWidget):
             self.cards.append(card)
         self.cards[self.pick[self.mode]].setChecked(True)
         self._update_total()
+        if self.isVisible():
+            self._fit_modal()
 
     def _pick(self, idx):
         self.pick[self.mode] = idx
@@ -754,11 +814,52 @@ class AddDialog(QWidget):
         self.cut = on
         self.reveal.setVisible(on)
         if on:
+            self._update_cut_dur()
             motion.rise_in([self.reveal])
         k = self._fraction()
         for card, (_, _, mb) in zip(self.cards, self._list()):
             card.set_size(fmt_size(mb * k))
         self._update_total()
+        if self.isVisible():
+            self._fit_modal()
+
+    def _update_cut_dur(self):
+        from ui.engine_link import seconds
+        try:
+            diff = int(round(seconds(self.end_edit.text()) - seconds(self.start_edit.text())))
+            if diff <= 0:
+                raise ValueError
+            h, rem = divmod(diff, 3600)
+            m, s = divmod(rem, 60)
+            self.cut_dur.setText(f'{h}:{m:02d}:{s:02d}' if h else f'{m}:{s:02d}')
+            self.cut_dur.setStyleSheet(f"color: {theme.C['mint_tx']};")
+        except ValueError:
+            self.cut_dur.setText('Geçersiz')
+            self.cut_dur.setStyleSheet(f"color: {theme.C['coral_tx']};")
+        if self.cut and not self.loading and self.cards:
+            k = self._fraction()
+            for card, (_, _, mb) in zip(self.cards, self._list()):
+                card.set_size(fmt_size(mb * k))
+            self._update_total()
+
+    def set_queues(self, names):
+        self.queue_names = list(names) or ['Ana kuyruk']
+        if self.selected_queue not in self.queue_names:
+            self.selected_queue = self.queue_names[0]
+        while self.queue_row_lay.count():
+            w = self.queue_row_lay.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        if len(self.queue_names) > 1:
+            seg, btns = segmented([(q, q) for q in self.queue_names], lambda v: setattr(self, 'selected_queue', v))
+            btns[self.selected_queue].setChecked(True)
+            self.queue_row_lay.addWidget(option_row('Kuyruk', 'Bu indirme seçilen kuyruğa gider.', seg))
+            self.queue_row_host.show()
+        else:
+            self.queue_row_host.hide()
+
+    def set_default_quality(self, value):
+        self.default_quality = value if value in ('best', '1080', '720') else 'best'
 
     def _update_total(self):
         if self.loading:
@@ -772,14 +873,30 @@ class AddDialog(QWidget):
     def choice(self):
         if not self.playlist.isHidden():
             return dict(url=self.url.text().strip(), videos=self._selected_videos(), folder=self.folder,
-                        mode='video', quality=self.resolution.currentText())
+                        mode='audio' if self.resolution.currentText().startswith('MP3') else 'video',
+                        quality=self.resolution.currentText(), queue=self.selected_queue,
+                        subtitles=self._subtitles(), separate_subtitles=self.separate_subtitles)
         if self.mode == 'file':
-            return dict(url=self.url.text(), mode='file', name=self.name_edit.text().strip(), folder=self.folder,
-                        blackbox=self.blackbox, **self.extra)
+            return dict(self.extra, url=self.url.text(), mode='file', name=self.name_edit.text().strip(),
+                        folder=self.folder, queue=self.selected_queue, blackbox=self.blackbox)
         label, _, mb = self._list()[self.pick[self.mode]]
-        return dict(url=self.url.text(), mode=self.mode, folder=self.folder, quality=label, subtitles=self.sub,
-                    cut=self.cut, **self.extra, start=self.start_edit.text() if self.cut else None, end=self.end_edit.text() if self.cut else None,
-                    size_mb=mb * self._fraction())
+        out = dict(url=self.url.text(), mode=self.mode, folder=self.folder, queue=self.selected_queue,
+                   quality=label, subtitles=self._subtitles(), separate_subtitles=self.separate_subtitles,
+                   cut=self.cut, **self.extra, start=self.start_edit.text() if self.cut else None,
+                   end=self.end_edit.text() if self.cut else None, size_mb=mb * self._fraction())
+        typed = self.media_name.text().strip()
+        if typed and typed != getattr(self, '_initial_media_title', ''):
+            from utils import clean_filename
+            out['name'] = clean_filename(typed)
+        return out
+
+    def _subtitles(self):
+        """2.0.7: languages to embed: the browser's pick, else the site's Turkish and English tracks."""
+        if not self.sub or self.mode != 'video' or self.cut:
+            return ()
+        if self.sub_pick in self.sub_tracks:
+            return (self.sub_pick,)
+        return tuple(lang for lang in self.sub_tracks if lang.split('-')[0].split('_')[0].lower() in ('tr', 'en'))
 
     # ---- show / hide ----
     def open_with(self, host: QWidget, url='', from_browser=False, extra=None, probe=True):
@@ -787,6 +904,11 @@ class AddDialog(QWidget):
         self._reset_list()
         self.chip.setVisible(from_browser)
         self.preferred_height = None
+        self.sub = True
+        self.sub_switch.setChecked(True)
+        self.sub_pick = None
+        self.media_name.clear()
+        self._initial_media_title = ''
         self.extra = dict(extra or {})
         self.url.setText(url)
         self.open_over(host)
@@ -808,8 +930,30 @@ class AddDialog(QWidget):
         self.preferred_height = None if audio else height
         self.mode_buttons['audio' if audio else 'video'].click()
 
+    def prefer_subtitle(self, lang):
+        """2.0.7: the browser menu's Altyazı choice: a language, or '' for Altyazısız."""
+        self.sub = bool(lang)
+        self.sub_switch.setChecked(self.sub)
+        self.sub_pick = lang or None
+
+    def _fit_modal(self):
+        """Keep the modal snug to its content without ever clipping header/footer on short windows."""
+        self.body_host.adjustSize()
+        body_h = self.body_host.sizeHint().height()
+        max_h = max(360, self.height() - 32)
+        chrome_h = 132  # header + footer + margins
+        avail_body = max(200, max_h - chrome_h)
+        self.body_scroll.setFixedHeight(min(body_h + 6, avail_body))
+        self.modal.setMaximumHeight(max_h)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.isVisible():
+            self._fit_modal()
+
     def open_over(self, host: QWidget):
         self.setGeometry(host.rect())
+        self._fit_modal()
         self.show()
         self.raise_()
         self.setFocus()

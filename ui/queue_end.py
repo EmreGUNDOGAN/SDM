@@ -3,10 +3,11 @@ lock, a bottom-right card counts 60 s down (ring + seconds, amber in the last 10
 it never takes focus. `queue_actions.Countdown` owns the timing and the OS call; a new download cancels it."""
 from PySide6.QtCore import QObject, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from queue_actions import COUNTDOWN_SECONDS, Countdown
 from ui import theme
+from ui.widgets import PopupFrame
 
 TEXT = {  # action: (title, button, description)
     'shutdown': ('bilgisayar kapanacak', 'Şimdi kapat', 'Açık programlardaki kaydedilmemiş işler kaybolabilir. Süre '
@@ -38,10 +39,9 @@ class Ring(QWidget):
         p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, str(int(self.left)))
 
 
-class QueueEndWindow(QFrame):
+class QueueEndWindow(PopupFrame):
     def __init__(self, action, files):
         super().__init__()
-        self.setObjectName('doneWin')
         self.setWindowFlags(Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint
                             | Qt.WindowType.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)

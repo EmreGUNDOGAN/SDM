@@ -26,7 +26,7 @@ def main():
     assert w.stack.currentWidget() is s
     assert not s.bar.isVisible()
     s.switches['clip'].click()  # N6: "bitince uyut" moved to Kuyruk › Kuyruk bitince
-    s.limit_buttons[5].click()
+    s.limit_choice.buttons[5].click()
     s.conn.setValue(8)
     assert s.changes() == 3 and s.bar.isVisible() and s.changes_label.text().startswith('3 ')
     s.revert()
@@ -39,7 +39,7 @@ def main():
     assert theme.C['bg'] == theme.LIGHT['bg']  # applied live before saving
     s.save()
     assert got and got[0]['look'] == 'light' and s.changes() == 0
-    s.limit_buttons[2].click()  # leave one unsaved change visible in the grab
+    s.limit_choice.buttons[2].click()  # leave one unsaved change visible in the grab
     out = Path('build')
     out.mkdir(exist_ok=True)
 

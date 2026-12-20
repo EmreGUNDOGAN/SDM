@@ -10,6 +10,7 @@ import os
 import re
 import socket
 import ssl
+import time
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import requests
@@ -100,6 +101,9 @@ class StreamSession(requests.Session):
         self.media_headers = page_headers(headers.get('Referer'))
         if headers != self.media_headers:
             raise StreamValidationError('Geçersiz medya başlıkları')
+        # 2.0.9: CDNs behind Cloudflare answer 403 to a request with no browser User-Agent
+        from download_engine import DEFAULT_USER_AGENT
+        self.media_headers['User-Agent'] = DEFAULT_USER_AGENT
         self.initial, self.stopped = initial, stopped
         self.reservation, self.capacity = reservation, capacity
         self.consumer = consumer
@@ -116,7 +120,9 @@ class StreamSession(requests.Session):
             from budget_http import attach_response
             lease = origin_budget.GLOBAL_BUDGET.connection(url, self.initial, self.stopped,
                                                            self.reservation())
-            connection = http.client.HTTPConnection(parsed.hostname,
+            # 2.0.9: the class must match the scheme, or Host reads "name:443" and Cloudflare CDNs answer 403
+            connection_class = http.client.HTTPSConnection if parsed.scheme == 'https' else http.client.HTTPConnection
+            connection = connection_class(parsed.hostname,
                 parsed.port or (443 if parsed.scheme == 'https' else 80), timeout=timeout)
             sock = None
             try:
@@ -133,6 +139,9 @@ class StreamSession(requests.Session):
                 if sock is None:raise OSError('Medya sunucusuna bağlanılamadı')
                 if parsed.scheme == 'https':
                     context = ssl.create_default_context(cafile=requests.certs.where())
+                    # 2.0.9: same TLS hello as http.client's HTTPSConnection; Cloudflare CDNs answer 403 to the bare one
+                    context.set_alpn_protocols(['http/1.1'])
+                    if context.post_handshake_auth is not None:context.post_handshake_auth = True
                     sock = context.wrap_socket(sock, server_hostname=parsed.hostname.encode('idna').decode())
                 connection.sock = sock
                 headers = dict(self.media_headers, **{'Accept-Encoding': 'identity', 'Connection': 'close'})
@@ -171,6 +180,29 @@ class StreamSession(requests.Session):
         raise StreamValidationError('Çok fazla medya yönlendirmesi')
 
 
+def backoff(n):  # yt-dlp calls sleep functions as f(n=attempt), attempt from 0
+    return min(2 ** n, 30)
+
+
+RETRY_AFTER_LIMIT = 300  # 2.0.10: a longer wait is left to the download's own reconnect
+
+
+def retry_after(value, now=None):
+    """Seconds a 429/503 asks to wait (a number or an HTTP date); None when absent, invalid or too long."""
+    if not value:
+        return None
+    value = value.strip()
+    if value.isdigit():
+        seconds = int(value)
+    else:
+        from email.utils import parsedate_to_datetime
+        try:
+            seconds = parsedate_to_datetime(value).timestamp() - (time.time() if now is None else now)
+        except (TypeError, ValueError, OverflowError):
+            return None
+    return max(0.0, float(seconds)) if seconds <= RETRY_AFTER_LIMIT else None
+
+
 class StreamYoutubeDL(YoutubeDL):
     """All extractor and native downloader requests use the guarded transport."""
     def __init__(self, options, headers):
@@ -184,7 +216,11 @@ class StreamYoutubeDL(YoutubeDL):
         self.blocked_error = None
         super().__init__(dict(options, http_headers=headers, proxy='', cachedir=False,
             hls_prefer_native=None, external_downloader={}, enable_file_urls=False,
-            fixup='never', skip_unavailable_fragments=False))
+            fixup='never', skip_unavailable_fragments=False,
+            # 2.0.9: rate-limited CDNs (429). Through the API yt-dlp retries a fragment 0 times unless told;
+            # retry each one up to 10 times, waiting 1, 2, 4 … 30 s, instead of failing in seconds
+            fragment_retries=options.get('fragment_retries', 10),
+            retry_sleep_functions=dict({'http': backoff, 'fragment': backoff}, **options.get('retry_sleep_functions', {}))))
 
     def close(self):
         self.stream_session.close()
@@ -203,9 +239,22 @@ class StreamYoutubeDL(YoutubeDL):
         url = request if isinstance(request, str) else request.url
         headers = {} if isinstance(request, str) else request.headers
         method = 'GET' if isinstance(request, str) else request.method
+        owner = self.params.get('sdm_task')
         try:
-            response = self.stream_session.request(method, url, headers=headers, stream=True,
-                timeout=self.params.get('socket_timeout') or 20)
+            for attempt in range(4):
+                response = self.stream_session.request(method, url, headers=headers, stream=True,
+                    timeout=self.params.get('socket_timeout') or 20)
+                # 2.0.10: a rate-limited CDN says how long to wait (Retry-After: 227); wait that long
+                # instead of spending the fragment retries in 30 s
+                delay = retry_after(response.headers.get('Retry-After')) if response.status_code in (429, 503) else None
+                if delay is None or attempt == 3:
+                    break
+                response.close()
+                if owner is not None:owner.wait_note = f'Site bekletiyor · {round(delay)} sn'
+                stopped = owner._cancel_flag.wait(delay) if owner is not None else time.sleep(delay)
+                if owner is not None:owner.wait_note = None
+                if stopped:
+                    raise requests.ConnectionError('İndirme durduruldu')
             result = Response(response.raw, response.url, response.headers, response.status_code, response.reason)
             if response.status_code >= 400:
                 response.close()
@@ -233,6 +282,11 @@ def checked_info(info, kind):
                  'dash': ('http_dash_segments', 'http_dash_segments_generator')}
     if any(f.get('protocol') not in protocols[kind] for f in formats):
         raise StreamValidationError('Medya türü akışla uyuşmuyor')
+    # 2.0.9: a playlist with separate audio tracks and no CODECS leaves the picture's audio unknown, so
+    # "bestvideo+bestaudio" fell back to the silent picture alone; such a picture carries no sound
+    if any(f.get('vcodec') == 'none' for f in formats):
+        for f in formats:
+            if f.get('vcodec') != 'none' and f.get('acodec') is None:f['acodec'] = 'none'
     if info.get('formats'):info['formats'] = formats
     return info
 
@@ -245,14 +299,47 @@ def extract_stream(ydl, url, kind):
         raise
 
 
-def fetch_stream_formats(media_url, page_url, kind, title=''):
+def subtitle_tracks(tracks):
+    """2.0.8: subtitle files the player loaded beside the stream (from the extension) -> [(lang, url, name)].
+    The language comes from the track's label or address; the same input always gives the same codes."""
+    if tracks is None:
+        return []
+    if not isinstance(tracks, list) or len(tracks) > 10:
+        raise StreamValidationError('Geçersiz altyazı listesi')
+    result, used = [], set()
+    for track in tracks:
+        if not isinstance(track, dict) or not isinstance(track.get('label', ''), str) or len(track.get('label', '')) > 60:
+            raise StreamValidationError('Geçersiz altyazı listesi')
+        url = track.get('url')
+        label = track.get('label', '').strip()
+        text = f'{label} {http_url(url).path}'.lower()
+        lang = ('tr' if re.search(r't(ü|u)rk|(^|[^a-z])tr([^a-z]|$)', text) else
+                'en' if re.search(r'engl|ngiliz|(^|[^a-z])en([^a-z]|$)', text) else '')  # 'İ'.lower() is 'i̇'
+        if not lang or lang in used:
+            lang = f'sub{len(result) + 1}'
+        used.add(lang)
+        result.append((lang, url, label or {'tr': 'Türkçe', 'en': 'English'}.get(lang, f'Altyazı {len(result) + 1}')))
+    return result
+
+
+def add_subtitle_tracks(info, tracks):
+    """Offer the player's files as yt-dlp subtitles when the manifest itself lists no usable tracks."""
+    from video_downloader import subtitle_options
+    if tracks and not subtitle_options(info):
+        info['subtitles'] = {lang: [{'url': url, 'ext': 'srt' if url.lower().split('?')[0].endswith('.srt') else 'vtt',
+                                     'name': name}] for lang, url, name in tracks}
+    return info
+
+
+def fetch_stream_formats(media_url, page_url, kind, title='', tracks=None):
     from video_downloader import format_options, tool_options
     from utils import clean_filename
     _, headers = stream_spec(media_url, page_url, kind)
+    tracks = subtitle_tracks(tracks)
     options = dict(quiet=True, no_warnings=True, noplaylist=True, skip_download=True,
                    socket_timeout=20, allow_unplayable_formats=True, **tool_options())
     with StreamYoutubeDL(options, headers) as ydl:
-        info = extract_stream(ydl, media_url, kind)
+        info = add_subtitle_tracks(extract_stream(ydl, media_url, kind), tracks)
     if title:info['title'] = clean_filename(title)
     result = format_options(info)
     if kind == 'file' and ('formats' not in info or info['formats']):
