@@ -4,19 +4,25 @@ from urllib.parse import urlsplit
 from pathlib import PurePosixPath
 
 
+BYPASS_KEYS = ('alt', 'ctrl', 'shift', 'off')
+
+
 def normalize_domain(value):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError('Geçerli bir site adı girin.')
     value = value.strip().lower()
     if '://' not in value:
         value = 'https://' + value
     parsed = urlsplit(value)
     host = (parsed.hostname or '').strip('.').removeprefix('*.')
-    if not host or '/' in host or ' ' in host or parsed.username or parsed.password:
+    if (parsed.scheme not in ('http', 'https') or not host or any(ch.isspace() for ch in host)
+            or any(ch in host for ch in ('*', ',', ';', '\\')) or parsed.username is not None or parsed.password is not None):
         raise ValueError('Geçerli bir site adı girin: canva.com')
     return host.encode('idna').decode('ascii')
 
 
 def excluded(url, settings):
-    host = (urlsplit(url or '').hostname or '').lower().strip('.')
+    host = (urlsplit(url or '').hostname or '').lower().strip('.').encode('idna').decode('ascii')
     return any(host == domain or host.endswith('.' + domain)
                for domain in settings.get('excluded_sites', ['canva.com']))
 
@@ -32,4 +38,6 @@ def should_capture(url, source_url, settings, filename=''):
         return False
     allowed = settings.get('capture_extensions', [])
     extension = PurePosixPath(filename or urlsplit(url).path).suffix.lower().lstrip('.')
-    return not allowed or extension in allowed
+    if any(extension == value.lower().lstrip('.') for value in settings.get('excluded_extensions', [])):
+        return False
+    return not allowed or any(extension == value.lower().lstrip('.') for value in allowed)

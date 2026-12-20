@@ -38,6 +38,8 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "auto_scan": True,
     "excluded_sites": ['canva.com'],
     "capture_extensions": [],
+    "excluded_extensions": [],
+    "browser_bypass": "alt",
     "capture_paused_until": 0,
     "update_check_on_start": False,
     "completion_sound": False,

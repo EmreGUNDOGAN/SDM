@@ -51,6 +51,12 @@ def main(argv=None):
         from database import DownloadDatabase
         DownloadDatabase().recover_interrupted_downloads()
         if '--smoke-test' not in args:
+            from utils import load_settings, save_settings
+            settings = load_settings()
+            if settings.get('capture_paused_until') == -1:
+                settings['capture_paused_until'] = 0
+                if not save_settings(settings):
+                    raise OSError('Tarayıcı yakalama duraklatması kaldırılamadı.')
             from browser_bridge import BrowserBridge
             bridge = BrowserBridge()
             bridge.start()

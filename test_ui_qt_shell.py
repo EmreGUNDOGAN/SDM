@@ -63,6 +63,33 @@ class ShellTests(unittest.TestCase):
         self.shell = Shell(self.app, self.window, self.link, self.settings, self.bridge)
         self.window.show()
 
+    def test_video_playlist_selection_and_queue(self):
+        from PySide6.QtCore import Qt
+        d = self.window.add_dialog
+        url = 'https://www.youtube.com/playlist?list=demo'
+        entries = [('https://www.youtube.com/watch?v=' + str(i), f'Video {i}') for i in range(3)]
+        d.open_with(self.window, url, probe=False)
+        self.link._found(url, dict(kind='playlist', entries=entries))
+        self.assertTrue(d.playlist.isVisible())
+        d.select_all.click()
+        self.assertFalse(d.now.isEnabled())
+        d.select_all.click()
+        d.videos.item(1).setCheckState(Qt.CheckState.Unchecked)
+        d.resolution.setCurrentText('720p')
+        with patch.object(self.link, 'notice'):
+            d.queue.click()
+        views = self.media.snapshot()
+        self.assertEqual([v.file_name for v in views], ['Video 0.mp4', 'Video 2.mp4'])
+        self.assertTrue(all(v.state == c.State.QUEUED for v in views))
+        rows = [self.adapter.database.get_download(v.download_id) for v in views]
+        self.assertEqual([row['url'] for row in rows], [entries[0][0], entries[2][0]])
+        import json
+        self.assertTrue(all(json.loads(row['options_json'])['height'] == 720 for row in rows))
+        d.open_with(self.window, '')
+        self.link._found(url, dict(kind='playlist', entries=entries))
+        self.assertTrue(d.playlist.isHidden())
+        self.assertFalse(d.now.isEnabled())
+
     def tearDown(self):
         self.shell.timer.stop()
         self.shell.tray.hide()
@@ -340,6 +367,9 @@ class ShellTests(unittest.TestCase):
         self.assertEqual(self.link.summary()[0], 'paused')
         self.link.items = [dict(state='err', speed=0), dict(state='down', speed=1)]
         self.assertEqual(self.link.summary()[0], 'err')
+        self.link.items = [dict(state='err', speed=0, size=0, done=0, name='Hata'), dict(state='paused', speed=0, size=0, done=0, name='Duraklatıldı')]
+        self.shell._tick()
+        self.assertEqual(self.shell.tray.pause_act.text(), 'Hepsini sürdür')
         self.link.items = []
         self.assertEqual(self.link.summary()[1], 'Kuyruk boş')
 

@@ -169,7 +169,7 @@ async function streamRequest(message, sender) {
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.tab && sender.id === chrome.runtime.id && message.type === 'bypass') {
-    try { if (/^https?:\/\//i.test(message.url)) bypassed.set(new URL(message.url).href, Date.now()); } catch { /* not a URL */ }
+    rememberClick(message, sender);
     return;
   }
   if (sender.tab && sender.id === chrome.runtime.id && message.type === 'stream-state') {
@@ -281,7 +281,7 @@ function takeCookie(url) {
   return item && Date.now() - item.time <= COOKIE_MS ? item.cookie : undefined;
 }
 function excluded(url, domains) {
-  try { const host = new URL(url).hostname.toLowerCase(); return domains.some(d=>host===d || host.endsWith('.'+d)); }
+  try { const host = new URL(url).hostname.toLowerCase().replace(/\.+$/, ''); return domains.some(d=>host===d || host.endsWith('.'+d)); }
   catch { return false; }
 }
 async function waitDecision(ticket) {
@@ -293,29 +293,60 @@ async function waitDecision(ticket) {
   }
   throw new Error('Seçim zaman aşımına uğradı');
 }
-// Alt+click on a link leaves that download to the browser (content script reports it on mousedown).
-const bypassed = new Map();
-function isBypassed(item) {
-  const now = Date.now();
-  for (const [url, time] of bypassed) if (now - time > 10000) bypassed.delete(url);
-  return bypassed.has(item.url) || bypassed.has(item.finalUrl);
+// Keep only brief, one-use click intents. A repeated download of the same URL is a new decision.
+const clicks = [];
+function rememberClick({url, key}, sender) {
+  if (!['alt','ctrl','shift'].includes(key)) return;
+  try {
+    const link = url ? new URL(url) : null;
+    if (link && !['http:', 'https:'].includes(link.protocol)) return;
+    if (link) link.hash = '';
+    const click = {url:link?.href, key, source:sender.url, tab:sender.tab.id, time:Date.now()};
+    clicks.push(click);
+    if (clicks.length > 32) clicks.shift();
+    setTimeout(() => {
+      const index = clicks.indexOf(click);
+      if (index !== -1) clicks.splice(index, 1);
+    }, 10000);
+  } catch { /* invalid link */ }
+}
+async function browserOnly(item, tab) {
+  if (item.byExtensionId === chrome.runtime.id) return true;
+  const urls = [item.url, item.finalUrl].map(url => url?.split('#')[0]);
+  const match = clicks.findIndex(c => {
+    if (Date.now() - c.time > (c.url ? 10000 : 2000)) return false;
+    if (item.referrer && c.source && new URL(item.referrer).origin !== new URL(c.source).origin) return false;
+    return c.url ? urls.includes(c.url) : c.tab === tab?.id && c.source === tab.url;
+  });
+  if (match < 0) return false;
+  const [click] = clicks.splice(match, 1);
+  const pref = await chrome.runtime.sendNativeMessage(HOST, {action:'browser-bypass'});
+  return click.key === (pref?.browser_bypass || 'alt');
+}
+
+async function captureSource(item, tab) {
+  const source = item.referrer || tab?.url || '';
+  const settings = await request('/settings', {});
+  if (!settings.capture || [source, item.url, item.finalUrl].some(url => excluded(url, settings.excluded_sites || []))) return null;
+  const file = item.filename || new URL(item.finalUrl || item.url).pathname;
+  const ext = file.split('.').pop().toLowerCase();
+  if (settings.excluded_extensions?.some(v => v.toLowerCase().replace(/^\./,'') === ext)) return null;
+  if (settings.capture_extensions?.length && !settings.capture_extensions.some(v => v.toLowerCase().replace(/^\./,'') === ext)) return null;
+  return source;
 }
 
 // Chromium: decide before a file name (or Save As) is chosen, so a captured download never shows up.
 // suggest() must be called on every path, or the browser download waits forever.
 if (chrome.downloads?.onDeterminingFilename) chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
-  if (!/^https?:\/\//i.test(item.finalUrl || item.url) || isBypassed(item)) { suggest(); return; }
+  if (!/^https?:\/\//i.test(item.finalUrl || item.url)) { suggest(); return; }
   (async () => {
     let keep = true;
     try {
-      const tab = (await chrome.tabs.query({active:true,lastFocusedWindow:true}))[0];
-      const source = item.referrer || tab?.url || '';
-      if (excluded(source,['canva.com']) || excluded(item.finalUrl || item.url,['canva.com'])) return;
+      const [tab] = await chrome.tabs.query({active:true,lastFocusedWindow:true});
+      if (await browserOnly(item, tab)) return;
+      const source = await captureSource(item, tab);
+      if (source === null) return;
       capturing.add(item.id);
-      const settings = await request('/settings', {});
-      if (!settings.capture || excluded(source,settings.excluded_sites || []) || excluded(tab?.url,settings.excluded_sites || [])) return;
-      const ext = (item.filename || new URL(item.url).pathname).split('.').pop().toLowerCase();
-      if (settings.capture_extensions?.length && !settings.capture_extensions.includes(ext)) return;
       const result = await request('/file', {url:item.finalUrl || item.url, source_url:source,filename:item.filename,
         cookie:takeCookie(item.finalUrl || item.url)});
       keep = await waitDecision(result.ticket) === 'browser';
@@ -330,26 +361,19 @@ if (chrome.downloads?.onDeterminingFilename) chrome.downloads.onDeterminingFilen
 });
 
 else if (chrome.downloads?.onCreated) chrome.downloads.onCreated.addListener(item => {
-  if (item.state !== 'in_progress' || !/^https?:\/\//i.test(item.finalUrl || item.url) || isBypassed(item)) return;
+  if (item.state !== 'in_progress' || !/^https?:\/\//i.test(item.finalUrl || item.url)) return;
   (async () => {
     let paused = false;
     try {
-      const tab = (await chrome.tabs.query({active:true,lastFocusedWindow:true}))[0];
-      const source = item.referrer || tab?.url || '';
-      if (excluded(source,['canva.com']) || excluded(item.finalUrl || item.url,['canva.com'])) return;
+      const [tab] = await chrome.tabs.query({active:true,lastFocusedWindow:true});
+      if (await browserOnly(item, tab)) return;
       const current = (await chrome.downloads.search({id:item.id}))[0];
       if (!current || current.state !== 'in_progress' || current.paused) return;
       capturing.add(item.id);
       await chrome.downloads.pause(item.id);
       paused = true;
-      const settings = await request('/settings', {});
-      if (!settings.capture || excluded(source,settings.excluded_sites || []) || excluded(tab?.url,settings.excluded_sites || [])) {
-        await chrome.downloads.resume(item.id);return;
-      }
-      const ext = (item.filename || new URL(item.url).pathname).split('.').pop().toLowerCase();
-      if (settings.capture_extensions?.length && !settings.capture_extensions.includes(ext)) {
-        await chrome.downloads.resume(item.id);return;
-      }
+      const source = await captureSource(item, tab);
+      if (source === null) { await chrome.downloads.resume(item.id); return; }
       const result = await request('/file', {url:item.finalUrl || item.url, source_url:source,filename:item.filename,
         cookie:takeCookie(item.finalUrl || item.url)});
       const action = await waitDecision(result.ticket);
@@ -367,11 +391,16 @@ else if (chrome.downloads?.onCreated) chrome.downloads.onCreated.addListener(ite
 chrome.runtime.onInstalled.addListener(()=>{
   chrome.contextMenus.removeAll(()=>{
     chrome.contextMenus.create({id:'sdm-download',title:'SDM ile indir',contexts:['video','audio','link']});
+    chrome.contextMenus.create({id:'sdm-browser',title:'Tarayıcıyla indir',contexts:['link'],targetUrlPatterns:['http://*/*','https://*/*']});
     chrome.contextMenus.create({id:'sdm-exclude',title:'Bu sitede SDM yakalamasını kapat',contexts:['page']});
   });
 });
 chrome.contextMenus.onClicked.addListener(async (info,tab)=>{
   try {
+    if (info.menuItemId === 'sdm-browser' && /^https?:\/\//i.test(info.linkUrl)) {
+      await chrome.downloads.download({url:info.linkUrl});
+      return;
+    }
     if(info.menuItemId==='sdm-exclude') {
       await request('/capture-control',{exclude:new URL(info.pageUrl || tab.url).hostname}); return;
     }

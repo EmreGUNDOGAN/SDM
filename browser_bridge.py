@@ -93,6 +93,7 @@ def validate_url(url):
 class BrowserBridge:
     def __init__(self):
         self.pending = queue.Queue(maxsize=32)
+        self.capture_changed = threading.Event()
         self.decisions = {}
         self.decision_lock = threading.Lock()
         self.client_lock=threading.Lock();self.clients={}
@@ -163,7 +164,9 @@ class BrowserBridge:
                         settings = load_settings()
                         return self.send_json(200, {'capture':capture_enabled(settings),
                             'excluded_sites':settings.get('excluded_sites',['canva.com']),
+                            'excluded_extensions':settings.get('excluded_extensions',[]),
                             'capture_extensions':settings.get('capture_extensions',[]),
+                            'browser_bypass':settings.get('browser_bypass','alt'),
                             # 2.0 has one Qt look: a design left from the Tk themes (orange Pano) must not
                             # restyle the video button, so the neutral default is always sent.
                             'design':'atlas'})
@@ -185,6 +188,7 @@ class BrowserBridge:
                             settings['excluded_sites'] = sorted(set(settings.get('excluded_sites',[]) + [domain]))
                         if not save_settings(settings):
                             raise ValueError('Ayarlar kaydedilemedi')
+                        bridge.capture_changed.set()
                         return self.send_json(200,{'ok':True})
                     if self.path == '/file':
                         if not should_capture(data.get('url'),data.get('source_url'),load_settings(),data.get('filename','')):

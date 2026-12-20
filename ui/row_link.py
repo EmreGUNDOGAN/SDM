@@ -122,7 +122,16 @@ class RowLink(QObject):
 
     # ---- row menu ----
     def act(self, did, key):
-        if key == 'restart':
+        if key == 'copy_link':
+            from PySide6.QtGui import QGuiApplication
+            row = self.db.get_download(did)
+            if row and is_valid_url(row['url']):
+                if self.shell:
+                    self.shell.clip_seen = row['url'].strip()
+                QGuiApplication.clipboard().setText(row['url'])
+                if self.link.notice:
+                    self.link.notice('Bağlantı kopyalandı', 'Dosya adresi panoya alındı.')
+        elif key == 'restart':
             self.restart(did)
         elif key == 'refresh_url':
             self.refresh_url_dialog(did)

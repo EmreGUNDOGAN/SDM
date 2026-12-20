@@ -5,6 +5,7 @@ import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 os.environ.setdefault('SDM_DATA_DIR', tempfile.mkdtemp(prefix='sdm-torrent-page-'))
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication, QMenu
 
 import engine_contract as c
@@ -23,6 +24,10 @@ def view(did, name, state, torrent, **kw):
 
 
 class TorrentPageTests(unittest.TestCase):
+    def setUp(self):
+        # Destroy this test's Qt objects while QApplication is still alive, as ui.app does.
+        self.addCleanup(QCoreApplication.sendPostedEvents, None, QEvent.Type.DeferredDelete)
+
     def test_item_carries_torrent_fields_and_http_defaults(self):
         t = item(view(1, 'a.iso', c.State.DOWNLOADING, True, upload_bps=2000, peers=7, peers_known=30))
         self.assertEqual((t['torrent'], t['up'], t['peers'], t['peers_known']), (True, 2000, 7, 30))
@@ -31,12 +36,14 @@ class TorrentPageTests(unittest.TestCase):
 
     def test_rail_has_torrent_right_after_kuyruk(self):
         w = MainWindow()
+        self.addCleanup(w.deleteLater)
         self.assertEqual(list(w.rail.buttons)[:2], ['queue', 'torrent'])
         w.go('torrent')
         self.assertIs(w.stack.currentWidget(), w.torrent)
 
     def test_page_lists_only_what_it_is_given_with_peer_and_rate_columns(self):
         page = TorrentPage()
+        self.addCleanup(page.deleteLater)
         items = [item(view(1, 'a.iso', c.State.DOWNLOADING, True, upload_bps=1_100_000, peers=38, peers_known=153)),
                  item(view(2, 'Torrent · bilgiler alınıyor', c.State.QUEUED, True))]
         items[0]['speed'] = 12.4
@@ -52,6 +59,7 @@ class TorrentPageTests(unittest.TestCase):
         it = item(view(1, 'a.iso', c.State.DOWNLOADING, True))
         limits, picked = {}, []
         menu = row_menu(None, picked.append, item=it, limits=limits)
+        self.addCleanup(menu.deleteLater)
         names = [a.text().split('\t')[0] for a in menu.actions() if not a.isSeparator()]
         self.assertEqual(names[:3], ['Duraklat', 'Durdur', 'Klasörü aç'])
         self.assertIn('İndirme hızı', names)
@@ -65,12 +73,14 @@ class TorrentPageTests(unittest.TestCase):
         self.assertEqual(limits[1]['ul'], 1000 * 1024)
         # re-opening remembers the choice
         again = row_menu(None, picked.append, item=it, limits=limits)
+        self.addCleanup(again.deleteLater)
         sub = next(a for a in again.actions() if a.text().startswith('Gönderme hızı')).menu()
         self.assertEqual([a.text() for a in sub.actions() if a.isChecked()], ['1 MB/sn'])
 
     def test_plain_download_menu_has_no_upload_menu_and_start_when_paused(self):
         it = item(view(2, 'b.zip', c.State.PAUSED, False))
         menu = row_menu(None, lambda k: None, item=it, limits={})
+        self.addCleanup(menu.deleteLater)
         names = [a.text().split('\t')[0] for a in menu.actions() if not a.isSeparator()]
         self.assertIn('Devam et', names)
         self.assertFalse(next(a for a in menu.actions() if a.text() == 'Durdur').isEnabled())
@@ -79,6 +89,8 @@ class TorrentPageTests(unittest.TestCase):
 
     def test_tray_has_download_and_upload_menus_and_remembers_upload(self):
         tray = Tray()
+        self.addCleanup(tray.menu.deleteLater)
+        self.addCleanup(tray.deleteLater)
         got = []
         tray.upload_changed.connect(got.append)
         titles = [a.text() for a in tray.menu.actions() if a.menu()]

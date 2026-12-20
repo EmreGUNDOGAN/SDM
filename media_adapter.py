@@ -165,6 +165,9 @@ class MediaAdapter:
                    'audio': {'codec': command.audio_codec, 'bitrate': command.audio_bitrate} if audio else None,
                    'section': None if command.start_s is None else
                    {'start': float(command.start_s), 'end': float(command.end_s), 'exact': False}}
+        if command.title and not audio:
+            from utils import clean_filename
+            options['preview_title'] = clean_filename(str(command.title))[:140] + '.mp4'
         if command.file_name:
             options['output_name'] = command.file_name
         if command.subtitles:
@@ -441,7 +444,9 @@ class MediaAdapter:
 
     def snapshot(self):
         with self.lock:
-            return [c.DownloadView(r.did, r.run_id, r.seq, r.state, r.path.name, str(r.path.parent),
+            return [c.DownloadView(r.did, r.run_id, r.seq, r.state,
+                                   r.options.get('preview_title', r.path.name) if r.path.name == 'Video.mp4' else r.path.name,
+                                   str(r.path.parent),
                                    urlsplit(r.url).hostname or '', r.size, r.done, r.queue,
                                    self._failure(r) if r.state == c.State.FAILED else None,
                                    c.NextAction.RETRY if r.state == c.State.FAILED else c.NextAction.NONE)

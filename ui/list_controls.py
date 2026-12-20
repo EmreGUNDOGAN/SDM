@@ -50,7 +50,7 @@ class ListControls(QObject):
         self.select_button = QPushButton('Seç')
         self.select_button.setCheckable(True)
         self.select_button.clicked.connect(self.set_selecting)
-        layout.itemAt(1).layout().addWidget(self.select_button)
+        page.filter_bar.addWidget(self.select_button)
         self.bar = QFrame()
         self.bar.setObjectName('previewCard')
         self.bar.setMinimumHeight(52)
@@ -71,7 +71,7 @@ class ListControls(QObject):
             did for did in page.rows if did in self.selected)))
         for button in (all_button, self.clear_button, self.remove_button):
             bl.addWidget(button)
-        layout.insertWidget(3, self.bar)
+        layout.insertWidget(layout.indexOf(page.scroll), self.bar)
         self.set_selecting(False)
 
     def add_row(self, row):

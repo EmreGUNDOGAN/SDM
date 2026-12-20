@@ -59,7 +59,7 @@ class TopBar(QFrame):
         self.paste.setPlaceholderText('Bağlantıyı yapıştır — video, müzik, dosya, akış')
         self.paste.setAccessibleName('Bağlantı')
         self.paste.returnPressed.connect(self._add)
-        self.go = QPushButton('İndir')
+        self.go = QPushButton('İndirme ekle')
         self.go.setProperty('primary', True)
         self.go.setFixedHeight(36)
         self.go.setIcon(QIcon(icon_pixmap('chev', theme.C['on_acc'], 15)))
@@ -77,6 +77,7 @@ class TopBar(QFrame):
         self.limit.picked.connect(self.limit_changed.emit)
         lay.addWidget(self.limit.seg)
         self.pause_btn = icon_button('pause', 'Hepsini duraklat')
+        self.pause_btn.setText('Tümünü duraklat')
         self.pause_btn.clicked.connect(self.pause_all.emit)
         self.theme_btn = icon_button('sun', 'Açık / koyu tema')
         self.theme_btn.clicked.connect(self.toggle_theme.emit)
@@ -85,13 +86,13 @@ class TopBar(QFrame):
 
     def _add(self):
         text = self.paste.text().strip()
-        if text:
-            self.add.emit(text)
-            self.paste.clear()
+        self.add.emit(text)
+        self.paste.clear()
 
     def set_any_paused(self, paused: bool):
         key, tip = ('play', 'Hepsini sürdür') if paused else ('pause', 'Hepsini duraklat')
         self.pause_btn.setIcon(QIcon(icon_pixmap(key, theme.C['tx2'], 16)))
+        self.pause_btn.setText(tip.replace('Hepsini', 'Tümünü'))
         self.pause_btn.setToolTip(tip)
         self.pause_btn.setAccessibleName(tip)
 
@@ -182,7 +183,8 @@ class MainWindow(QWidget):
             for row in page.rows.values():
                 row.set_selected(row.id in page.controls.selected)
             page.layout().setContentsMargins(16, 12, 16, 16)
-            page.side.show()
+            page.side.setVisible(page is self.torrent or self.queue.expanded.isChecked())
+        self.queue.expanded.setEnabled(True)
 
     def open_details(self, item_id):
         if self.locked_open and self.locked_open(item_id):
@@ -194,6 +196,7 @@ class MainWindow(QWidget):
         for rid, row in page.rows.items():
             row.set_selected(rid == item_id)
         # board E2: the drawer covers the window's right 440 px and only the list sits beside it
+        self.queue.expanded.setEnabled(False)
         page.side.hide()
         page.layout().setContentsMargins(16, 12, 16 + self.drawer.width(), 16)
         self.drawer.open_over(self, it)
@@ -231,6 +234,11 @@ class MainWindow(QWidget):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
+        self.rail.set_wide(self.width() >= 1300)
+        wide = self.width() >= 1300
+        self.top.pause_btn.setFixedWidth(168 if wide else 30)
+        self.top.pause_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon if wide else
+                                              Qt.ToolButtonStyle.ToolButtonIconOnly)
         if self.add_dialog.isVisible():
             self.add_dialog.setGeometry(self.rect())
         if self.drawer.isVisible():

@@ -53,7 +53,7 @@ class ListTests(unittest.TestCase):
                     self.app.processEvents()
                     controls = page.controls
                     self.assertEqual(page.header.height(), 32)
-                    self.assertEqual(page.rows[1].minimumHeight(), 52)
+                    self.assertEqual(page.rows[1].minimumHeight(), 52 if key == "torrent" else 82)
                     self.assertEqual(page.layout().contentsMargins().left(), 16)
                     controls.sort_key = None
                     controls.sort('size')
