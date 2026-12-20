@@ -27,7 +27,15 @@ def main():
         return
     raw = sys.stdin.buffer.read(length)
     request = json.loads(raw)
-    if request == {'action':'extension-status'}:
+    if request == {'action': 'browser-bypass'}:
+        # A bypass must not launch the download manager or create a pairing token.
+        config = Path(os.environ.get('SDM_DATA_DIR', str(Path.home() / '.sdm'))) / 'config.json'
+        try:
+            key = json.loads(config.read_text(encoding='utf-8')).get('browser_bypass', 'alt')
+        except (OSError, ValueError, AttributeError):
+            key = 'alt'
+        response = {'browser_bypass': key if key in ('alt', 'ctrl', 'shift', 'off') else 'alt'}
+    elif request == {'action':'extension-status'}:
         response=extension_status()
     elif request != {'action': 'connect'}:
         response = {'error': 'Unsupported action'}

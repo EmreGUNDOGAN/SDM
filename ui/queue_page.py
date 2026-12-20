@@ -11,7 +11,7 @@ CHIP = {'down': 'İndiriliyor', 'paused': 'Duraklatıldı', 'err': 'Bağlantı k
         'wait': 'Sırada'}
 CHIP_COLOR = {'down': 'acc_tx', 'paused': 'amber', 'err': 'coral_tx', 'done': 'mint_tx', 'wait': 'tx3'}
 KIND_ICON = {'video': 'video', 'music': 'note', 'file': 'file', 'stream': 'stream'}
-FILTERS = {'Tümü': None, 'Sürenler': {'down', 'wait', 'paused'}, 'Bitenler': {'done'}, 'Hatalar': {'err'}}
+FILTERS = {'Tümü': None, 'Sürenler': {'down', 'wait', 'paused'}, 'Bitenler': {'done'}, 'Hatalar': {'err'}, 'Duraklatıldı': {'paused'}, 'İndiriliyor': {'down'}, 'Sırada': {'wait'}}
 TYPES = ['Tümü', 'Video', 'Müzik', 'Belge', 'Arşiv', 'Program', 'Diğer']  # N8; item['cat'] from the file name
 ALL_QUEUES = 'Tüm kuyruklar'
 LIMITS = [(0, 'Sınırsız'), (10, '10'), (5, '5'), (2, '2 MB/sn')]
@@ -23,7 +23,7 @@ LINE_MIBS = 25.0  # board 3b: ring = total / 25 MB/s (line capacity; a setting l
 DEFAULT_SETTINGS = dict(par=2, conn=16, limit=0, clip=True, done_toast=True, verify=True,
                         look='dark', anim=True, minimized=False, autostart=True, details=True, donewin=True, dup=True,
                         disk=True, lang='tr', dir='', cats=False, cat_dirs={}, idle_limit=False, idle_min=2, end='none',
-                        cap=True, pause='none', exts=[], sites=[], hud=False, hud_size='normal', sound=False, sound_name='droplet',
+                        cap=True, bypass='alt', pause='none', pause_saved='none', exts=[], skip_exts=[], sites=[], hud=False, hud_size='normal', sound=False, sound_name='droplet',
                         auto_update=False, sponsorblock='off', chapters=True, server_date=False, extract=False, extract_dir='')  # N6 page keys; page_data.settings_values gives the real ones
 ACTION_TIPS = {'pause': 'Duraklat', 'play': 'Devam et', 'retry': 'Tekrar dene', 'folder': 'Klasörde göster',
                'remove': 'Listeden kaldır'}
@@ -127,11 +127,11 @@ class QueueRow(QFrame):
         super().__init__()
         self.torrent = torrent
         self.setObjectName('qrow')
-        self.setMinimumHeight(52)
+        self.setMinimumHeight(52 if torrent else 82)
         self.id = item['id']
         self.kind = QLabel()
         self.kind.setObjectName('kind')
-        self.kind.setFixedSize(28, 28)
+        self.kind.setFixedSize(28, 28 if torrent else 42)
         self.kind.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lock = QLabel(self.kind)   # 2.0.5 Kara kutu badge (taslak sekme 3)
         self.lock.setStyleSheet(f"background: {theme.C['amber']}; border-radius: 7px;")
@@ -147,6 +147,10 @@ class QueueRow(QFrame):
         self.name.setObjectName('nm')
         self.site = ElideLabel()
         self.site.setObjectName('site')
+        if not torrent:
+            self.name.setStyleSheet('font-size: 15px; font-weight: 600;')
+            self.site.setStyleSheet('font-size: 12px;')
+            nb.setSpacing(3)
         nb.addStretch(1)  # name + site sit together in the middle (board .nm/.site, no gap)
         nb.addWidget(self.name)
         nb.addWidget(self.site)
@@ -158,8 +162,8 @@ class QueueRow(QFrame):
         self.bar = ChevronBar()
         self.pct = mono_label(11, color='tx2')
         pl.addStretch(1)
-        pl.addWidget(self.bar)
         pl.addWidget(self.pct)
+        pl.addWidget(self.bar)
         pl.addStretch(1)
         self.date = mono_label(12, color='tx2')   # 2.0.4 taslak B: when it was added
         self.size = mono_label(12, color='tx2')
@@ -169,7 +173,7 @@ class QueueRow(QFrame):
         cb = QHBoxLayout(chip_box)
         cb.setContentsMargins(0, 0, 0, 0)
         self.chip = QLabel()
-        self.chip.setFixedHeight(20)
+        self.chip.setFixedHeight(24)
         cb.addWidget(self.chip, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         cb.addStretch(1)
         self.acts = QWidget()
@@ -214,7 +218,7 @@ class QueueRow(QFrame):
         st = it['state']
         self.kind.setPixmap(icon_pixmap(KIND_ICON.get(it.get('kind', 'file'), 'file'), theme.C['tx2'], 15))
         self.name.setText(it['name'])
-        self.site.setText(f"{it['site']} · {it.get('fmt', '')}")
+        self.site.setText(' · '.join(filter(None, (it['site'], it.get('fmt')))))
         frac = it['done'] / it['size'] if it['size'] else 0
         self.bar.set_progress(frac, st, it.get('speed', 0))
         self.pct.setText(f'{int(frac * 100)}%')
@@ -242,7 +246,7 @@ class QueueRow(QFrame):
             self.chip.setToolTip('Taranana kadar açılamaz; taranmazsa süre bitince kalıcı silinir.')
             self.eta.setText(f'{left // 3600} sa {left % 3600 // 60} dk')   # Kalan: time until it is deleted
             self.eta.setToolTip('Taranmazsa bu süre bitince kalıcı silinir.')
-        self.chip.setStyleSheet(f'color: {col}; border: 1px solid {col}; border-radius: 10px; padding: 1px 8px;'
+        self.chip.setStyleSheet(f'color: {col}; border: none; padding: 0;'
                                 'font-size: 10.5px; font-weight: 700;')
         if st != self.state:
             self.state = st
@@ -293,7 +297,23 @@ class QueuePage(QWidget):
         self.side = self._side()
         outer.addWidget(self.side, 1, Qt.AlignmentFlag.AlignTop)
         lay.addLayout(self._kpis())
-        lay.addLayout(self._qhead())
+        if not torrent:
+            heading = QHBoxLayout()
+            title = QLabel('İndirmeler')
+            title.setStyleSheet('font-size: 25px; font-weight: 700;')
+            heading.addWidget(title)
+            heading.addStretch()
+            self.expanded = QPushButton('Ayrıntılı istatistikler')
+            self.expanded.setCheckable(True)
+            self.expanded.toggled.connect(self.side.setVisible)
+            for widget in self.tiles[2:]:
+                self.expanded.toggled.connect(widget.setVisible)
+                widget.hide()
+            self.side.hide()
+            heading.addWidget(self.expanded)
+            lay.insertLayout(0, heading)
+        self.filter_bar = self._qhead()
+        lay.addLayout(self.filter_bar)
         lay.addLayout(self._qfilter())
         table = QFrame()
         table.setObjectName('table')
@@ -305,7 +325,7 @@ class QueuePage(QWidget):
         self.rows_layout.addWidget(self.header)
         self.rows_layout.addStretch(1)
         self.visible_columns = set(self.column_names)
-        scroll = QScrollArea()
+        self.scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(table)
         lay.addWidget(scroll, 1)
@@ -322,10 +342,18 @@ class QueuePage(QWidget):
         f, l = tile('Toplam hız')
         self.total = QLabel()
         self.spark = Sparkline()
-        l.addWidget(self.total)
-        l.addWidget(self.spark)
+        if self.torrent_mode:
+            l.addWidget(self.total)
+            l.addWidget(self.spark)
+        else:
+            speed = QHBoxLayout()
+            speed.addWidget(self.total)
+            self.spark.setFixedHeight(46)
+            self.spark.setToolTip('Toplam indirme hızı · Son 60 saniye')
+            speed.addWidget(self.spark, 1)
+            l.addLayout(speed)
         self.tiles.append(f)
-        f, l = tile('Kuyruk')
+        f, l = tile('Kuyruk' if self.torrent_mode else 'Etkin indirme')
         counts = QHBoxLayout()
         counts.setSpacing(12)
         self.count_labels = {}
@@ -339,7 +367,16 @@ class QueuePage(QWidget):
             col.addWidget(c)
             counts.addLayout(col)
             self.count_labels[key] = n
-        counts.addStretch(1)
+        if not self.torrent_mode:
+            for key, caption in (('paused', 'duraklatıldı'), ('done', 'tamamlandı')):
+                col = QVBoxLayout()
+                n = mono_label(20, True, 'mint_tx' if key == 'done' else 'amber')
+                col.addWidget(n)
+                col.addWidget(QLabel(caption))
+                counts.addLayout(col)
+                self.count_labels[key] = n
+        if self.torrent_mode:
+            counts.addStretch(1)
         l.addLayout(counts)
         self.tiles.append(f)
         self.kpi = {}
@@ -359,8 +396,14 @@ class QueuePage(QWidget):
             self.kpi[key] = (v, sub)
             self.tiles.append(f)
         for i, t in enumerate(self.tiles):
-            kpis.addWidget(t, 0, i)
-            kpis.setColumnStretch(i, 1)
+            if self.torrent_mode:
+                kpis.addWidget(t, 0, i)
+                kpis.setColumnStretch(i, 1)
+            elif i < 2:
+                kpis.addWidget(t, 0, i * 3, 1, 3)
+            else:
+                kpis.addWidget(t, 1, (i - 2) * 2, 1, 2)
+        for t in self.tiles:
             t.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         return kpis
 
@@ -370,7 +413,9 @@ class QueuePage(QWidget):
         self.tab_group = QButtonGroup(self)
         self.tab_buttons = {}
         self.filter = 'Tümü'
-        for i, label in enumerate(FILTERS):
+        labels = (('Tümü', 'Sürenler', 'Bitenler', 'Hatalar') if self.torrent_mode else
+                  ('Tümü', 'İndiriliyor', 'Duraklatıldı', 'Sırada', 'Bitenler', 'Hatalar'))
+        for i, label in enumerate(labels):
             b = QPushButton(label)
             b.setProperty('tab', True)
             b.setCheckable(True)
@@ -406,12 +451,13 @@ class QueuePage(QWidget):
         row.addWidget(self.queue_btn)
         self.search = QLineEdit()
         self.search.setObjectName('searchBox')
-        self.search.setPlaceholderText('Ad ya da site ara')
+        self.search.setPlaceholderText('Dosya veya site ara')
         self.search.setAccessibleName('Kuyrukta ara')
         self.search.setClearButtonEnabled(True)
-        self.search.setFixedWidth(240)
+        self.search.setMinimumWidth(120)
+        self.search.setMaximumWidth(230)
         self.search.textChanged.connect(lambda _: self.set_filter(self.filter))
-        row.addWidget(self.search)
+        row.addWidget(self.search, 1)
         self.type = 'Tümü'
         self.type_group = QButtonGroup(self)
         self.type_buttons = {}
@@ -560,7 +606,10 @@ class QueuePage(QWidget):
         for k, b in self.tab_buttons.items():  # each count keeps the other filters (queue, search, type)
             n = sum(1 for r in self.rows.values() if self._matches(r, state=False)
                     and (FILTERS[k] is None or r.state in FILTERS[k]))
-            b.setText(f'{k}  {n}')
+            caption = 'Tamamlandı' if k == 'Bitenler' and not self.torrent_mode else k
+            b.setText(f'{caption}  {n}')
+            if not self.torrent_mode and k in ('Sırada', 'Hatalar'):
+                b.setVisible(bool(n) or key == k)
         if hasattr(self, 'controls'):
             self.controls.refresh()
         for k, b in self.type_buttons.items():
@@ -654,11 +703,15 @@ class QueuePage(QWidget):
             row.deleteLater()
         down = [i for i in items if i['state'] == 'down']
         total = sum(i['speed'] for i in down)
-        self.total.setText(self._value(f'{total:.1f}', 'MB/sn'))
+        self.total.setText(self._value(f'{total:.1f}'.replace('.', ','), 'MB/sn'))
         self.spark.set_values(history)
         self.count_labels['down'].setText(str(len(down)))
-        self.count_labels['wait'].setText(str(sum(i['state'] in ('wait', 'paused') for i in items)))
+        if self.torrent_mode:
+            self.count_labels['wait'].setText(str(sum(i['state'] in ('wait', 'paused') for i in items)))
         self.count_labels['err'].setText(str(sum(i['state'] == 'err' for i in items)))
+        if not self.torrent_mode:
+            for state in ('paused', 'wait', 'done'):
+                self.count_labels[state].setText(str(sum(i['state'] == state for i in items)))
         left = sum(i['size'] - i['done'] for i in items if i['state'] in ('down', 'wait', 'paused'))
         v, sub = self.kpi['eta']
         v.setText(self._value(fmt_time(left / total) if total else '—'))

@@ -1,7 +1,7 @@
 """Validated settings backups, excluding all credentials and download history."""
 import json
 from pathlib import Path
-from capture_policy import normalize_domain
+from capture_policy import BYPASS_KEYS, normalize_domain
 from utils import DEFAULT_SETTINGS, normalize_download_settings
 from theme_catalog import LEGACY_THEMES, migrate_settings
 from theme_catalog import DESIGNS, COLOR_MODES, HUD_TEXT_SIZES
@@ -22,9 +22,11 @@ def validate_settings(data):
         default=DEFAULT_SETTINGS[key]
         if type(value) is not type(default):raise ValueError(f'Geçersiz ayar: {key}')
         result[key]=value
+    if 'browser_bypass' in result and result['browser_bypass'] not in BYPASS_KEYS:
+        raise ValueError('Geçersiz tarayıcı kısayolu.')
     if 'excluded_sites' in result:
         result['excluded_sites']=sorted(set(normalize_domain(d) for d in result['excluded_sites']))
-    for key in ('capture_extensions','monitored_extensions','visible_columns','yorunge_visible_columns'):
+    for key in ('capture_extensions','excluded_extensions','monitored_extensions','visible_columns','yorunge_visible_columns'):
         if key in result and any(not isinstance(v,str) or len(v)>80 for v in result[key]):raise ValueError('Geçersiz liste.')
     for key,minimum,maximum in [('default_connections',1,32),('max_simultaneous_downloads',1,10),('speed_limit_kbs',0,1000000),('torrent_upload_kbs',0,1000000)]:
         if key in result and not minimum<=result[key]<=maximum:raise ValueError(f'Geçersiz ayar: {key}')

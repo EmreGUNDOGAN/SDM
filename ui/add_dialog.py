@@ -204,6 +204,7 @@ class AddDialog(QWidget):
     def __init__(self, parent):
         super().__init__(parent)
         self.setObjectName('scrim')
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.mode, self.pick = 'video', {'video': 2, 'audio': 0}
         self.preferred_height = None   # 2.0.5: the quality the browser card was clicked on
         self.lists = {'video': VIDEO, 'audio': AUDIO}
@@ -220,8 +221,8 @@ class AddDialog(QWidget):
         glow = QGraphicsDropShadowEffect(self.modal)   # 2.0.4 taslak A4: mint glow lifts the window off the app
         glow.setBlurRadius(44)
         glow.setOffset(0, 0)
-        tint = QColor(theme.C['mint'])
-        tint.setAlpha(80)
+        tint = QColor(theme.C['bg'])
+        tint.setAlpha(160)
         glow.setColor(tint)
         self.modal.setGraphicsEffect(glow)
         root.addWidget(self.modal)
@@ -232,8 +233,8 @@ class AddDialog(QWidget):
         head = QHBoxLayout()
         head.setContentsMargins(20, 18, 20, 0)
         head.setSpacing(10)
-        title = QLabel('İndirme ekle')
-        title.setStyleSheet('font-size: 17px; font-weight: 700;')
+        self.title = title = QLabel('İndirme ekle')
+        title.setStyleSheet('font-size: 21px; font-weight: 700;')
         self.chip = chip = QLabel('Eklentiden geldi')
         chip.setStyleSheet(f"color: {theme.C['mint_tx']}; border: 1px solid {theme.C['mint_tx']}; "
                            'border-radius: 10px; padding: 1px 8px; font-size: 10.5px; font-weight: 700;')
@@ -262,7 +263,7 @@ class AddDialog(QWidget):
         self.url.setAccessibleName('Bağlantı')
         self.typing = QTimer(self, singleShot=True, interval=450,
                              timeout=lambda: self.link_changed.emit(self.url.text().strip()))
-        self.url.textEdited.connect(lambda _: self.typing.start())
+        self.url.textEdited.connect(self._editing)
         box.addWidget(lab)
         box.addWidget(self.url)
         box.addSpacing(6)
@@ -309,6 +310,24 @@ class AddDialog(QWidget):
         self.preview.addWidget(self._file_card())
         box.addWidget(self.preview)
         m.addLayout(box)
+        from PySide6.QtWidgets import QCheckBox, QComboBox, QListWidget
+        self.playlist = QFrame()
+        playlist_layout = QVBoxLayout(self.playlist)
+        playlist_layout.setContentsMargins(20, 8, 20, 4)
+        self.select_all = QCheckBox('Tümünü seç')
+        self.select_all.clicked.connect(self._select_all)
+        self.videos = QListWidget()
+        self.videos.setFixedHeight(185)
+        self.videos.itemChanged.connect(self._count_selection)
+        self.resolution = QComboBox()
+        self.resolution.setAccessibleName('Video kalitesi')
+        self.resolution.addItems(['En iyi', '2160p', '1440p', '1080p', '720p', '480p'])
+        playlist_layout.addWidget(self.select_all)
+        playlist_layout.addWidget(self.videos)
+        playlist_layout.addWidget(QLabel('Video kalitesi · Seçilen çözünürlük yoksa daha düşük kalite kullanılır.'))
+        playlist_layout.addWidget(self.resolution)
+        self.playlist.hide()
+        m.addWidget(self.playlist)
         # mode + quality grid
         self.media_box = QWidget()
         q = QVBoxLayout(self.media_box)
@@ -542,6 +561,7 @@ class AddDialog(QWidget):
         """prepare_transfer() result for a plain file link: name, size, whether the server serves ranges."""
         if url != self.url.text().strip():
             return
+        self._reset_list()
         self.loading, self.mode = False, 'file'
         self.preview.setCurrentIndex(2)
         self.box_row.show()
@@ -574,7 +594,63 @@ class AddDialog(QWidget):
         self.now.setToolTip('Hemen indir (Enter)')
         motion.rise_in([self.preview, self.file_box])
 
+    def _editing(self):
+        self._reset_list()
+        self.typing.start()
+        self.queue.setEnabled(False)
+        self.now.setEnabled(False)
+
+    def _reset_list(self):
+        self.playlist.hide()
+        self.videos.clear()
+        self.preview.show()
+        self.title.setText('İndirme ekle')
+        self.queue.setText('Sıraya ekle')
+
+    def set_playlist(self, url, result):
+        if url != self.url.text().strip():
+            return
+        from PySide6.QtWidgets import QListWidgetItem
+        from PySide6.QtCore import QSignalBlocker
+        self._media_mode()
+        self.loading = False
+        self.title.setText('Oynatma listesi')
+        for widget in (self.preview, self.media_box, self.sub_row, self.cut_row, self.reveal):
+            widget.hide()
+        self.playlist.show()
+        self.select_all.setText('Tümünü seç · İlk 100 öğe' if len(result['entries']) >= 100 else 'Tümünü seç')
+        self.select_all.setEnabled(bool(result['entries']))
+        with QSignalBlocker(self.videos):
+            self.videos.clear()
+            for link, title in result['entries']:
+                item = QListWidgetItem(title or 'Video', self.videos)
+                item.setData(Qt.ItemDataRole.UserRole, link)
+                item.setCheckState(Qt.CheckState.Checked)
+        self.resolution.setCurrentIndex(max(0, self.resolution.findText(f'{self.preferred_height}p')))
+        self._count_selection()
+
+    def _select_all(self, on):
+        from PySide6.QtCore import QSignalBlocker
+        with QSignalBlocker(self.videos):
+            for i in range(self.videos.count()):
+                self.videos.item(i).setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+        self._count_selection()
+
+    def _selected_videos(self):
+        return [(item.data(Qt.ItemDataRole.UserRole), item.text()) for i in range(self.videos.count())
+                if (item := self.videos.item(i)).checkState() == Qt.CheckState.Checked]
+
+    def _count_selection(self):
+        count = len(self._selected_videos())
+        self.select_all.setChecked(bool(count) and count == self.videos.count())
+        self.total.setText(f'{count} / {self.videos.count()} video' if self.videos.count() else 'Erişilebilir video bulunamadı')
+        self.queue.setText(f'Sıraya ekle ({count})')
+        self.now.setToolTip('Seçili videoları indir')
+        self.queue.setEnabled(bool(count))
+        self.now.setEnabled(bool(count))
+
     def _media_mode(self):
+        self._reset_list()
         if self.mode == 'file':
             self.mode = 'audio' if self.mode_buttons['audio'].isChecked() else 'video'
         self.media_box.show()
@@ -694,6 +770,9 @@ class AddDialog(QWidget):
                            f"{fmt_size(mb * k)}</b>")
 
     def choice(self):
+        if not self.playlist.isHidden():
+            return dict(url=self.url.text().strip(), videos=self._selected_videos(), folder=self.folder,
+                        mode='video', quality=self.resolution.currentText())
         if self.mode == 'file':
             return dict(url=self.url.text(), mode='file', name=self.name_edit.text().strip(), folder=self.folder,
                         blackbox=self.blackbox, **self.extra)
@@ -705,13 +784,23 @@ class AddDialog(QWidget):
     # ---- show / hide ----
     def open_with(self, host: QWidget, url='', from_browser=False, extra=None, probe=True):
         """Open on a real link (clipboard, tray, browser); its formats are looked up at once."""
+        self._reset_list()
         self.chip.setVisible(from_browser)
         self.preferred_height = None
         self.extra = dict(extra or {})
         self.url.setText(url)
         self.open_over(host)
         self.typing.stop()
-        if probe:
+        if probe and not url.strip():
+            self.loading = True
+            for widget in (self.preview, self.media_box, self.file_box, self.sub_row, self.cut_row,
+                           self.reveal, self.box_row, self.browser_btn, self.total):
+                widget.hide()
+            self.queue.setEnabled(False)
+            self.now.setEnabled(False)
+            self.url.setPlaceholderText('Video, oynatma listesi veya dosya bağlantısını yapıştır')
+            self.url.setFocus()
+        elif probe:
             self.link_changed.emit(url.strip())
 
     def prefer(self, audio, height=None):
@@ -741,6 +830,8 @@ class AddDialog(QWidget):
         self.close_dialog()
 
     def _go(self, signal):
+        if not self.now.isEnabled() or self.typing.isActive():
+            return
         signal.emit(self.choice())
         self.close_dialog()
 

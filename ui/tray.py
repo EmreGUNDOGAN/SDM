@@ -147,13 +147,14 @@ class Tray(QSystemTrayIcon):
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
             self.open_main.emit()
 
-    def set_state(self, state, head, tip):
+    def set_state(self, state, head, tip, paused=None):
         self.state = state
         self.setIcon(QIcon(tray_pixmap(state, 32)))
         self.setToolTip(tip)
         self.head_state.setText(head)
         self.head_icon.setPixmap(tray_pixmap(state, 34, plate=True))
-        paused = state == 'paused'
+        if paused is None:
+            paused = state == 'paused'
         self.pause_act.setText('Hepsini sürdür' if paused else 'Hepsini duraklat')
         self.pause_act.setIcon(QIcon(icon_pixmap('play' if paused else 'pause', theme.C['tx3'], 16)))
 

@@ -85,7 +85,7 @@ class Shell(QObject):
         link.notice = self._say  # N6 "Aynı bağlantıyı uyar"
         self.tray.open_main.connect(self.show_window)
         self.tray.paste_link.connect(self.paste)
-        self.tray.toggle_pause.connect(lambda: self.link.resume_all() if self.tray.state == 'paused'
+        self.tray.toggle_pause.connect(lambda: self.link.resume_all() if self._can_resume()
                                        else self.link.pause_all())
         self.tray.limit_changed.connect(lambda mb: self.link.adapter.submit(c.SetSpeedLimit(None, mb * MB)))
         self.tray.set_upload(settings.get('torrent_upload_kbs', 0))
@@ -93,7 +93,7 @@ class Shell(QObject):
         self.tray.quit_requested.connect(self.quit)
         self.tray.show()
         window.top.add.connect(self.open_link)
-        window.top.pause_all.connect(lambda: self.link.resume_all() if self.tray.state == 'paused'
+        window.top.pause_all.connect(lambda: self.link.resume_all() if self._can_resume()
                                      else self.link.pause_all())
         window.top.limit_changed.connect(self.tray.limit_changed.emit)
         window.installEventFilter(self)
@@ -191,9 +191,14 @@ class Shell(QObject):
         self.open_link((QGuiApplication.clipboard().text() or '').strip())
 
     # ---- browser bridge ----
+    def _can_resume(self):
+        states = {item['state'] for item in self.link.items}
+        return 'paused' in states and 'down' not in states
+
     def _tick(self):
-        self.tray.set_state(*self.link.summary())
-        self.window.top.set_any_paused(self.tray.state == 'paused')
+        paused = self._can_resume()
+        self.tray.set_state(*self.link.summary(), paused=paused)
+        self.window.top.set_any_paused(paused)
         if self.hud is not None:
             self.hud.show_state(*hud_state(self.link.items))
         if (getattr(self.window, 'integration_test', False) and self.ticket is not None

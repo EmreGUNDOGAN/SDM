@@ -6,6 +6,8 @@ from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QFrame, QHBoxLayou
                                QStackedWidget, QVBoxLayout, QWidget, QScrollArea)
 
 from ui import motion, theme
+from capture_policy import normalize_domain, excluded, should_capture
+from urllib.parse import urlsplit
 
 SECTIONS = [('general', 'Genel'), ('dl', 'İndirme'), ('queue', 'Kuyruk'), ('ext', 'Tarayıcı eklentisi'),
             ('look', 'Görünüm'), ('update', 'Güncelleme'), ('backup', 'Yedek')]  # N6 (approved 9 Nov)
@@ -100,6 +102,7 @@ def setting_row(title, desc, control):
 
 
 class SettingsPage(QWidget):
+    before_save = Signal()
     saved = Signal(dict)
     look_changed = Signal(str)
     pick_dir = Signal(str)          # '' = download folder; 'extract_dir' = archive output; else a category name
@@ -300,13 +303,32 @@ class SettingsPage(QWidget):
             lay.addWidget(setting_row('Durum', 'Tarayıcı eklentisinin SDM ile bağlantısı.',
                                       self._pair(self.ext_status, None, None, install)))
             self._switch(lay, 'cap', 'Tarayıcı indirmelerini yakala',
-                         'Kapalıyken tarayıcı dosyayı kendisi indirir. Alt+tık her zaman tarayıcıya bırakır.')
+                         'Kapalıyken dosyalar tarayıcıda indirilir.')
+            self._seg(lay, 'bypass', [('alt', 'Alt'), ('ctrl', 'Ctrl'), ('shift', 'Shift'), ('off', 'Kapalı')],
+                      'Bir kez tarayıcıyla indir', 'Seçtiğin tuşu basılı tutup bağlantıya sol tıkla. Yalnızca o indirme SDM’yi atlar.')
             self._seg(lay, 'pause', PAUSES, 'Yakalamayı bir süre duraklat',
                       'Süre bitince kendiliğinden açılır.')
             self.chip_rows = {}
             for k, title, hint in (('exts', 'Yakalanacak uzantılar · boş = bütün dosyalar', '.uzantı'),
-                                   ('sites', 'Hariç tutulan siteler', 'site.com')):
+                                   ('sites', 'Hariç tutulan siteler', 'site.com'),
+                                   ('skip_exts', 'Her zaman tarayıcıyla indir', '.pdf, .webp')):
                 self.chip_rows[k] = self._chips(lay, k, title, hint)
+            from PySide6.QtWidgets import QCheckBox
+            self.probe_key = QCheckBox()
+            self.probe_key.toggled.connect(self._test_rule)
+            self.probe = QLineEdit()
+            self.probe.setObjectName('inp')
+            self.probe.setMinimumWidth(290)
+            self.probe.setPlaceholderText('https://site.com/dosya.zip')
+            self.probe.setAccessibleName('İndirme bağlantısı')
+            self.probe_result = QLabel('Bağlantı açılmaz. Yönlendirmeler ve sunucunun verdiği ad hesaba katılmaz.')
+            self.probe_result.setWordWrap(True)
+            self.probe_result.setProperty('role', 'muted')
+            lay.addWidget(self.probe_key)
+            self.probe.returnPressed.connect(self._test_rule)
+            self.probe.textChanged.connect(self._test_rule)
+            lay.addWidget(setting_row('Kuralı dene', 'Dosya bağlantısını gir. Sonucu kaydetmeden görebilirsin.', self.probe))
+            lay.addWidget(self.probe_result)
         elif key == 'update':
             self.update_status = QLabel('Son denetim: bu oturumda yok')
             self.update_status.setProperty('role', 'muted')
@@ -402,21 +424,77 @@ class SettingsPage(QWidget):
         entry = QLineEdit()
         entry.setPlaceholderText(hint)
         entry.setAccessibleName(title)
-        entry.setFixedWidth(150)
+        entry.setObjectName('inp')
+        entry.setMinimumWidth(175)
+        entry.textChanged.connect(self._sync_bar)
         entry.returnPressed.connect(lambda: self._chip_add(key, entry))
-        cap = QLabel(title)
-        cap.setStyleSheet('font-weight: 600;')
-        lay.addWidget(cap)
-        lay.addWidget(box)
+        add = QPushButton('Ekle')
+        add.clicked.connect(lambda: self._chip_add(key, entry))
+        row = setting_row(title, 'Örnek: zip, pdf' if key != 'sites' else 'Alt alan adları da hariç tutulur.',
+                          self._pair(entry, None, None, add))
+        lay.addWidget(row)
+        strip = QScrollArea()
+        strip.setFrameShape(QFrame.Shape.NoFrame)
+        strip.setWidgetResizable(True)
+        strip.setFixedHeight(48)
+        strip.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        strip.setWidget(box)
+        row.chips = strip
+        lay.addWidget(strip)
         return h, entry
+
+    def _test_rule(self):
+        key = self.cur['bypass']
+        self.probe_key.setEnabled(key != 'off')
+        self.probe_key.setText(key.capitalize() + ' + sol tıklama ile dene' if key != 'off' else 'Kısayol kapalı')
+        text = self.probe.text().strip()
+        if not text:
+            self.probe_result.setText('Bağlantı açılmaz. Yönlendirmeler ve sunucunun verdiği ad hesaba katılmaz.')
+            return
+        url = text if '://' in text else 'https://' + text
+        try:
+            if urlsplit(url).scheme not in ('http', 'https'):
+                raise ValueError
+            normalize_domain(url)
+            rules = {'browser_capture': self.cur['cap'], 'capture_extensions': self.cur['exts'],
+                     'excluded_sites': [normalize_domain(site) for site in self.cur['sites']]}
+            if self.probe_key.isChecked() and key != 'off':
+                result = 'Tarayıcı · ' + key.capitalize() + ' + sol tıklama'
+            elif not self.cur['cap']:
+                result = 'Tarayıcı · Yakalama kapalı'
+            elif self.cur['pause'] != 'none':
+                result = 'Tarayıcı · Yakalama duraklatıldı'
+            elif excluded(url, rules):
+                result = 'Tarayıcı · Site hariç tutuluyor'
+            elif not should_capture(url, '', dict(rules, capture_extensions=[], excluded_extensions=self.cur['skip_exts'])):
+                result = 'Tarayıcı · Dosya uzantısı hariç tutuluyor'
+            elif not should_capture(url, '', rules):
+                result = 'Tarayıcı · Uzantı yakalama listesinde yok'
+            else:
+                result = 'SDM · Bağlantı yakalama kurallarına uyuyor'
+        except ValueError:
+            result = 'Bağlantıyı ve hariç tutulan site adlarını kontrol et.'
+        self.probe_result.setText(result)
 
     def _chip_add(self, key, entry):
         text = entry.text().strip().lower()
-        if key == 'exts' and text and not text.startswith('.'):
-            text = '.' + text
-        if text and text not in self.cur[key]:
-            self.set(key, self.cur[key] + [text])
+        if not text:
+            return True
+        try:
+            if key == 'sites':
+                values = [normalize_domain(text)]
+            else:
+                values = ['.' + v.lstrip('.') for v in text.replace(',', ' ').split()]
+                if not values or any(not v[1:].isalnum() for v in values):
+                    raise ValueError('Uzantıları zip, pdf biçiminde gir.')
+        except ValueError as error:
+            self.probe_result.setText(str(error))
+            self.pane_by_key['ext'].ensureWidgetVisible(self.probe_result)
+            entry.setFocus()
+            return False
         entry.clear()
+        self.set(key, list(dict.fromkeys(self.cur[key] + values)))
+        return True
 
     def _sync_chips(self):
         for key, (h, entry) in self.chip_rows.items():
@@ -430,7 +508,7 @@ class SettingsPage(QWidget):
                 chip.setAccessibleName(f'{value} kaldır')
                 chip.clicked.connect(lambda _=False, k=key, v=value: self.set(k, [x for x in self.cur[k] if x != v]))
                 h.addWidget(chip)
-            h.addWidget(entry)
+            h.parentWidget().setMinimumWidth(h.minimumSize().width())
             h.addStretch(1)
 
     def _filter_settings(self):
@@ -444,6 +522,8 @@ class SettingsPage(QWidget):
                 if row is self.idle_row:shown = shown and self.cur['idle_limit']
                 if row is self.extract_row:shown = shown and self.cur.get('extract',False)
                 row.setVisible(shown)
+                if hasattr(row, 'chips'):
+                    row.chips.setVisible(shown and row.chips.widget().layout().count() > 1)
                 visible = visible or shown
             self.sec_buttons[key].setVisible(not query or visible)
             if visible:matches.append(key)
@@ -479,7 +559,8 @@ class SettingsPage(QWidget):
 
     # ---- state ----
     def changes(self):
-        return sum(1 for k in self.cur if self.cur[k] != self.saved_values.get(k))
+        return sum(1 for k in self.cur if self.cur[k] != self.saved_values.get(k)) + sum(
+            bool(entry.text().strip()) for _, entry in self.chip_rows.values())
 
     def set(self, key, value):
         self.cur[key] = value
@@ -522,6 +603,10 @@ class SettingsPage(QWidget):
         self.look_buttons[c['look']].setChecked(True)
         if self.anim_switch.isChecked() != c['anim']:
             self.anim_switch.setChecked(c['anim'])
+        self._test_rule()
+        self._sync_bar()
+
+    def _sync_bar(self):
         n = self.changes()
         self.changes_label.setText(f'{n} değişiklik kaydedilmedi')
         if n and not self.bar.isVisible():
@@ -532,17 +617,26 @@ class SettingsPage(QWidget):
 
     def load(self, values):
         """The saved app settings (F1b), replacing the defaults; nothing counts as changed."""
+        for _, entry in self.chip_rows.values():
+            entry.clear()
         self.saved_values, self.cur = dict(values), dict(values)
         self._sync_controls()
 
     def revert(self):
         look_changed = self.cur['look'] != self.saved_values['look']
+        for _, entry in self.chip_rows.values():
+            entry.clear()
         self.cur = dict(self.saved_values)
         self._sync_controls()
         if look_changed:
             self.look_changed.emit(self.cur['look'])
 
     def save(self):
+        self.before_save.emit()
+        for key, (_, entry) in self.chip_rows.items():
+            if not self._chip_add(key, entry):
+                self.show_section('ext')
+                return
         self.saved_values = dict(self.cur)
         self._sync_controls()
         self.saved.emit(dict(self.cur))

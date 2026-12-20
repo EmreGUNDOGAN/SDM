@@ -49,7 +49,7 @@ def main():
     assert '+38%' in q.kpi['today'][1].text()
     assert q.line_pct.text() == '42%' and q.week_total.text() == '63.5 GB'
     assert q.site_rows.count() == 4 and q.type_row.count() == 3 and q.facts_rows.count() == 3
-    assert set(w.top.limit_buttons) == {0, 10, 5, 2} and w.top.go.text() == 'İndir'
+    assert set(w.top.limit_buttons) == {0, 10, 5, 2} and w.top.go.text() == 'İndirme ekle'
     assert w.rail.buttons['queue'].icon().isNull() is False
     flow = q.rows[1].bar._flow
     assert flow.state() == flow.State.Running or not theme.animations_enabled()
@@ -63,7 +63,14 @@ def main():
     assert clicked == [(4, 'retry')]
     q.set_filter('Hatalar')
     assert [r.isVisibleTo(w) for r in q.rows.values()].count(True) == 1
-    assert q.tab_buttons['Sürenler'].text().endswith('5')  # 2 downloading + 2 waiting + 1 paused
+    for label, expected in [('İndiriliyor', 2), ('Sırada', 2), ('Duraklatıldı', 1)]:
+        assert q.tab_buttons[label].text().endswith(str(expected))
+    q.set_filter('Duraklatıldı')
+    assert [r.id for r in q.rows.values() if r.isVisibleTo(w)] == [3]
+    assert not q.side.isVisibleTo(w)
+    q.expanded.click()
+    assert q.side.isVisibleTo(w)
+    q.expanded.click()
     q.set_filter('Tümü')
     added = []
     w.top.add.connect(added.append)

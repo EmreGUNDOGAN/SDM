@@ -102,7 +102,9 @@ class EngineLink(QObject):
         self.resumable = {}  # download id -> Probed.resumable
         self.today = (0.0, None)  # (today GB, yesterday GB) for the queue KPIs; the shell fills it from the DB
         self.connections = 16     # E1 Bağlantı sayısı for new direct downloads
-        self.history = []   # total MB/s per tick, for the queue page sparkline
+        self.history = []
+        self.sample_time = None
+        self.torrent_history = []
         self.confirm_remove = None  # F1b N11: callable(id) asks before 'remove'; None removes the record at once
         self.notice = None          # N6: callable(title, text) for short notices (the shell's tray message)
         self.locked = {}            # 2.0.5 Kara kutu: download id -> record (blackbox.json), kept by BlackBoxLink
@@ -130,6 +132,8 @@ class EngineLink(QObject):
         return next((owner for owner in self.adapters() if any(v.download_id==download_id for v in owner.snapshot())),self.adapter)
 
     def add(self, choice, start):
+        if 'videos' in choice:
+            return self._add_playlist(choice, start)
         url, folder = choice['url'].strip(), choice.get('folder') or self.folder
         media = choice.get('mode') != 'file' and (is_video_site(url) or choice.get('stream_kind'))
         engine = self.media if self.media and media else self.adapter
@@ -157,7 +161,32 @@ class EngineLink(QObject):
             self.on_blackbox(reply.download_id)
         return reply
 
-    def add_command(self, command, start):
+    def _add_playlist(self, choice, start):
+        videos = choice['videos']
+        if not self.media or not 0 < len(videos) <= 100:
+            return c.Reply(False, error_code=c.ErrorCode.INVALID_ARGUMENT)
+        folder = choice.get('folder') or self.folder
+        accepted = 0
+        reply = c.Reply(False, error_code=c.ErrorCode.INVALID_ARGUMENT)
+        previous = set()
+        if self.adapter.settings.get('duplicate_warning', True):
+            previous = {row['url'] for row in self.adapter.database.get_all_downloads()}
+        duplicates = 0
+        from dataclasses import replace
+        for url, title in videos:
+            if not is_video_site(url) or not url.startswith(('https://', 'http://')):
+                continue
+            command = replace(media_command(dict(choice, url=url), folder), title=title)
+            reply = self.add_command(command, start, batch=True)
+            if reply.ok:
+                accepted += 1
+                duplicates += int(url in previous)
+                previous.add(url)
+        if self.notice:
+            self.notice('Oynatma listesi', f'{accepted} video eklendi · {len(videos)-accepted} eklenemedi · {duplicates} tekrar')
+        return reply if accepted == len(videos) else c.Reply(False, error_code=c.ErrorCode.INVALID_ARGUMENT)
+
+    def add_command(self, command, start, *, batch=False):
         if isinstance(command, c.Add):
             from ui.destination_link import resolve
             command = resolve(self, command)
@@ -171,13 +200,13 @@ class EngineLink(QObject):
             command = replace(command, folder=str(download_folder_for(filename, settings)))
         settings = self.adapter.settings
         url = getattr(command, 'url', None)
-        if url and settings.get('duplicate_warning', True) and self.notice and any(
+        if not batch and url and settings.get('duplicate_warning', True) and self.notice and any(
                 r['url'] == url for r in self.adapter.database.get_all_downloads()):
             self.notice('Bu bağlantı daha önce eklendi', 'Yine de yeni bir indirme olarak eklendi.')
         reply = engine.submit(command)
         if reply.ok and start:
             engine.submit(c.Start(reply.download_id))
-        if reply.ok and start and settings.get('auto_open_details', True):
+        if not batch and reply.ok and start and settings.get('auto_open_details', True):
             QTimer.singleShot(0, lambda: self.window.open_details(reply.download_id))  # once the row exists
         return reply
 
@@ -223,7 +252,7 @@ class EngineLink(QObject):
         elif result and result.get('kind') == 'video':
             dialog.set_formats(url, result)
         elif result and result.get('kind') == 'playlist':
-            dialog.set_failed(url, f"Oynatma listesi ({len(result['entries'])} öğe); liste indirme sonraki adımda.")
+            dialog.set_playlist(url, result)
         else:
             dialog.set_failed(url, 'Site yanıt vermedi ya da oturum istiyor.')
 
@@ -334,7 +363,13 @@ class EngineLink(QObject):
                 it['fmt'] = os.path.splitext(it['name'])[1][1:].upper()
                 it['blackbox'] = bb.left_seconds(record)
                 it['blackbox_scan'] = it['id'] in self.locked_scans
-        self.history = (self.history + [sum(i['speed'] for i in items)])[-20:]
+        second = int(time.monotonic())
+        if second != self.sample_time:
+            elapsed = 1 if self.sample_time is None else min(60, second - self.sample_time)
+            self.history = (self.history + [0.0] * elapsed)[-60:]
+            self.sample_time = second
+        self.torrent_history = (self.torrent_history + [sum(i['speed'] for i in items if i['torrent'])])[-20:]
+        self.history[-1] = sum(i['speed'] for i in items if i['state'] == 'down' and not i['torrent'])
         if not self.disk_running and (self.disk_folder != self.folder or time.monotonic()-self.disk_checked >= 5):
             self.disk_running = True
             folder = self.folder
@@ -348,7 +383,7 @@ class EngineLink(QObject):
         free = usage.free / 1e9 if usage else 0
         self.window.queue.show_items([i for i in items if not i['torrent']], self.history, self.today[0], free,
                                      yesterday_gb=self.today[1], disk_used_frac=usage.used / usage.total if usage else None)
-        self.window.torrent.show_items([i for i in items if i['torrent']], self.history, self.today[0], free,
+        self.window.torrent.show_items([i for i in items if i['torrent']], self.torrent_history, self.today[0], free,
                                        yesterday_gb=self.today[1], disk_used_frac=usage.used / usage.total if usage else None)
 
     def _disk_received(self,folder,usage):

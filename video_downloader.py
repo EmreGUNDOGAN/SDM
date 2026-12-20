@@ -343,7 +343,7 @@ class VideoDownloadTask:
             fmt = QUALITY_FORMAT_MAP.get(self.quality, "bestvideo+bestaudio/best")
             if self.selected_height:
                 h = int(self.selected_height)
-                fmt = f'bestvideo[height={h}]+bestaudio/best[height={h}]'
+                fmt = f'bestvideo[height<={h}]+bestaudio/best[height<={h}]'
             self.dest_folder.mkdir(parents=True, exist_ok=True)
             staging = video_staging(self.dest_folder, self.download_id)
             staging.mkdir(parents=True, exist_ok=True)

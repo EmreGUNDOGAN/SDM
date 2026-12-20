@@ -21,6 +21,29 @@ class FeatureTests(unittest.TestCase):
             self.assertFalse(should_capture('https://cdn.example.com/file.zip',source,DEFAULT_SETTINGS))
         self.assertTrue(should_capture('https://example.com/a.zip','https://notcanva.com',DEFAULT_SETTINGS))
 
+    def test_native_shortcut_query_does_not_start_sdm(self):
+        import json, os, struct, subprocess, sys
+        with tempfile.TemporaryDirectory() as profile:
+            root = Path(profile)
+            config = root / 'config.json'
+            message = b'{"action":"browser-bypass"}'
+            for key in ('alt', 'ctrl', 'shift', 'off'):
+                config.write_text(json.dumps({'browser_bypass': key}), encoding='utf8')
+                response = subprocess.check_output(
+                    [sys.executable, 'native_host.py', 'chrome-extension://eipmgfnkhpeaefhjpbgkccckcacafjkj/'],
+                    input=struct.pack('<I', len(message)) + message, env=dict(os.environ, SDM_DATA_DIR=profile))
+                self.assertEqual(json.loads(response[4:]), {'browser_bypass': key})
+                self.assertFalse((root / 'browser-token.txt').exists())
+
+    def test_capture_normalizes_both_extension_formats_and_site_urls(self):
+        for ext in ('.iso', 'iso', '.ISO'):
+            rules = dict(DEFAULT_SETTINGS, capture_extensions=[ext], excluded_sites=[])
+            self.assertTrue(should_capture('https://canva.com/game.ISO?download', '', rules))
+            self.assertFalse(should_capture('https://canva.com/game.zip', '', rules))
+        rules['excluded_sites'] = [normalize_domain('https://*.Örnek.com/path')]
+        self.assertFalse(should_capture('https://cdn.örnek.com/game.iso', '', rules))
+        self.assertTrue(should_capture('https://notörnek.com/game.iso', '', rules))
+
     def test_pause_and_filetype_preferences(self):
         settings=dict(DEFAULT_SETTINGS,capture_paused_until=200,capture_extensions=['zip'])
         self.assertFalse(capture_enabled(settings,100));self.assertTrue(capture_enabled(settings,201))

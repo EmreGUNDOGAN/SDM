@@ -36,6 +36,11 @@ def row_menu(parent, on_pick, item=None, limits=None) -> QMenu:
         mine = (limits if limits is not None else {}).setdefault(did, {'dl': 0, 'ul': 0})
         def plain(key, text, keys=''):
             act = menu.addAction(f'{text}	{keys}' if keys else text)
+            from ui.widgets import icon_pixmap
+            from PySide6.QtGui import QIcon
+            icon = {'copy_link': 'link', 'play': 'play', 'pause': 'pause', 'folder': 'folder', 'remove': 'remove'}.get(key)
+            if icon:
+                act.setIcon(QIcon(icon_pixmap(icon, theme.C['coral_tx' if key == 'remove' else 'tx2'], 16)))
             act.triggered.connect(lambda _=False, k=key: on_pick(k))
             return act
         if state in ('paused', 'err'):
@@ -50,7 +55,9 @@ def row_menu(parent, on_pick, item=None, limits=None) -> QMenu:
         menu.setToolTipsVisible(True)
         if not item.get('torrent'):
             plain('restart', 'Yeniden başlat', 'R')
-        plain('folder', 'Klasörü aç')
+        plain('folder', 'Klasörü aç' if item.get('torrent') else 'Klasörde göster')
+        if not item.get('torrent'):
+            plain('copy_link', 'Bağlantıyı kopyala')
         menu.addSeparator()
         _speed_submenu(menu, 'İndirme hızı', LIMITS, 1_000_000, mine['dl'], lambda v: mine.update(dl=v),
                        lambda v: on_pick(f'dl:{v}'))

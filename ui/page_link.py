@@ -14,7 +14,7 @@ import engine_contract as c
 from preferences import validate_settings
 from ui import page_data, theme
 from ui.queues_dialog import QueuesDialog
-from utils import save_settings
+from utils import load_settings, save_settings
 
 MB = 1_000_000
 SIDE_MS = 5000      # the side panel's day totals change slowly; the live speed comes from EngineLink
@@ -32,6 +32,7 @@ class PageLink(QObject):
         self.scan_link = ScanLink(window)
         page = window.settings
         page.load(page_data.settings_values(settings))
+        page.before_save.connect(self.sync_capture)
         page.saved.connect(self.save_settings)
         page.pick_dir.connect(self.pick_dir)
         page.manage_queues.connect(self.open_queues)
@@ -86,7 +87,9 @@ class PageLink(QObject):
         """Validated + taken by the running engine (E1/E3/E4 keys) before it is written; refused = the page reverts."""
         if not self.commit(page_data.settings_saved(values, self.settings), 'Ayarlar kaydedilmedi'):
             return self.window.settings.load(page_data.settings_values(self.settings))
-        self.apply(values)
+        saved = page_data.settings_values(self.settings)
+        self.window.settings.load(saved)
+        self.apply(saved)
 
     # ---- N6 actions ----
     def pick_dir(self, category):
@@ -119,6 +122,28 @@ class PageLink(QObject):
         from PySide6.QtCore import Qt
         if state == Qt.ApplicationState.ApplicationActive:
             self.refresh_torrent_state()
+            self.sync_capture()
+
+    def sync_capture(self):
+        page = self.window.settings
+        changed = getattr(self.bridge, 'capture_changed', None)
+        if changed and changed.is_set():
+            changed.clear()
+            current = load_settings()
+            before = self.settings['excluded_sites']
+            after = current['excluded_sites']
+            # Merge sites added in the browser without discarding edits on the open page.
+            if before != after:
+                additions = [site for site in after if site not in before and site not in page.cur['sites']]
+                page.saved_values['sites'] = list(after)
+                page.set('sites', sorted(set(page.cur['sites'] + additions)))
+            self.settings.update(excluded_sites=after, capture_paused_until=current['capture_paused_until'])
+        pause = page_data.pause_kind(self.settings.get('capture_paused_until', 0))
+        if pause != page.saved_values['pause_saved']:
+            if page.cur['pause'] == page.saved_values['pause']:
+                page.cur['pause'] = pause
+            page.saved_values['pause'] = page.saved_values['pause_saved'] = page.cur['pause_saved'] = pause
+            page._sync_controls()
 
     def refresh_torrent_state(self):
         import file_association
@@ -190,7 +215,9 @@ class PageLink(QObject):
         """Validated, taken by the running engine, then written; on refusal nothing changes and the user is told."""
         previous = dict(self.link.adapter.settings)
         try:
-            validate_settings(updated)
+            checked = validate_settings(updated)
+            if 'excluded_sites' in checked:
+                updated['excluded_sites'] = checked['excluded_sites']
             self.link.adapter.apply_settings(updated)
         except ValueError as error:
             return self._refused(title, error, 'Ayar geçersiz.')
@@ -356,6 +383,7 @@ class PageLink(QObject):
 
     # ---- queue side panel ----
     def side(self):
+        self.sync_capture()
         self.window.settings.set_extension_status(self.ext_status())
         due = page_data.once_due(self.settings, datetime.now())
         if due:

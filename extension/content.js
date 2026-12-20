@@ -1,10 +1,16 @@
 (() => {
   // Runs in every frame: film sites embed their player from another address.
   if (document.getElementById('sdm-video-overlay')) return;
-  // Alt+click on a link: the browser keeps that download (reported before navigation starts).
-  addEventListener('mousedown', event => {
-    const link = event.altKey && event.target.closest?.('a[href]');
-    if (link) chrome.runtime.sendMessage({type: 'bypass', url: link.href}).catch(() => {});
+  // Report a single real click, including clicks on an icon inside a link or button.
+  addEventListener('click', event => {
+    if (!event.isTrusted || event.button !== 0 || event.metaKey) return;
+    const keys = ['alt', 'ctrl', 'shift'].filter(key => event[key + 'Key']);
+    if (keys.length !== 1) return;
+    const control = event.composedPath().find(el => el.matches?.('a[href],area[href],button,input[type=submit],[role=button]'));
+    if (!control) return;
+    const url = control.href || '';
+    if (url && !/^https?:/i.test(url)) return;
+    chrome.runtime.sendMessage({type:'bypass', url, key:keys[0]}).catch(() => {});
   }, true);
   const host = document.createElement('div');
   host.id = 'sdm-video-overlay';

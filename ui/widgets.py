@@ -1,7 +1,7 @@
 """Kargo Terminali building blocks: chevron progress bar, rail, KPI tile, sparkline."""
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QButtonGroup, QFrame, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QButtonGroup, QFrame, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
 from ui import motion, theme
 
@@ -235,7 +235,7 @@ class Sparkline(QWidget):
         self.values: list[float] = []
 
     def set_values(self, values):
-        self.values = list(values)[-20:]
+        self.values = list(values)[-60:]
         self.update()
 
     def paintEvent(self, _):
@@ -245,6 +245,25 @@ class Sparkline(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         top = max(self.values) or 1
         n = len(self.values)
+        if self.height() > 30:
+            from PySide6.QtGui import QLinearGradient
+            color = QColor(theme.C['acc'])
+            curve = QPainterPath()
+            for index, value in enumerate(self.values):
+                x = index * self.width() / max(n - 1, 1)
+                y = self.height() - 2 - (self.height() - 4) * value / top
+                (curve.moveTo if not index else curve.lineTo)(x, y)
+            p.setPen(QPen(color, 2))
+            p.drawPath(curve)
+            curve.lineTo(self.width(), self.height())
+            curve.lineTo(0, self.height())
+            gradient = QLinearGradient(0, 0, 0, self.height())
+            color.setAlpha(80)
+            gradient.setColorAt(0, color)
+            color.setAlpha(0)
+            gradient.setColorAt(1, color)
+            p.fillPath(curve, gradient)
+            return
         bw = self.width() / n
         acc = QColor(theme.C['acc'])
         for i, v in enumerate(self.values):
@@ -555,7 +574,13 @@ class Rail(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 12, 6, 12)
         lay.setSpacing(4)
-        lay.addWidget(Logo(), 0, Qt.AlignmentFlag.AlignHCenter)
+        brand = QHBoxLayout()
+        brand.addWidget(Logo())
+        self.wordmark = QLabel('SDM')
+        self.wordmark.setStyleSheet('font-size: 21px; font-weight: 700;')
+        self.wordmark.hide()
+        brand.addWidget(self.wordmark)
+        lay.addLayout(brand)
         lay.addSpacing(8)
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
@@ -581,6 +606,17 @@ class Rail(QFrame):
         sig.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sig.setStyleSheet('font-size: 9px;')
         lay.addWidget(sig)
+
+    def set_wide(self, wide):
+        if wide == (self.width() == 176):
+            return
+        self.setFixedWidth(176 if wide else 68)
+        self.wordmark.setVisible(wide)
+        for button in self.buttons.values():
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon if wide else
+                                      Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            button.setFixedSize(152 if wide else 56, 43 if wide else 50)
+            button.setStyleSheet('text-align: left; padding-left: 12px; font-size: 14px;' if wide else '')
 
     def select(self, key):
         self.buttons[key].setChecked(True)

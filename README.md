@@ -38,7 +38,11 @@ geliştirilen sürümün kaynak kodunu ve kurulum tarifini içerir.
 | Dosya yakalama | Uygun tarayıcı indirmeleri SDM'ye aktarılır; aktarım reddedilirse tarayıcı devam eder. |
 | Modern görünüm | Açık/koyu/sistem teması, tutarlı ikonlar ve kompakt durum paneli. |
 | İndirmeden önce seçim | Şimdi indir, kuyruğa ekle veya iptal et; uygun dosyada tarayıcıda devam et. |
-| Site tercihleri | Canva varsayılan hariç; site ve dosya türü istisnaları düzenlenebilir. |
+| Tarayıcıyla indir | Tek dosya için Alt + sol tık veya bağlantıya sağ tık → Tarayıcıyla indir. Ayarlardan Ctrl, Shift veya Kapalı da seçilebilir. Ctrl ve Shift tarayıcının sekme veya pencere davranışını korur. |
+| Uzantı istisnaları | Ayarlar → Tarayıcı eklentisi → Her zaman tarayıcıyla indir alanına örneğin .pdf ekle. Bu istisna yakalama listesinden önce uygulanır. Kuralı dene alanında bağlantıyı ve kısayolu dosya indirmeden sınayabilirsin. |
+| Video oynatma listesi | İndirme ekle penceresine liste adresini yapıştır. İlk 100 öğeden videoları ve kaliteyi seç. Sıraya ekle her videoyu ayrı kaydeder. Hemen indir seçeneği bunları başlatır. |
+| İndirmeler | Son 60 saniyenin hız grafiği, durum filtreleri ve dosya araması aynı ekranda. Kalan süre, disk ve günlük kullanım için Ayrıntılı istatistikler düğmesini aç. |
+| Site tercihleri | Canva ilk kurulumda hariç tutulur. Ayarlar → Tarayıcı eklentisi bölümünde siteleri ve uzantıları düzenleyebilir, Kuralı dene alanında bir adresi açmadan kontrol edebilirsin. |
 | Geçici durdurma | Eklentiden 15 dakika, 1 saat veya tekrar açılana kadar yakalamayı kapat. |
 | Video hızlandırma | Uygun HTTP akışlarında paralel Range; HLS/DASH için eşzamanlı parçalar. |
 | Kuyruk ve zamanlama | Kuyruğu başlat/duraklat; uygulama açıkken zamanlı başlat ve tamamlanınca kapanma. |

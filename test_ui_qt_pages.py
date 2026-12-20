@@ -187,6 +187,43 @@ class PageTests(unittest.TestCase):
         self.assertNotIn('bu bir site değil!!', load_settings()['excluded_sites'])
         self.assertEqual(page.cur['sites'], s['excluded_sites'])
 
+    def test_browser_settings_pending_input_revert_and_external_changes(self):
+        from threading import Event
+        from types import SimpleNamespace
+        page = self.window.settings
+        page.show_section('ext')
+        page.segs['bypass']['ctrl'].click()
+        page.chip_rows['sites'][1].setText('https://WWW.Example.org/path')
+        page.chip_rows['exts'][1].setText('ZIP, .iso')
+        page.save()
+        saved = load_settings()
+        self.assertEqual(saved['browser_bypass'], 'ctrl')
+        self.assertIn('www.example.org', saved['excluded_sites'])
+        self.assertEqual(saved['capture_extensions'], ['.zip', '.iso'])
+        page.probe.setText('https://cdn.www.example.org/game.zip')
+        self.assertIn('hariç', page.probe_result.text())
+        page.probe.setText('https://example.net/game.ZIP?f=1')
+        page.probe_key.setChecked(True)
+        self.assertIn('Ctrl', page.probe_result.text())
+        page.probe_key.setChecked(False)
+        page.chip_rows['skip_exts'][1].setText('.zip')
+        page.save()
+        self.assertIn('hariç', page.probe_result.text())
+        self.assertEqual(load_settings()['excluded_extensions'], ['.zip'])
+        page.chip_rows['sites'][1].setText('cancel.example')
+        page.revert()
+        self.assertFalse(page.chip_rows['sites'][1].text())
+        self.pages.bridge = SimpleNamespace(capture_changed=Event())
+        saved['excluded_sites'].append('added.example')
+        saved['capture_paused_until'] = -1
+        save_settings(saved)
+        self.pages.bridge.capture_changed.set()
+        page.set('limit', 2)
+        page.save()
+        self.assertIn('added.example', load_settings()['excluded_sites'])
+        self.assertEqual(load_settings()['capture_paused_until'], -1)
+        self.assertEqual(page.changes(), 0)
+
     def test_queue_filters_search_type_queue_and_move(self):
         q = self.window.queue
         self.pages.commit(dict(self.settings, queues=self.settings['queues'] + [dict(self.settings['queues'][0],

@@ -6,10 +6,10 @@ from pathlib import Path
 from PySide6.QtGui import QFont, QFontDatabase
 
 DARK = {
-    'bg': '#0B0E0D', 'rail': '#090C0B', 'card': '#121715', 'card2': '#171D1B', 'line': '#1F2724',
-    'tx': '#EEF2EF', 'tx2': '#C2CBC6', 'tx3': '#8C9892',
+    'bg': '#0C100F', 'rail': '#101513', 'card': '#161E1B', 'card2': '#1B3028', 'line': '#29342F',
+    'tx': '#F0F5F2', 'tx2': '#C2CBC6', 'tx3': '#9FAEA7',
     'mint': '#5FC395', 'mint_tx': '#7DD9AE', 'coral': '#E8614D', 'coral_tx': '#F08A78', 'amber': '#F2B84B',
-    'acc': '#6AA8FF', 'acc_tx': '#8DBBFF', 'on_acc': '#06101F', 'track': '#232B28',
+    'acc': '#63DFAD', 'acc_tx': '#63DFAD', 'on_acc': '#07281B', 'track': '#232B28',
     'pop': '#1A2220',  # 2.0.4 taslak A4: raised window surface, clearly lighter than the app
 }
 LIGHT = {
@@ -75,7 +75,18 @@ def qss() -> str:
     c = C
     return f"""
     QWidget#root {{ background: {c['bg']}; }}
+    QCheckBox {{ color: {c['tx']}; spacing: 8px; }}
+    QLineEdit#searchBox {{ background: {c['rail']}; color: {c['tx']}; border: 1px solid {c['line']}; border-radius: 8px; padding: 7px 10px; }}
+    QLineEdit#searchBox:focus {{ border-color: {c['acc']}; }}
+    QScrollBar:vertical {{ width: 10px; background: transparent; margin: 0; }}
+    QScrollBar::handle:vertical {{ background: {faded(c['tx3'], 0.42)}; border-radius: 4px; min-height: 28px; }}
+    QScrollBar::handle:vertical:hover {{ background: {c['tx3']}; }}
+    QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+    QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
     QLabel {{ color: {c['tx']}; background: transparent; }}
+    QFrame#qrow QLabel#nm, QFrame#qrow QLabel#site, QPushButton, QToolButton, QCheckBox, QListWidget, QComboBox {{
+        font-family: "Segoe UI", sans-serif;
+    }}
     QLabel[role="lbl"] {{ color: {c['tx3']}; font-size: 9.5px; font-weight: 800; letter-spacing: 1.5px; }}
     QLabel[role="muted"] {{ color: {c['tx3']}; }}
     QFrame#rail {{ background: {c['rail']}; border-right: 1px solid {c['line']}; }}
@@ -85,7 +96,7 @@ def qss() -> str:
     QFrame#pasteWrap:focus-within {{ border-color: {c['acc']}; }}
     QLineEdit#paste {{ background: transparent; color: {c['tx']}; border: 0; font-size: 13px; min-height: 34px;
         selection-background-color: {c['acc']}; }}
-    QToolButton#ib {{ background: transparent; border: 1px solid transparent; border-radius: 9px; }}
+    QToolButton#ib {{ color: {c['tx']}; background: transparent; border: 1px solid transparent; border-radius: 9px; }}
     QToolButton#ib:hover {{ background: {c['card2']}; border-color: {c['line']}; }}
     QFrame#table {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 12px; }}
     QFrame#hrow {{ background: transparent; }}
@@ -108,8 +119,9 @@ def qss() -> str:
     QPushButton[primary="true"] {{ background: {c['acc']}; color: {c['on_acc']}; border-color: {c['acc']}; }}
     QPushButton:disabled {{ color: {c['tx3']}; border-color: {c['line']}; }}
     QPushButton[primary="true"]:disabled {{ background: {faded(c['acc'])}; color: {faded(c['on_acc'])}; border-color: transparent; }}
-    QPushButton[tab="true"] {{ min-height: 30px; border-radius: 15px; color: {c['tx2']}; }}
-    QPushButton[tab="true"]:checked {{ background: {c['tx']}; color: {c['bg']}; border-color: {c['tx']}; }}
+    QPushButton[tab="true"] {{ min-height: 30px; border-radius: 8px; padding: 0 9px; color: {c['tx2']}; border: none; background: transparent; }}
+    QPushButton[tab="true"]:hover {{ background: {c['card2']}; color: {c['tx']}; }}
+    QPushButton[tab="true"]:checked {{ background: {faded(c['acc'], 0.15)}; color: {c['acc_tx']}; }}
     QToolButton#railItem {{ color: {c['tx3']}; background: transparent; border: 0; border-radius: 12px;
         font-size: 10px; font-weight: 600; padding: 6px 0; }}
     QToolButton#railItem:hover {{ background: {c['card']}; color: {c['tx']}; }}
@@ -154,13 +166,17 @@ def qss() -> str:
     QMenu#trayMenu {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 14px; padding: 6px;
         color: {c['tx']}; font-size: 13px; }}
     QMenu#trayMenu::item {{ min-height: 36px; padding: 0 12px 0 12px; border-radius: 8px; }}
-    QMenu#trayMenu::item:selected {{ background: {c['card2']}; }}
+    QMenu#trayMenu::item:selected {{ background: {c['card2']}; color: {c['acc_tx']}; }}
     QMenu#trayMenu::separator {{ height: 1px; background: {c['line']}; margin: 4px 6px; }}
     QMenu#trayMenu::indicator {{ width: 7px; height: 7px; border-radius: 3px; margin-left: 4px; }}
     QMenu#trayMenu::indicator:checked {{ background: {c['acc']}; }}
     QWidget#trayHead {{ border-bottom: 1px solid {c['line']}; background: transparent; }}
     QWidget#scrim {{ background: rgba(0,0,0,0.72); }}
-    QFrame#modal {{ background: {c['pop']}; border: 2px solid {c['mint']}; border-radius: 16px; }}
+    QFrame#modal {{ background: {c['card']}; border: 1px solid {c['line']}; border-radius: 15px; }}
+    QFrame#modal QListWidget, QFrame#modal QComboBox {{ background: {c['bg']}; color: {c['tx']}; border: 1px solid {c['line']}; padding: 6px; border-radius: 8px; }}
+    QFrame#modal QListWidget::item {{ padding: 8px; border-bottom: 1px solid {c['line']}; }}
+    QFrame#modal QListWidget::item:hover, QFrame#modal QListWidget::item:selected {{ background: {c['card2']}; color: {c['acc_tx']}; }}
+    QFrame#modal QComboBox QAbstractItemView {{ background: {c['card']}; color: {c['tx']}; selection-background-color: {c['card2']}; }}
     QFrame#modal QLabel {{ background: transparent; }}
     QFrame#modalFoot {{ border-top: 1px solid {c['line']}; background: transparent; }}
     QFrame#previewCard {{ background: {c['card2']}; border: 1px solid {c['line']}; border-radius: 12px; }}
